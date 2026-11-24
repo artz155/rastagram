@@ -805,6 +805,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_reaction(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_story(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_typing(
@@ -1001,6 +1003,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_reaction(`ptr`: Long,`chatId`: Long,`messageId`: Long,`emoticon`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_story(`ptr`: Long,`path`: RustBuffer.ByValue,`isVideo`: Byte,`caption`: RustBuffer.ByValue,`durationSecs`: Int,`width`: Int,`height`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_typing(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1351,6 +1355,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_reaction() and 0xFFFF) != 20855) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_story() and 0xFFFF) != 56612) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text() and 0xFFFF) != 20673) {
@@ -2099,6 +2106,11 @@ public interface AyuCoreInterface {
      * cached aggregate matches the server.
      */
     fun `telegramSendReaction`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `emoticon`: kotlin.String?): FfiMessage
+    
+    /**
+     * Publishes a story on the signed-in account.
+     */
+    fun `telegramSendStory`(`path`: kotlin.String, `isVideo`: kotlin.Boolean, `caption`: kotlin.String, `durationSecs`: kotlin.UInt, `width`: kotlin.UInt, `height`: kotlin.UInt)
     
     fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage
     
@@ -3374,6 +3386,28 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Publishes a story on the signed-in account.
+     */
+    @Throws(AyuException::class)override fun `telegramSendStory`(`path`: kotlin.String, `isVideo`: kotlin.Boolean, `caption`: kotlin.String, `durationSecs`: kotlin.UInt, `width`: kotlin.UInt, `height`: kotlin.UInt)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_story(
+        it,
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterBoolean.lower(`isVideo`),
+        FfiConverterString.lower(`caption`),
+        FfiConverterUInt.lower(`durationSecs`),
+        FfiConverterUInt.lower(`width`),
+        FfiConverterUInt.lower(`height`),_status)
+}
+    }
+    
     
 
     

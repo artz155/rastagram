@@ -137,6 +137,14 @@ class ChatRepositoryTest {
             path: String,
         ): Long = 0L
         override suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean = false
+        override suspend fun telegramSendStory(
+            path: String,
+            isVideo: Boolean,
+            caption: String,
+            durationSecs: Int,
+            width: Int,
+            height: Int,
+        ) = Unit
         override suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile =
             com.ayurust.data.model.SelfProfile(0L, "", null, null)
         override suspend fun telegramSetOnline(online: Boolean): Boolean = false

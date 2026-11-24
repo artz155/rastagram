@@ -205,6 +205,18 @@ class TelegramRepository(
         it.telegramReadStories(peerId, maxId)
     }
 
+    /** Publishes a photo or video story on the signed-in account. */
+    suspend fun sendStory(
+        path: String,
+        isVideo: Boolean,
+        caption: String,
+        durationSecs: Int,
+        width: Int,
+        height: Int,
+    ): Result<Unit> = callResult {
+        it.telegramSendStory(path, isVideo, caption, durationSecs, width, height)
+    }
+
     suspend fun forwardMessages(
         fromChatId: Long,
         toChatId: Long,

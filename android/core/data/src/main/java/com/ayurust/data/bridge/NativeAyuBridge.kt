@@ -382,6 +382,24 @@ class NativeAyuBridge private constructor(
         core.telegramReadStories(peerId, maxId)
     }
 
+    override suspend fun telegramSendStory(
+        path: String,
+        isVideo: Boolean,
+        caption: String,
+        durationSecs: Int,
+        width: Int,
+        height: Int,
+    ): Unit = call {
+        core.telegramSendStory(
+            path,
+            isVideo,
+            caption,
+            durationSecs.toUInt(),
+            width.toUInt(),
+            height.toUInt(),
+        )
+    }
+
     override suspend fun telegramDeleteMessage(chatId: Long, messageId: Long): Unit = call {
         core.telegramDeleteMessage(chatId, messageId)
     }

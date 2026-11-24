@@ -126,8 +126,8 @@ numbers, Python plugin execution, and any Telegram network operation (login, syn
 * Background sync uses a `dataSync` foreground service while logged in; Android
   may stop it under Doze/Android 15 time limits, and notifications show message
   previews. Per-chat notification settings and content hiding are not implemented.
-* Per-chat notification settings, story posting/comments, calls, multi-account, secret chats,
-  polls and comment threads are not implemented yet.
+* Per-chat notification settings, story comments/reactions and viewer lists, calls,
+  multi-account, secret chats, polls and comment threads are not implemented yet.
 * Anti-recall is always on and has no cache cap; forwarded copies are cached but
   media is not re-uploaded.
 * Telegram integration requires your own `api_id`/`api_hash` from

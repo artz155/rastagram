@@ -41,6 +41,9 @@ data class StoriesUiState(
     val storyError: String? = null,
     /** Ghost Mode suppressed the read receipt for the open story. */
     val ghostSuppressed: Boolean = false,
+    /** A story is being uploaded right now. */
+    val addingStory: Boolean = false,
+    val addError: String? = null,
 )
 
 /**
@@ -49,10 +52,12 @@ data class StoriesUiState(
  */
 class StoriesViewModel(
     private val telegram: TelegramRepository,
+    private val resolver: android.content.ContentResolver,
     cacheDir: File,
 ) : ViewModel() {
 
     private val mediaDir = File(cacheDir, "stories")
+    private val outboxDir = File(cacheDir, "story_out")
     private val _state = MutableStateFlow(StoriesUiState())
     val state: StateFlow<StoriesUiState> = _state.asStateFlow()
 
@@ -148,8 +153,79 @@ class StoriesViewModel(
         markCurrentRead()
     }
 
-    fun retryCurrentStory() {
-        _state.value.activePeerId?.let { peerId ->
+    /**
+     * Uploads a picked photo or video as a story. Files are copied into the app
+     * cache, uploaded, then deleted; nothing is written to shared storage.
+     */
+    fun addStory(uri: android.net.Uri, isVideo: Boolean) {
+        if (_state.value.addingStory) return
+        _state.update { it.copy(addingStory = true, addError = null) }
+        viewModelScope.launch {
+            val extension = if (isVideo) "mp4" else "jpg"
+            val target = File(outboxDir, "story_${System.currentTimeMillis()}.$extension")
+            try {
+                val copied = withContext(Dispatchers.IO) {
+                    outboxDir.mkdirs()
+                    resolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    target.length()
+                }
+                check(copied > 0L) { "could not read the selected file" }
+                var width = 0
+                var height = 0
+                var durationSecs = 0
+                if (isVideo) {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(target.absolutePath)
+                        durationSecs = retriever
+                            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull()
+                            ?.let { (it / 1_000L).toInt() }
+                            ?: 0
+                        width = retriever
+                            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                            ?.toIntOrNull()
+                            ?: 0
+                        height = retriever
+                            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                            ?.toIntOrNull()
+                            ?: 0
+                    } finally {
+                        retriever.release()
+                    }
+                }
+                telegram.sendStory(
+                    path = target.absolutePath,
+                    isVideo = isVideo,
+                    caption = "",
+                    durationSecs = durationSecs,
+                    width = width,
+                    height = height,
+                ).getOrThrow()
+                _state.update { it.copy(addingStory = false, addError = null) }
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        addingStory = false,
+                        addError = error.message ?: "story was not published",
+                    )
+                }
+            } finally {
+                withContext(Dispatchers.IO) { target.delete() }
+            }
+        }
+    }
+
+    fun clearAddError() {
+        _state.update { it.copy(addError = null) }
+    }
+
+    fun retryCurrentStory() {        _state.value.activePeerId?.let { peerId ->
             val key = currentKey()
             if (key != null) {
                 _state.update { it.copy(media = it.media - key, storyError = null) }
@@ -287,11 +363,12 @@ class StoriesViewModel(
 
     class Factory(
         private val telegram: TelegramRepository,
+        private val resolver: android.content.ContentResolver,
         private val cacheDir: File,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            StoriesViewModel(telegram, cacheDir) as T
+            StoriesViewModel(telegram, resolver, cacheDir) as T
     }
 }
 

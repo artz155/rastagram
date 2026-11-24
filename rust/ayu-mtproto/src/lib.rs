@@ -943,6 +943,65 @@ impl TelegramSession {
         })
     }
 
+    /// Publishes a photo or video story to the account's own profile. Privacy is
+    /// `allow all` and the story expires after 24 hours, matching the app's UI.
+    pub fn send_story(
+        &mut self,
+        path: &std::path::Path,
+        is_video: bool,
+        caption: &str,
+        duration_secs: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<(), MtError> {
+        use grammers_client::media::InputVideo;
+        use grammers_client::tl;
+        let uploaded = self.upload(path)?;
+        let media = if is_video {
+            let video = InputVideo::new(uploaded)
+                .size(
+                    width.min(i32::MAX as u32) as i32,
+                    height.min(i32::MAX as u32) as i32,
+                )
+                .duration(std::time::Duration::from_secs(u64::from(
+                    duration_secs.max(1),
+                )))
+                .mime_type("video/mp4");
+            let media: tl::enums::InputMedia = video.into();
+            media
+        } else {
+            tl::enums::InputMedia::UploadedPhoto(tl::types::InputMediaUploadedPhoto {
+                spoiler: false,
+                live_photo: false,
+                file: uploaded.raw,
+                stickers: None,
+                ttl_seconds: None,
+                video: None,
+            })
+        };
+        let random_id: i64 = rand::random();
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::stories::SendStory {
+                pinned: false,
+                noforwards: false,
+                fwd_modified: false,
+                peer: tl::enums::InputPeer::PeerSelf,
+                media,
+                media_areas: None,
+                caption: Some(caption.trim().to_string()).filter(|text| !text.is_empty()),
+                entities: None,
+                privacy_rules: vec![tl::enums::InputPrivacyRule::InputPrivacyValueAllowAll],
+                random_id,
+                period: Some(86_400),
+                fwd_from_id: None,
+                fwd_from_story: None,
+                albums: None,
+                music: None,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
     /// Active stories of every peer the account follows, oldest item first.
     pub fn fetch_stories(&mut self) -> Result<Vec<RemoteStoryPeer>, MtError> {
         use grammers_client::tl;

@@ -117,7 +117,11 @@ fun ChatListScreen(
     onNeedAvatar: (Long) -> Unit = {},
     stories: List<com.ayurust.data.model.StoryPeer> = emptyList(),
     storiesLoading: Boolean = false,
+    storiesAdding: Boolean = false,
+    storiesError: String? = null,
     onOpenStories: (Long) -> Unit = {},
+    onAddStory: (android.net.Uri, Boolean) -> Unit = { _, _ -> },
+    onDismissStoriesError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -228,8 +232,12 @@ fun ChatListScreen(
                 stories = if (state.archived) emptyList() else stories,
                 avatars = avatars,
                 loading = storiesLoading && !state.archived,
+                adding = storiesAdding,
+                addError = storiesError,
                 onOpen = onOpenStories,
                 onNeedAvatar = onNeedAvatar,
+                onAddStory = onAddStory,
+                onDismissAddError = onDismissStoriesError,
             )
 
             HorizontalPager(

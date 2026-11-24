@@ -186,6 +186,7 @@ fun AyuApp(
         factory = remember(container) {
             com.ayurust.feature.chats.stories.StoriesViewModel.Factory(
                 container.telegramRepository,
+                container.appContext.contentResolver,
                 container.appContext.cacheDir,
             )
         },
@@ -284,10 +285,14 @@ fun AyuApp(
                     onNeedAvatar = chatListViewModel::requestAvatar,
                     stories = storiesState.peers,
                     storiesLoading = storiesState.loading && storiesState.peers.isEmpty(),
+                    storiesAdding = storiesState.addingStory,
+                    storiesError = storiesState.addError,
                     onOpenStories = { peerId ->
                         storiesViewModel.open(peerId)
                         storiesPeerId = peerId
                     },
+                    onAddStory = storiesViewModel::addStory,
+                    onDismissStoriesError = storiesViewModel::clearAddError,
                 )
             }
 

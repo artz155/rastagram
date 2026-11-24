@@ -1393,6 +1393,31 @@ impl AyuCore {
         )
     }
 
+    /// Publishes a story on the signed-in account.
+    pub fn telegram_send_story(
+        &self,
+        path: String,
+        is_video: bool,
+        caption: String,
+        duration_secs: u32,
+        width: u32,
+        height: u32,
+    ) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.send_story(
+            std::path::Path::new(&path),
+            is_video,
+            &caption,
+            duration_secs,
+            width,
+            height,
+        )?;
+        Ok(())
+    }
+
     /// Active stories grouped by peer, with chat titles from the local cache.
     pub fn telegram_stories(&self) -> AyuResult<Vec<FfiStoryPeer>> {
         let peers = {
