@@ -1495,7 +1495,7 @@ fn remote_media(message: &grammers_client::message::Message) -> Option<MediaRef>
 fn media_metadata(media: &Media) -> Option<MediaRef> {
     match media {
         Media::Photo(photo) => {
-            let (width, height) = photo_dimensions(&photo).unwrap_or((None, None));
+            let (width, height) = photo_dimensions(photo).unwrap_or((None, None));
             Some(MediaRef {
                 id: photo.id().to_string(),
                 kind: MediaKind::Photo,
@@ -1509,12 +1509,12 @@ fn media_metadata(media: &Media) -> Option<MediaRef> {
         }
         Media::Document(document) => {
             let mime = document.mime_type().unwrap_or_default().to_string();
-            let rounds = document_video_is_round(&document);
+            let rounds = document_video_is_round(document);
             let kind = if rounds {
                 MediaKind::VideoNote
-            } else if document_is_voice(&document) {
+            } else if document_is_voice(document) {
                 MediaKind::Voice
-            } else if document_is_animated(&document) {
+            } else if document_is_animated(document) {
                 MediaKind::Animation
             } else if mime.starts_with("video/") {
                 MediaKind::Video

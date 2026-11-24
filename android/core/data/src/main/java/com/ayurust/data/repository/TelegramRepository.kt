@@ -191,6 +191,20 @@ class TelegramRepository(
             it.telegramTranslateMessage(chatId, messageId, toLang)
         }
 
+    suspend fun stories(): Result<List<com.ayurust.data.model.StoryPeer>> = callResult {
+        it.telegramStories()
+    }
+
+    suspend fun downloadStoryMedia(peerId: Long, storyId: Long, path: String): Result<Long> =
+        callResult {
+            it.telegramDownloadStoryMedia(peerId, storyId, path)
+        }
+
+    /** Returns false when Ghost Mode suppressed the read receipt. */
+    suspend fun readStories(peerId: Long, maxId: Long): Result<Boolean> = callResult {
+        it.telegramReadStories(peerId, maxId)
+    }
+
     suspend fun forwardMessages(
         fromChatId: Long,
         toChatId: Long,

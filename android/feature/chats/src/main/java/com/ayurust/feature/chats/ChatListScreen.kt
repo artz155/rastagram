@@ -78,6 +78,7 @@ import com.ayurust.data.model.BridgeStatus
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.StartupPhase
 import com.ayurust.data.repository.ChatListState
+import com.ayurust.feature.chats.stories.StoriesStrip
 import com.ayurust.ui.animation.AyuMotion
 import com.ayurust.ui.animation.LocalAyuMotionEnabled
 import com.ayurust.ui.components.ChatListSkeleton
@@ -114,6 +115,9 @@ fun ChatListScreen(
     onSelectFolder: (Long?) -> Unit = {},
     avatars: Map<Long, String> = emptyMap(),
     onNeedAvatar: (Long) -> Unit = {},
+    stories: List<com.ayurust.data.model.StoryPeer> = emptyList(),
+    storiesLoading: Boolean = false,
+    onOpenStories: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -219,6 +223,14 @@ fun ChatListScreen(
                     onClick = { onSearchMessages(trimmedQuery) },
                 )
             }
+
+            StoriesStrip(
+                stories = if (state.archived) emptyList() else stories,
+                avatars = avatars,
+                loading = storiesLoading && !state.archived,
+                onOpen = onOpenStories,
+                onNeedAvatar = onNeedAvatar,
+            )
 
             HorizontalPager(
                 state = pagerState,

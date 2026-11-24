@@ -75,6 +75,7 @@ private sealed interface Screen {
     data object Search : Screen
     data object Profile : Screen
     data object Deleted : Screen
+    data object Stories : Screen
 }
 
 /**
@@ -177,8 +178,40 @@ fun AyuApp(
     var showProfile by rememberSaveable { mutableStateOf(false) }
     var showDeleted by rememberSaveable { mutableStateOf(false) }
     var searchSeed by rememberSaveable { mutableStateOf("") }
+    var storiesPeerId by rememberSaveable { mutableLongStateOf(0L) }
+
+    // Shared between the chat-list strip and the full-screen viewer so both see
+    // the same downloaded media and read state.
+    val storiesViewModel: com.ayurust.feature.chats.stories.StoriesViewModel = viewModel(
+        factory = remember(container) {
+            com.ayurust.feature.chats.stories.StoriesViewModel.Factory(
+                container.telegramRepository,
+                container.appContext.cacheDir,
+            )
+        },
+    )
+    val storiesState by storiesViewModel.state.collectAsState()
+    val chatListViewModel: ChatListViewModel = viewModel(
+        factory = remember(container) {
+            ChatListViewModel.Factory(
+                container.chatRepository,
+                container.telegramRepository,
+                container.appContext.cacheDir,
+            )
+        },
+    )
+    val avatars by chatListViewModel.avatars.collectAsState()
+
+    // The viewer clears its own state when the last story is passed; leave the
+    // route as well so the chat list becomes visible again.
+    LaunchedEffect(storiesPeerId, storiesState.activePeerId) {
+        if (storiesPeerId != 0L && storiesState.activePeerId == null) {
+            storiesPeerId = 0L
+        }
+    }
 
     val screen: Screen = when {
+        storiesPeerId != 0L -> Screen.Stories
         showSearch -> Screen.Search
         showPlugins -> Screen.Plugins
         showDeleted -> Screen.Deleted
@@ -196,6 +229,10 @@ fun AyuApp(
             Screen.Search -> showSearch = false
             Screen.Profile -> showProfile = false
             Screen.Deleted -> showDeleted = false
+            Screen.Stories -> {
+                storiesViewModel.close()
+                storiesPeerId = 0L
+            }
             Screen.Chats -> Unit
         }
     }
@@ -205,6 +242,8 @@ fun AyuApp(
             showSettings = false
             showPlugins = false
             showSearch = false
+            storiesViewModel.close()
+            storiesPeerId = 0L
             showProfile = false
             chatTitle = initialChatTitle.ifBlank { "Chat" }
             chatId = initialChatId
@@ -220,22 +259,14 @@ fun AyuApp(
     val screenContent: @Composable (Screen) -> Unit = { current ->
         when (current) {
             Screen.Chats -> {
-                val factory = remember(container) {
-                    ChatListViewModel.Factory(
-                        container.chatRepository,
-                        container.telegramRepository,
-                        container.appContext.cacheDir,
-                    )
-                }
-                val viewModel: ChatListViewModel = viewModel(factory = factory)
-                val state by viewModel.state.collectAsState()
-                val avatars by viewModel.avatars.collectAsState()
+                val state by chatListViewModel.state.collectAsState()
+                LaunchedEffect(Unit) { storiesViewModel.refreshIfStale() }
                 ChatListScreen(
                     state = state,
                     bridgeStatus = bridgeStatus,
                     startupPhase = startup.phase,
                     onChatClick = { chat ->
-                        viewModel.onChatOpened(chat)
+                        chatListViewModel.onChatOpened(chat)
                         chatTitle = chat.displayTitle
                         chatId = chat.id
                     },
@@ -244,15 +275,33 @@ fun AyuApp(
                         searchSeed = query
                         showSearch = true
                     },
-                    onToggleArchived = { viewModel.showArchived(!state.archived) },
-                    onLoadMore = viewModel::loadMore,
+                    onToggleArchived = { chatListViewModel.showArchived(!state.archived) },
+                    onLoadMore = chatListViewModel::loadMore,
                     folders = if (state.archived) emptyList() else state.folders,
                     selectedFolderId = state.folderId,
-                    onSelectFolder = viewModel::selectFolder,
+                    onSelectFolder = chatListViewModel::selectFolder,
                     avatars = avatars,
-                    onNeedAvatar = viewModel::requestAvatar,
+                    onNeedAvatar = chatListViewModel::requestAvatar,
+                    stories = storiesState.peers,
+                    storiesLoading = storiesState.loading && storiesState.peers.isEmpty(),
+                    onOpenStories = { peerId ->
+                        storiesViewModel.open(peerId)
+                        storiesPeerId = peerId
+                    },
                 )
             }
+
+            Screen.Stories -> com.ayurust.feature.chats.stories.StoryViewerScreen(
+                state = storiesState,
+                avatars = avatars,
+                onClose = {
+                    storiesViewModel.close()
+                    storiesPeerId = 0L
+                },
+                onNext = storiesViewModel::next,
+                onPrevious = storiesViewModel::previous,
+                onRetry = storiesViewModel::retryCurrentStory,
+            )
 
             is Screen.Conversation -> ConversationRoute(
                 container = container,

@@ -109,6 +109,9 @@ interface AyuBridge {
     suspend fun telegramSearchMessages(chatId: Long, query: String, limit: Int = 50): List<Message>
     suspend fun telegramPinnedMessage(chatId: Long): Message?
     suspend fun telegramTranslateMessage(chatId: Long, messageId: Long, toLang: String): String
+    suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer>
+    suspend fun telegramDownloadStoryMedia(peerId: Long, storyId: Long, path: String): Long
+    suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean
     suspend fun telegramSendReaction(
         chatId: Long,
         messageId: Long,

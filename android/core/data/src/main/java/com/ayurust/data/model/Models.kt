@@ -171,6 +171,27 @@ data class StartupState(
 
 enum class TelegramLoginStep { IDLE, AWAITING_CODE, AWAITING_PASSWORD, AUTHORIZED }
 
+/** One story item shown in the viewer. */
+data class Story(
+    val id: Long,
+    val peerId: Long,
+    val date: Long,
+    val expires: Long,
+    val viewed: Boolean,
+    val caption: String,
+    val media: MediaRef?,
+)
+
+/** All active stories of one peer. */
+data class StoryPeer(
+    val peerId: Long,
+    val title: String,
+    val maxReadId: Long,
+    val stories: List<Story>,
+) {
+    val hasUnread: Boolean get() = stories.any { !it.viewed }
+}
+
 /** Name, username and phone of the signed-in account. */
 data class SelfProfile(
     val id: Long,

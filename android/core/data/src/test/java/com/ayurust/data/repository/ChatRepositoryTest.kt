@@ -129,6 +129,14 @@ class ChatRepositoryTest {
             messageId: Long,
             toLang: String,
         ): String = ""
+        override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> =
+            emptyList()
+        override suspend fun telegramDownloadStoryMedia(
+            peerId: Long,
+            storyId: Long,
+            path: String,
+        ): Long = 0L
+        override suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean = false
         override suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile =
             com.ayurust.data.model.SelfProfile(0L, "", null, null)
         override suspend fun telegramSetOnline(online: Boolean): Boolean = false

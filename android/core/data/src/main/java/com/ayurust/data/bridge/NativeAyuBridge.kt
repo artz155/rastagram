@@ -349,6 +349,39 @@ class NativeAyuBridge private constructor(
         core.telegramTranslateMessage(chatId, messageId, toLang)
     }
 
+    override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> = call {
+        core.telegramStories().map { peer ->
+            com.ayurust.data.model.StoryPeer(
+                peerId = peer.peerId,
+                title = peer.title,
+                maxReadId = peer.maxReadId,
+                stories = peer.stories.map { story ->
+                    com.ayurust.data.model.Story(
+                        id = story.id,
+                        peerId = peer.peerId,
+                        date = story.date,
+                        expires = story.expires,
+                        viewed = story.viewed,
+                        caption = story.caption,
+                        media = story.media?.toDomain(),
+                    )
+                },
+            )
+        }
+    }
+
+    override suspend fun telegramDownloadStoryMedia(
+        peerId: Long,
+        storyId: Long,
+        path: String,
+    ): Long = call {
+        core.telegramDownloadStoryMedia(peerId, storyId, path).toLong()
+    }
+
+    override suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean = call {
+        core.telegramReadStories(peerId, maxId)
+    }
+
     override suspend fun telegramDeleteMessage(chatId: Long, messageId: Long): Unit = call {
         core.telegramDeleteMessage(chatId, messageId)
     }

@@ -1,0 +1,399 @@
+package com.ayurust.feature.chats.stories
+
+import android.net.Uri
+import android.view.TextureView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import coil.compose.AsyncImage
+import com.ayurust.data.model.Story
+import com.ayurust.data.model.StoryPeer
+import com.ayurust.ui.components.InitialsAvatar
+import kotlinx.coroutines.delay
+import java.io.File
+
+/**
+ * Full-screen story viewer. Photos advance after five seconds, videos advance
+ * when ExoPlayer reports the end, and the whole screen is split into tap zones
+ * (left = previous, right = next). Read receipts are requested by
+ * [StoriesViewModel]; Rust decides whether Ghost Mode suppresses them.
+ */
+@Composable
+fun StoryViewerScreen(
+    state: StoriesUiState,
+    avatars: Map<Long, String>,
+    onClose: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val peer = state.activePeerId?.let { id -> state.peers.firstOrNull { it.peerId == id } }
+        ?: return
+    val story = peer.stories.getOrNull(state.index) ?: return
+    val key = storyKey(peer.peerId, story.id)
+    val media = state.media[key]
+    var videoProgress by remember(key) { mutableFloatStateOf(0f) }
+    var videoPlaying by remember(key) { mutableStateOf(true) }
+    var videoAttempt by remember(key) { androidx.compose.runtime.mutableIntStateOf(0) }
+    var playbackError by remember(key) { mutableStateOf<String?>(null) }
+    val photoProgress = remember(key) { Animatable(0f) }
+
+    LaunchedEffect(key, media?.path) {
+        playbackError = null
+        if (media != null && !media.isVideo) {
+            photoProgress.snapTo(0f)
+            photoProgress.animateTo(1f, tween(durationMillis = 5_000, easing = LinearEasing))
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        val playbackFailure = playbackError
+        // Media or a state overlay fills the screen.
+        when {
+            playbackFailure != null -> StoryError(
+                message = playbackFailure,
+                onRetry = {
+                    playbackError = null
+                    videoAttempt += 1
+                },
+            )
+
+            state.storyError != null -> StoryError(
+                message = state.storyError,
+                onRetry = onRetry,
+            )
+
+            media == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color.White)
+            }
+
+            media.isVideo -> StoryVideo(
+                media = media,
+                attempt = videoAttempt,
+                paused = !videoPlaying,
+                onProgress = { videoProgress = it },
+                onFinished = onNext,
+                onError = { message -> playbackError = message },
+            )
+
+            else -> StoryPhoto(
+                media = media,
+                story = story,
+                onFinished = onNext,
+            )
+        }
+
+        // Tap zones sit above the media but below the chrome.
+        Row(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .weight(0.3f)
+                    .fillMaxHeight()
+                    .clickable { onPrevious() },
+            )
+            Box(
+                Modifier
+                    .weight(0.4f)
+                    .fillMaxHeight()
+                    .clickable {
+                        if (media?.isVideo == true) videoPlaying = !videoPlaying
+                    },
+            )
+            Box(
+                Modifier
+                    .weight(0.3f)
+                    .fillMaxHeight()
+                    .clickable { onNext() },
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            StoryProgress(
+                count = peer.stories.size,
+                index = state.index,
+                currentProgress = if (media?.isVideo == true) {
+                    videoProgress
+                } else {
+                    photoProgress.value
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val avatarPath = avatars[peer.peerId]
+                if (avatarPath != null) {
+                    AsyncImage(
+                        model = File(avatarPath),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(50)),
+                    )
+                } else {
+                    InitialsAvatar(
+                        title = peer.title,
+                        color = 0xFF3390EC.toInt(),
+                        size = 34.dp,
+                    )
+                }
+                Spacer(Modifier.size(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = peer.title.ifBlank { "Stories" },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = storyTime(story.date),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close stories", tint = Color.White)
+                }
+            }
+            if (state.ghostSuppressed) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Ghost Mode: view not sent",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier
+                        .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+
+        if (story.caption.isNotBlank()) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
+                        ),
+                    )
+                    .padding(horizontal = 16.dp, vertical = 22.dp),
+            ) {
+                Text(
+                    text = story.caption,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun StoryProgress(count: Int, index: Int, currentProgress: Float) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        repeat(count) { segment ->
+            LinearProgressIndicator(
+                progress = {
+                    when {
+                        segment < index -> 1f
+                        segment == index -> currentProgress.coerceIn(0f, 1f)
+                        else -> 0f
+                    }
+                },
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.3f),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StoryPhoto(media: StoryMedia, story: Story, onFinished: () -> Unit) {
+    val ratio = story.media?.let { ref ->
+        val width = ref.width ?: 0
+        val height = ref.height ?: 0
+        if (width > 0 && height > 0) width.toFloat() / height.toFloat() else null
+    }
+    LaunchedEffect(media.path) {
+        delay(5_000)
+        onFinished()
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        AsyncImage(
+            model = File(media.path),
+            contentDescription = "Story photo",
+            contentScale = ContentScale.Fit,
+            modifier = if (ratio != null) {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(ratio)
+            } else {
+                Modifier.fillMaxSize()
+            },
+        )
+    }
+}
+
+/**
+ * Story video player. Uses the same Media3 ExoPlayer stack as chat videos, but
+ * without chat controls: the story chrome owns navigation and progress.
+ */
+@Composable
+private fun StoryVideo(
+    media: StoryMedia,
+    attempt: Int,
+    paused: Boolean,
+    onProgress: (Float) -> Unit,
+    onFinished: () -> Unit,
+    onError: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val player = remember(media.path, attempt) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(File(media.path))))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+    LaunchedEffect(player, paused) {
+        if (paused) player.pause() else player.play()
+    }
+    LaunchedEffect(player) {
+        player.addListener(
+            object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) onFinished()
+                }
+
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    onError(error.message ?: "could not play this video")
+                }
+            },
+        )
+    }
+    LaunchedEffect(player) {
+        while (true) {
+            val duration = player.duration
+            if (duration > 0) {
+                onProgress((player.currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f))
+            }
+            delay(120)
+        }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).also { view -> player.setVideoTextureView(view) }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun StoryError(message: String, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "Could not load this story",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.75f),
+        )
+        Spacer(Modifier.height(12.dp))
+        TextButton(onClick = onRetry) {
+            Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+            Spacer(Modifier.size(6.dp))
+            Text("Retry", color = Color.White)
+        }
+    }
+}
+
+private fun storyTime(unixSeconds: Long): String {
+    val minutes = ((System.currentTimeMillis() / 1_000L - unixSeconds).coerceAtLeast(0L)) / 60L
+    return when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "${minutes}m ago"
+        minutes < 24 * 60 -> "${minutes / 60}h ago"
+        else -> "${minutes / (24 * 60)}d ago"
+    }
+}

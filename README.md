@@ -20,12 +20,12 @@ and the law allow it.
 | Rust domain core: lifecycle FSM, LRU cache, Ghost policy, update sequencing, paged window | Implemented, unit-tested |
 | SQLite storage: schema migrations, dialogs, keyset message paging, settings, plugin KV | Implemented, unit-tested |
 | UniFFI bridge Kotlin в‡„ Rust | Implemented, **integration-tested on the JVM against the real Rust library** |
-| Compose UI: Telegram-style chat list with folders/pins, media bubbles, photo viewer, round-video recorder, local search, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
+| Compose UI: Telegram-style chat list with folders/pins, media bubbles, photo viewer, round-video recorder, story rings and a full-screen story viewer, local search, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
 | Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
 | Plugin system: `.ayup`/`.elyx`/`.py` inspection, Ed25519 signatures + trust store, manifests, 12 permissions, registry, Safe Mode, installer UI, WASM + Python runtimes | Implemented; see [docs/PLUGINS.md](docs/PLUGINS.md) |
 | WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
 | Python plugin runtime | CPython 3.8 via Chaquopy, `on_event` entry, `ayu.log`/`ayu.kv_get`/`ayu.kv_set`, grant-gated storage, crash counting; message/UI host APIs pending |
-| MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders + archive, send text/replies/photos/round videos/voice notes, edit, forward, reactions, delete, live updates, media metadata + thumbnails + download, Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
+| MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders + archive, send text/replies/photos/round videos/voice notes, edit, forward, reactions, delete, live updates, media metadata + thumbnails + download, stories (list/view/read receipts) and Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
 | AyuGram-style privacy: Ghost Mode (read receipts, typing, online), anti-recall with a toggle, edit history | Implemented; policies evaluated in Rust and audited |
 | Notifications: foreground sync service, per-chat alerts, muted dialogs skipped | Implemented; Doze/on-device verification pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
@@ -126,8 +126,8 @@ numbers, Python plugin execution, and any Telegram network operation (login, syn
 * Background sync uses a `dataSync` foreground service while logged in; Android
   may stop it under Doze/Android 15 time limits, and notifications show message
   previews. Per-chat notification settings and content hiding are not implemented.
-* Per-chat notification settings, stories, calls, multi-account, secret chats,
-  polls and inline voice/video playback are not implemented yet.
+* Per-chat notification settings, story posting/comments, calls, multi-account, secret chats,
+  polls and comment threads are not implemented yet.
 * Anti-recall is always on and has no cache cap; forwarded copies are cached but
   media is not re-uploaded.
 * Telegram integration requires your own `api_id`/`api_hash` from
