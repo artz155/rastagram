@@ -107,7 +107,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 * `cargo test --workspace`: **101 tests passed** (core 35, storage 12, plugins 36, FFI 4, WASM 8, MTProto 6).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~39.5 MB
+* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~34.8 MB
   (two ABIs, unstripped debug Rust), release APK ~19.2 MB unsigned. Both contain
   `lib/arm64-v8a/libayu_ffi.so`, `lib/x86_64/libayu_ffi.so`, `libjnidispatch.so`
   and Compose UI; no other ABIs are packaged.

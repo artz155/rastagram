@@ -174,6 +174,33 @@ fn read_entry(
     Ok(buffer)
 }
 
+/// Reads one regular file from an inspected package. The caller must have
+/// validated the package first; this helper re-checks the path and size so it
+/// is safe to use directly.
+pub fn read_package_entry(bytes: &[u8], path: &str) -> PluginResult<Vec<u8>> {
+    validate_relative_path(path)?;
+    let mut archive = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|error| PluginError::InvalidPackage(format!("not a valid ZIP: {error}")))?;
+    let mut file = archive
+        .by_name(path)
+        .map_err(|_| PluginError::InvalidPackage(format!("missing entry {path}")))?;
+    if file.is_dir() {
+        return Err(PluginError::InvalidPackage(format!(
+            "{path} is a directory"
+        )));
+    }
+    if file.size() > MAX_SINGLE_FILE {
+        return Err(PluginError::ArchiveLimit(format!(
+            "{path} is {} bytes (max {MAX_SINGLE_FILE})",
+            file.size()
+        )));
+    }
+    let mut result = Vec::with_capacity(file.size() as usize);
+    file.read_to_end(&mut result)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,31 +292,4 @@ mod tests {
         let error = inspect_ayup(&buffer.into_inner()).unwrap_err();
         assert!(matches!(error, PluginError::UnsafePath(_)), "{error:?}");
     }
-}
-
-/// Reads one regular file from an inspected package. The caller must have
-/// validated the package first; this helper re-checks the path and size so it
-/// is safe to use directly.
-pub fn read_package_entry(bytes: &[u8], path: &str) -> PluginResult<Vec<u8>> {
-    validate_relative_path(path)?;
-    let mut archive = ZipArchive::new(Cursor::new(bytes))
-        .map_err(|error| PluginError::InvalidPackage(format!("not a valid ZIP: {error}")))?;
-    let mut file = archive
-        .by_name(path)
-        .map_err(|_| PluginError::InvalidPackage(format!("missing entry {path}")))?;
-    if file.is_dir() {
-        return Err(PluginError::InvalidPackage(format!(
-            "{path} is a directory"
-        )));
-    }
-    if file.size() > MAX_SINGLE_FILE {
-        return Err(PluginError::ArchiveLimit(format!(
-            "{path} is {} bytes (max {MAX_SINGLE_FILE})",
-            file.size()
-        )));
-    }
-    let mut result = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut result)
-        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
-    Ok(result)
 }
