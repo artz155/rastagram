@@ -113,6 +113,27 @@ class ChatViewModel(
         }
     }
 
+    /** Merges the newest local page after the foreground update poller ran. */
+    fun refreshLocal() {
+        if (_state.value.loading) return
+        viewModelScope.launch {
+            try {
+                val page = repository.loadPage(chatId, null, pageSize)
+                _state.update { current ->
+                    val merged = (page.messages + current.messages)
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.id }
+                        .take(maxInMemory)
+                    current.copy(messages = merged)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Keep the visible history; a later poll will retry.
+            }
+        }
+    }
+
     fun loadOlder() {
         val current = _state.value
         if (!initialLoaded || loadingOlder || current.reachedStart || current.windowLimitReached) return

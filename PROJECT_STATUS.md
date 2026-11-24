@@ -31,8 +31,9 @@ history fetch and text send.**
 * **Telegram MTProto vertical slice** (`ayu-mtproto`, grammers 0.12):
   * one Tokio runtime per session, file-backed session storage (avoids the
     second bundled SQLite that collides with rusqlite);
-  * phone → code → 2FA login FSM, dialog + last-message sync, history fetch and
-    text send through one UniFFI surface;
+  * phone → code → 2FA login FSM, dialog + last-message sync, history fetch,
+    text send and a live update stream (new/edit/delete, catch-up) through one
+    UniFFI surface;
   * Compose login gate; API id/hash encrypted with an Android Keystore AES-GCM
     key; the MTProto session file is encrypted with a Keystore-wrapped
     AES-256-GCM data key and lives in app-private `filesDir`.

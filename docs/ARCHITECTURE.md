@@ -44,7 +44,7 @@ Application.onCreate
         Phase B  System.loadLibrary + AyuCore.open(path)
                  (WAL pragmas, schema migration on the IO thread)
         Phase C  ChatRepository.refresh() → first dialog page → StateFlow update
-        Sync     deferred until the MTProto stage; reported explicitly
+        Sync     updates stream after login; foreground poller applies them
 ```
 
 Rules:

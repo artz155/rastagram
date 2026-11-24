@@ -12,9 +12,9 @@
 pub mod login;
 pub mod session;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::session::FileSession;
 use grammers_client::peer::Peer;
@@ -23,6 +23,7 @@ use grammers_session::types::{PeerId, PeerRef};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::runtime::Runtime;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 pub use login::{LoginFlow, LoginStep};
@@ -109,6 +110,13 @@ pub struct RemoteDialog {
     pub last_message: Option<RemoteMessage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteUpdate {
+    NewMessage(RemoteMessage),
+    MessageEdited(RemoteMessage),
+    MessageDeleted { chat_id: Option<i64>, ids: Vec<i64> },
+}
+
 /// A connected Telegram session. Not `Sync` by itself because grammers owns
 /// non-Sync internals, so the FFI wraps it in a mutex and calls it from one IO
 /// thread at a time.
@@ -121,6 +129,8 @@ pub struct TelegramSession {
     password_token: Option<grammers_client::client::PasswordToken>,
     peers: BTreeMap<i64, PeerRef>,
     me: Option<String>,
+    updates: Arc<Mutex<VecDeque<RemoteUpdate>>>,
+    updates_start: Arc<Notify>,
     _pool: JoinHandle<()>,
     _updates: JoinHandle<()>,
 }
@@ -147,11 +157,42 @@ impl TelegramSession {
         let pool = grammers_client::SenderPool::new(Arc::clone(&session), config.api_id);
         let client = Client::new(pool.handle.clone());
         let runner = runtime.spawn(pool.runner.run());
-        // Updates must be drained or the bounded channel eventually stalls the
-        // connection. Stage 4b will translate them into storage writes; until
-        // then the queue is consumed and counted.
-        let mut updates = pool.updates;
-        let updates_task = runtime.spawn(async move { while updates.recv().await.is_some() {} });
+        // Process updates in order through grammers' stream. The FFI layer
+        // drains this bounded queue when the app is in the foreground; if the
+        // consumer is slow the oldest events are dropped rather than stalling
+        // the network connection.
+        let updates = Arc::new(Mutex::new(VecDeque::new()));
+        let queue = Arc::clone(&updates);
+        let client_for_updates = client.clone();
+        let receiver = pool.updates;
+        let start = Arc::new(Notify::new());
+        let start_for_task = Arc::clone(&start);
+        let updates_task = runtime.spawn(async move {
+            // The update stream must not be created before login: grammers
+            // resolves gaps against the session, which has no user until then.
+            start_for_task.notified().await;
+            let mut stream = match client_for_updates
+                .stream_updates(
+                    receiver,
+                    grammers_client::sender::UpdatesConfiguration { catch_up: true },
+                )
+                .await
+            {
+                Ok(stream) => stream,
+                Err(_) => return,
+            };
+            while let Ok(update) = stream.next().await {
+                if let Some(item) = remote_update(&update) {
+                    let mut queue = queue
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if queue.len() >= 512 {
+                        queue.pop_front();
+                    }
+                    queue.push_back(item);
+                }
+            }
+        });
 
         Ok(Self {
             runtime,
@@ -162,6 +203,8 @@ impl TelegramSession {
             password_token: None,
             peers: BTreeMap::new(),
             me: None,
+            updates,
+            updates_start: start,
             _pool: runner,
             _updates: updates_task,
         })
@@ -174,6 +217,7 @@ impl TelegramSession {
             .map_err(|error| MtError::Network(error.to_string()))?;
         if authorized {
             self.flow.mark_authorized();
+            self.updates_start.notify_one();
             if self.me.is_none() {
                 if let Ok(user) = self.runtime.block_on(self.client.get_me()) {
                     self.me = Some(user.full_name());
@@ -189,6 +233,16 @@ impl TelegramSession {
 
     pub fn me(&self) -> Option<&str> {
         self.me.as_deref()
+    }
+
+    /// Drains updates received while the app was connected. Called from the
+    /// foreground; never blocks the network task.
+    pub fn take_updates(&self) -> Vec<RemoteUpdate> {
+        let mut queue = self
+            .updates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        queue.drain(..).collect()
     }
 
     /// Requests a login code. The returned step is always `AwaitingCode`.
@@ -221,6 +275,7 @@ impl TelegramSession {
             Ok(user) => {
                 self.me = Some(user.full_name());
                 self.flow.mark_authorized();
+                self.updates_start.notify_one();
                 Ok(self.flow.step().clone())
             }
             Err(SignInError::PasswordRequired(password)) => {
@@ -260,6 +315,7 @@ impl TelegramSession {
             Ok(user) => {
                 self.me = Some(user.full_name());
                 self.flow.mark_authorized();
+                self.updates_start.notify_one();
                 Ok(self.flow.step().clone())
             }
             Err(SignInError::InvalidPassword(password)) => {
@@ -417,4 +473,41 @@ fn raw_dialog_flags(dialog: &grammers_client::peer::Dialog) -> (u32, bool) {
         tl::enums::Dialog::Folder(value) => (0, value.pinned),
         tl::enums::Dialog::Community(_) => (0, false),
     }
+}
+
+fn remote_update(update: &grammers_client::update::Update) -> Option<RemoteUpdate> {
+    use grammers_client::update::Update;
+    match update {
+        Update::NewMessage(message) => remote_message(message).map(RemoteUpdate::NewMessage),
+        Update::MessageEdited(message) => remote_message(message).map(RemoteUpdate::MessageEdited),
+        Update::MessageDeleted(deletion) => {
+            let chat_id = deletion
+                .channel_id()
+                .and_then(PeerId::channel)
+                .and_then(PeerId::bot_api_dialog_id);
+            Some(RemoteUpdate::MessageDeleted {
+                chat_id,
+                ids: deletion
+                    .messages()
+                    .iter()
+                    .map(|id| i64::from(*id))
+                    .collect(),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteMessage> {
+    let chat_id = message.peer_id().bot_api_dialog_id()?;
+    Some(RemoteMessage {
+        id: i64::from(message.id()),
+        chat_id,
+        sender_id: message
+            .sender()
+            .and_then(|peer| peer.id().bot_api_dialog_id()),
+        sent_at: message.date().as_second(),
+        text: message.text().to_string(),
+        outgoing: message.outgoing(),
+    })
 }

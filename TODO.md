@@ -10,7 +10,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Encrypt the session file at rest with an Android Keystore-wrapped AES-256-GCM key; `api_hash` is Keystore-encrypted too.
 - [x] Fetch dialogs and last messages; map Bot API chat ids and upsert through `ayu-storage`.
 - [x] Fetch history pages on demand and persist them.
-- [ ] Real-time updates: drive `SequenceGate`, request `updates.getDifference` on gaps, dedupe, apply to storage.
+- [x] Real-time updates: grammers ordered stream with catch-up; new/edit/delete applied to SQLite by a foreground poller.
 - [x] Send text through MTProto and persist the returned message.
 - [x] Message composer in `ChatScreen`; sends through MTProto and reloads the local page. Optimistic Sending/Failed rows still pending.
 - [x] Compose login screen (credentials/phone/code/password) wired to `AppContainer`; syncs dialogs after login.

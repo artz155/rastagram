@@ -67,6 +67,11 @@ class TelegramRepository(
         it.telegramSyncDialogs(limit)
     }
 
+    /** Applies queued real-time updates. Returns how many rows changed. */
+    suspend fun pollUpdates(): Result<Int> = callResult {
+        it.telegramPollUpdates()
+    }
+
     suspend fun fetchHistory(chatId: Long, limit: Int = 50): Result<List<Message>> = callResult {
         it.telegramFetchHistory(chatId, limit)
     }

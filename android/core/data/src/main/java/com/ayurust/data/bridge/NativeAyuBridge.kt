@@ -242,6 +242,10 @@ class NativeAyuBridge private constructor(
         core.telegramSyncDialogs(limit.toUInt()).toInt()
     }
 
+    override suspend fun telegramPollUpdates(): Int = call {
+        core.telegramPollUpdates().toInt()
+    }
+
     override suspend fun telegramFetchHistory(
         chatId: Long,
         limit: Int,

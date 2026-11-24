@@ -705,6 +705,46 @@ impl AyuCore {
 
     /// Loads one page of server history into the local cache and returns it.
     /// The next page is requested with the same keyset rule as the UI.
+    /// Drains in-order updates received since the last call and applies them to
+    /// SQLite. Returns the number of applied events. The app calls this on the
+    /// foreground loop; updates are bounded in Rust and never block the network.
+    pub fn telegram_poll_updates(&self) -> AyuResult<u32> {
+        let updates = {
+            let guard = self.lock_telegram();
+            match guard.as_ref() {
+                Some(session) => session.take_updates(),
+                None => return Ok(0),
+            }
+        };
+        let mut state = self.lock();
+        let mut applied = 0u32;
+        for update in updates {
+            match update {
+                ayu_mtproto::RemoteUpdate::NewMessage(remote) => {
+                    let message = remote_to_message(remote, MessageStatus::Sent);
+                    let increment = !message.outgoing;
+                    state.store.record_incoming(&message, increment)?;
+                    applied += 1;
+                }
+                ayu_mtproto::RemoteUpdate::MessageEdited(remote) => {
+                    let message = remote_to_message(remote, MessageStatus::Sent);
+                    state.store.delete_message(message.chat_id, message.id)?;
+                    state.store.insert_message(&message)?;
+                    applied += 1;
+                }
+                ayu_mtproto::RemoteUpdate::MessageDeleted { chat_id, ids } => {
+                    if let Some(chat_id) = chat_id {
+                        for id in ids {
+                            state.store.delete_message(chat_id, id)?;
+                            applied += 1;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(applied)
+    }
+
     pub fn telegram_fetch_history(&self, chat_id: i64, limit: u32) -> AyuResult<Vec<FfiMessage>> {
         let messages = {
             let mut guard = self.lock_telegram();
@@ -937,6 +977,20 @@ fn now_unix_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or(0)
+}
+
+fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) -> Message {
+    Message {
+        id: remote.id,
+        chat_id: remote.chat_id,
+        sender_id: remote.sender_id,
+        sent_at: remote.sent_at,
+        text: remote.text,
+        outgoing: remote.outgoing,
+        status,
+        reply_to: None,
+        media: None,
+    }
 }
 
 fn avatar_color(chat_id: i64) -> u32 {

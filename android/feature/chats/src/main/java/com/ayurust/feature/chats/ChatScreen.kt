@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.repeatOnLifecycle
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessageStatus
 import com.ayurust.ui.components.formatByteSize
@@ -54,10 +55,21 @@ fun ChatScreen(
     onLoadOlder: () -> Unit,
     onRetry: () -> Unit,
     onSend: (String) -> Unit,
+    onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+
+    androidx.compose.runtime.LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                kotlinx.coroutines.delay(2_000)
+                onRefresh()
+            }
+        }
+    }
 
     LaunchedEffect(listState, state.messages.size, state.reachedStart) {
         if (state.reachedStart || state.messages.isEmpty()) return@LaunchedEffect

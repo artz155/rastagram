@@ -25,7 +25,7 @@ and the law allow it.
 | Plugin system: `.ayup` inspection, manifests, permissions, registry, Safe Mode, exteraGram metadata parsing | Implemented, unit-tested |
 | WASM plugin runtime | Sandboxed pure-transform host implemented (wasmi); permissioned host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
-| MTProto: login (code/2FA), dialog + history sync, send text | Implemented in `ayu-mtproto`; real-time updates, flood-wait UX and live account testing pending |
+| MTProto: login (code/2FA), dialog + history sync, send text, live new/edit/delete updates | Implemented in `ayu-mtproto`; media, flood-wait UX and live account testing pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
 
 The UI deliberately shows an empty state instead of fake chats: there is no mock

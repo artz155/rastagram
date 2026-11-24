@@ -735,6 +735,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_open(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text(
@@ -841,6 +843,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_open(`ptr`: Long,`sessionPath`: RustBuffer.ByValue,`apiId`: Int,`apiHash`: RustBuffer.ByValue,`sessionKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_poll_updates(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1056,7 +1060,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_stats() and 0xFFFF) != 21579) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history() and 0xFFFF) != 1629) {
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history() and 0xFFFF) != 60352) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_is_authorized() and 0xFFFF) != 27054) {
@@ -1066,6 +1070,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_open() and 0xFFFF) != 42874) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates() and 0xFFFF) != 30590) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code() and 0xFFFF) != 5881) {
@@ -1616,10 +1623,6 @@ public interface AyuCoreInterface {
     
     fun `stats`(): FfiStoreStats
     
-    /**
-     * Loads one page of server history into the local cache and returns it.
-     * The next page is requested with the same keyset rule as the UI.
-     */
     fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt): List<FfiMessage>
     
     /**
@@ -1637,6 +1640,15 @@ public interface AyuCoreInterface {
      * previous session is dropped and the new one takes over.
      */
     fun `telegramOpen`(`sessionPath`: kotlin.String, `apiId`: kotlin.UInt, `apiHash`: kotlin.String, `sessionKey`: kotlin.ByteArray): FfiTelegramState
+    
+    /**
+     * Loads one page of server history into the local cache and returns it.
+     * The next page is requested with the same keyset rule as the UI.
+     * Drains in-order updates received since the last call and applies them to
+     * SQLite. Returns the number of applied events. The app calls this on the
+     * foreground loop; updates are bounded in Rust and never block the network.
+     */
+    fun `telegramPollUpdates`(): kotlin.UInt
     
     fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState
     
@@ -2165,10 +2177,6 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
-    /**
-     * Loads one page of server history into the local cache and returns it.
-     * The next page is requested with the same keyset rule as the UI.
-     */
     @Throws(AyuException::class)override fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt): List<FfiMessage> {
             return FfiConverterSequenceTypeFfiMessage.lift(
     callWithHandle {
@@ -2234,6 +2242,27 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterUInt.lower(`apiId`),
         FfiConverterString.lower(`apiHash`),
         FfiConverterByteArray.lower(`sessionKey`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Loads one page of server history into the local cache and returns it.
+     * The next page is requested with the same keyset rule as the UI.
+     * Drains in-order updates received since the last call and applies them to
+     * SQLite. Returns the number of applied events. The app calls this on the
+     * foreground loop; updates are bounded in Rust and never block the network.
+     */
+    @Throws(AyuException::class)override fun `telegramPollUpdates`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_poll_updates(
+        it,
+        _status)
 }
     }
     )

@@ -11,8 +11,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ayurust.app.ui.LoginScreen
 import com.ayurust.app.ui.LoginViewModel
@@ -49,6 +52,20 @@ fun AyuApp(container: AppContainer) {
     LaunchedEffect(bridgeStatus) {
         if (bridgeStatus is com.ayurust.data.model.BridgeStatus.Ready) {
             loginViewModel.onBridgeReady()
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(telegram.authorized, lifecycleOwner) {
+        if (!telegram.authorized) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val applied = container.telegramRepository.pollUpdates().getOrDefault(0)
+                if (applied > 0) {
+                    container.chatRepository.refresh()
+                }
+                kotlinx.coroutines.delay(2_000)
+            }
         }
     }
 
@@ -135,6 +152,7 @@ fun AyuApp(container: AppContainer) {
                 onLoadOlder = viewModel::loadOlder,
                 onRetry = viewModel::retry,
                 onSend = viewModel::send,
+                onRefresh = viewModel::refreshLocal,
             )
         }
 
