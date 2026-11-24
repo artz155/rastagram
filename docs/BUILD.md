@@ -104,6 +104,23 @@ is committed so ordinary Android builds do not need Cargo on the build machine.
 UniFFI 0.32's Kotlin backend uses JNA; keep `jna` in `core:data` and the ProGuard
 rules that preserve `uniffi.**` and `com.sun.jna.**`.
 
+## Release signing
+
+Release builds are unsigned unless `android/keystore.properties` exists. Copy
+`android/keystore.properties.example`, create a keystore outside version
+control, and fill in:
+
+```properties
+storeFile=release.keystore
+storePassword=...
+keyAlias=ayurust
+keyPassword=...
+```
+
+Then `./gradlew :app:assembleRelease -Payu.buildRust=true` signs the APK with
+that key. `keystore.properties`, `*.jks` and `*.keystore` are gitignored. Never
+commit signing material; CI should inject it as a secret file.
+
 ## Benchmarks
 
 ```bash

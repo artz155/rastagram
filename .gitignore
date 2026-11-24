@@ -12,6 +12,9 @@ target/
 # Local machine configuration
 android/local.properties
 local.properties
+android/keystore.properties
+*.jks
+*.keystore
 .tools/
 .gradle-home/
 .idea/
