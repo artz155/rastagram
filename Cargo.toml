@@ -1,10 +1,11 @@
-[workspace]
+﻿[workspace]
 resolver = "2"
 members = [
     "rust/ayu-core",
     "rust/ayu-storage",
     "rust/ayu-ffi",
     "rust/ayu-plugins",
+    "rust/ayu-wasm",
 ]
 
 [workspace.package]

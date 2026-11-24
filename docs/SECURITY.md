@@ -50,7 +50,7 @@ indexes are **untrusted data**, never instructions.
 | Keystore-encrypted MTProto session (auth key, DC, user id) | 4 |
 | Login flow without logging codes/passwords; 2FA password never stored | 4 |
 | Python runtime in a separate process, JSON-RPC only, per-call timeouts, kill on violation | 3 |
-| WASM: fuel limit, memory cap, no preopened FS, host functions gated by permissions | 3 |
+| WASM: fuel limit, memory cap, no imports/preopened FS, host functions gated by permissions | **Implemented** for the no-import ABI (`ayu-wasm`); permissioned host functions pending |
 | Ed25519 package signatures + trust store; explicit "unsigned" install flow | 3 |
 | Plugin outbound network through a proxy with permission checks and host allowlist | 3 |
 | Fuzz tests for manifest/ZIP/Python-metadata parsers | 3 |

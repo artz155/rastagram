@@ -17,7 +17,7 @@ complete. Stage 3 is partially complete. Stage 4 has not started.**
   * SQLite schema v1 with WAL, keyset pagination, denormalised dialog rows,
     settings, plugin KV, additive migrations;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 85 tests pass; clippy `-D warnings` clean.
+  * 93 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`, `:benchmark`;
   * Compose chat list (search, archive switch, skeleton, empty state), chat
@@ -26,6 +26,7 @@ complete. Stage 3 is partially complete. Stage 4 has not started.**
   * generated UniFFI bindings committed; JNA dependency packaged;
   * 9 JVM tests pass, including 2 real FFI round-trips against `ayu_ffi.dll`.
 * **APK**: `:app:assembleDebug` succeeds; `libayu_ffi.so` (arm64-v8a) is packaged.
+* **WASM runtime** (`ayu-wasm`): no-import wasmi sandbox with fuel, memory and I/O caps, JSON event ABI, example plugin and 8 tests.
 * **Plugin engine foundation**: `.ayup` inspection with ZIP/path/size limits,
   manifest validation, 12 permissions with risk levels, registry with grants,
   dependency checks, crash auto-disable and Safe Mode; static exteraGram

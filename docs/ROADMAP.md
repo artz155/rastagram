@@ -36,11 +36,12 @@ numbers, background idle verification with Perfetto.
 ## Stage 3 — Plugin engine (in progress)
 
 Done: manifest model, `.ayup` inspection, permission model, registry, Safe Mode,
-crash budget, legacy exteraGram metadata parser + tests.
+crash budget, legacy exteraGram metadata parser + tests, **WASM host** (`ayu-wasm`:
+wasmi, no imports, fuel/memory/I/O limits, JSON ABI, example plugin).
 
 Remaining:
 
-1. WASM runtime (wasmtime) with fuel/memory/FS/network limits.
+1. Permission-gated WASM host functions (messages, storage, UI) and ABI v2.
 2. Python runtime (Chaquopy 16, CPython 3.11) out-of-process with JSON-RPC.
 3. Unified Plugin API + host event bus.
 4. Installer UI, signatures, grant/revoke, update narrowing.

@@ -10,4 +10,4 @@ the old one instead of rewriting history.
 | [0003](0003-ghost-mode-policy.md) | Ghost Mode is a policy, not a service | accepted, implemented |
 | [0004](0004-plugin-levels.md) | Plugin compatibility levels + clean-room implementation | accepted, Level 1 implemented |
 | [0005](0005-sqlite-schema.md) | Single SQLite owner, denormalised dialogs, keyset paging | accepted, implemented |
-| [0006](0006-uniffi-jna.md) | UniFFI facade, committed bindings, JNA trade-off | accepted, implemented |
+| [0007](0007-wasmi-runtime.md) | wasmi for the WebAssembly plugin host | accepted, implemented |

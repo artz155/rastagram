@@ -1,4 +1,4 @@
-# AyuRust
+﻿# AyuRust
 
 A Telegram client for Android built around one rule: **do only necessary work, only when it is necessary**.
 
@@ -8,7 +8,7 @@ The project targets a fast cold start, no busy background loops, bounded memory,
 and a permissioned plugin system with exteraGram compatibility where the protocol
 and the law allow it.
 
-> **Status: Stage 0–2 complete, Stage 3 (plugin engine) partially complete,
+> **Status: Stage 0вЂ“2 complete, Stage 3 (plugin engine) partially complete,
 > Stage 4 (MTProto) not started.** This repository contains a buildable APK and a
 > tested Rust core, not a finished messenger. See [PROJECT_STATUS.md](PROJECT_STATUS.md)
 > for the exact, verified state.
@@ -19,11 +19,12 @@ and the law allow it.
 |---|---|
 | Rust domain core: lifecycle FSM, LRU cache, Ghost policy, update sequencing, paged window | Implemented, unit-tested |
 | SQLite storage: schema migrations, dialogs, keyset message paging, settings, plugin KV | Implemented, unit-tested |
-| UniFFI bridge Kotlin ⇄ Rust | Implemented, **integration-tested on the JVM against the real Rust library** |
+| UniFFI bridge Kotlin в‡„ Rust | Implemented, **integration-tested on the JVM against the real Rust library** |
 | Compose UI: chat list, conversation history, Ghost Mode + diagnostics | Implemented, builds into an APK |
 | Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
 | Plugin system: `.ayup` inspection, manifests, permissions, registry, Safe Mode, exteraGram metadata parsing | Implemented, unit-tested |
-| Python/WASM plugin runtimes | **Not implemented** (see roadmap) |
+| WASM plugin runtime | Sandboxed pure-transform host implemented (wasmi); permissioned host APIs pending |
+| Python plugin runtime | **Not implemented** (see roadmap) |
 | MTProto, auth, network sync, real Telegram data | **Not implemented** (Stage 4) |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
 
@@ -60,22 +61,22 @@ For the full toolchain matrix, NDK discovery and CI notes see [docs/BUILD.md](do
 
 ```
 Compose UI (:app, :feature:chats)
-        │  StateFlow, no SQL, no network
-        ▼
+        в”‚  StateFlow, no SQL, no network
+        в–ј
 :core:data  repositories, startup coordinator, lifecycle observers
-        │  AyuBridge (suspend, always on Dispatchers.IO)
-        ▼
+        в”‚  AyuBridge (suspend, always on Dispatchers.IO)
+        в–ј
 UniFFI facade (Rust: ayu-ffi)
-        ├── ayu-storage  SQLite (WAL, keyset pagination, additive migrations)
-        ├── ayu-core     lifecycle, Ghost policy, sync sequencing, caches
-        └── ayu-plugins  manifests, permissions, registry, package inspection
+        в”њв”Ђв”Ђ ayu-storage  SQLite (WAL, keyset pagination, additive migrations)
+        в”њв”Ђв”Ђ ayu-core     lifecycle, Ghost policy, sync sequencing, caches
+        в””в”Ђв”Ђ ayu-plugins  manifests, permissions, registry, package inspection
 ```
 
 * Stage A shows the UI and whatever local data exists; Stage B opens SQLite off
   the main thread; Stage C loads the first page. Network sync belongs to Stage 4.
 * No foreground service, no polling loop, no per-message thread.
 * Ghost Mode is a call-site policy machine with independent switches and a
-  bounded audit log — not a background worker.
+  bounded audit log вЂ” not a background worker.
 * Plugins never receive the MTProto session or the main database handle.
 
 Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
@@ -83,10 +84,10 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **85 tests passed** (core 35, storage 12, plugins 34, FFI 4).
+* `cargo test --workspace`: **93 tests passed** (core 35, storage 12, plugins 34, FFI 4, WASM host 8).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ≈ 27 MB
-  (two ABIs, unstripped debug Rust), release APK ≈ 6.5 MB unsigned. Both contain
+* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK в‰€ 27 MB
+  (two ABIs, unstripped debug Rust), release APK в‰€ 6.5 MB unsigned. Both contain
   `lib/arm64-v8a/libayu_ffi.so`, `lib/x86_64/libayu_ffi.so`, `libjnidispatch.so`
   and Compose UI; no other ABIs are packaged.
 * JVM tests: 9 passed, including 2 that open a real SQLite database through the

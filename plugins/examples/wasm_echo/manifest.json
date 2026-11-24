@@ -1,0 +1,16 @@
+{
+  "id": "wasm_echo",
+  "name": "WASM Echo",
+  "version": "1.0.0",
+  "author": "AyuRust contributors",
+  "description": "Minimal WASM plugin demonstrating the sandboxed ABI: receives JSON, returns a fixed JSON value.",
+  "runtime": "wasm",
+  "entry_point": "rust/plugin.wasm",
+  "api_version": 1,
+  "permissions": [],
+  "dependencies": [],
+  "compatibility": { "min_ayu_version": "0.1.0" },
+  "icon": null,
+  "categories": ["examples"],
+  "python_requirements": []
+}

@@ -74,8 +74,9 @@ Grammers caveats to design around:
 
 | Option | Status |
 |---|---|
+| **wasmi 2.0.2** (MIT/Apache-2.0) | **Implemented** in `rust/ayu-wasm` for pure transform plugins: no imports, fuel/memory/I/O limits, JSON ABI. A pure-Rust interpreter is slower than wasmtime but small, portable and sufficient for hooks off the network hot path. |
+| **wasmtime 51** (Apache-2.0 WITH LLVM-exception) | Alternative engine if compiled host functions and throughput become necessary; the host ABI is engine-agnostic. |
 | CPython 3.11 via **Chaquopy 16** (MIT) | Planned for exteraGram Level 2. ExteraGram's own SDK documents Chaquopy v16 + Python 3.11. Isolate in a dedicated process, JSON-RPC, no ambient file/network access. |
-| **wasmtime** (Apache-2.0 WITH LLVM-exception) | Planned Rust plugin runtime: Wasm32-WASI, fuel + memory limits, host functions gated by permissions, no filesystem preopens. |
 | Custom interpreter | Rejected: cannot claim Python compatibility, high security surface. |
 
 ## Build and CI
