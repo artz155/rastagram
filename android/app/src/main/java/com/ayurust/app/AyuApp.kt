@@ -20,6 +20,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ayurust.app.ui.LoginScreen
 import com.ayurust.app.ui.LoginViewModel
 import com.ayurust.app.ui.PluginsScreen
+import com.ayurust.app.ui.SearchMessagesScreen
 import com.ayurust.app.ui.SettingsScreen
 import com.ayurust.feature.chats.ChatListScreen
 import com.ayurust.feature.chats.ChatListViewModel
@@ -31,6 +32,7 @@ private sealed interface Screen {
     data class Conversation(val chatId: Long, val title: String) : Screen
     data object Settings : Screen
     data object Plugins : Screen
+    data object Search : Screen
 }
 
 @Composable
@@ -98,8 +100,11 @@ fun AyuApp(container: AppContainer) {
     var chatTitle by rememberSaveable { mutableStateOf("") }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPlugins by rememberSaveable { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var searchSeed by rememberSaveable { mutableStateOf("") }
 
     val screen: Screen = when {
+        showSearch -> Screen.Search
         showPlugins -> Screen.Plugins
         showSettings -> Screen.Settings
         chatId != 0L -> Screen.Conversation(chatId, chatTitle)
@@ -111,6 +116,7 @@ fun AyuApp(container: AppContainer) {
             is Screen.Conversation -> chatId = 0L
             Screen.Settings -> showSettings = false
             Screen.Plugins -> showPlugins = false
+            Screen.Search -> showSearch = false
             Screen.Chats -> Unit
         }
     }
@@ -130,6 +136,10 @@ fun AyuApp(container: AppContainer) {
                     chatId = chat.id
                 },
                 onOpenSettings = { showSettings = true },
+                onSearchMessages = { query ->
+                    searchSeed = query
+                    showSearch = true
+                },
                 onToggleArchived = { viewModel.showArchived(!state.archived) },
                 onLoadMore = viewModel::loadMore,
             )
@@ -181,6 +191,17 @@ fun AyuApp(container: AppContainer) {
         Screen.Plugins -> PluginsScreen(
             container = container,
             onBack = { showPlugins = false },
+        )
+
+        Screen.Search -> SearchMessagesScreen(
+            container = container,
+            initialQuery = searchSeed,
+            onBack = { showSearch = false },
+            onOpenChat = { id, title ->
+                showSearch = false
+                chatTitle = title
+                chatId = id
+            },
         )
     }
 }

@@ -39,6 +39,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 
 - [ ] Notifications pipeline with per-chat settings and Doze-safe delivery.
 - [x] Per-chat drafts persisted locally and restored in the composer.
+- [x] Local message search across synced history, with chat titles and jump-to-chat.
 - [ ] Folders/archive UI, read state, reactions, pins, forwarding.
 - [ ] Media pipeline (thumbnails, lazy download queue, disk quota).
 - [ ] Theme parity, tablet/landscape layouts, keyboard insets polish.

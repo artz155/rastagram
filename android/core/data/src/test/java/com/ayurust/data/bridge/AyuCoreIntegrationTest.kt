@@ -11,6 +11,8 @@ import uniffi.ayu_ffi.FfiChat
 import uniffi.ayu_ffi.FfiChatKind
 import uniffi.ayu_ffi.FfiGhostDecision
 import uniffi.ayu_ffi.FfiGhostSettingsPatch
+import uniffi.ayu_ffi.FfiMessage
+import uniffi.ayu_ffi.FfiMessageStatus
 import java.nio.file.Files
 
 /**
@@ -76,6 +78,23 @@ class AyuCoreIntegrationTest {
         assertEquals("Alice", dialogs.single().title)
         assertEquals(42L, core.chat(42)?.id)
         assertTrue(core.quickCheck())
+        core.insertMessage(
+            FfiMessage(
+                id = 100,
+                chatId = 42,
+                senderId = 7,
+                sentAt = 100,
+                text = "a searchable needle",
+                outgoing = false,
+                status = FfiMessageStatus.SENT,
+                replyTo = null,
+                media = null,
+            ),
+        )
+        val hits = core.searchMessages("needle", 10u)
+        assertEquals(1, hits.size)
+        assertEquals("Alice", hits.single().chatTitle)
+        assertEquals(100L, hits.single().messageId)
         core.setDraft(42, "half-written")
         assertEquals("half-written", core.draft(42))
         core.setDraft(42, "")

@@ -11,6 +11,7 @@ import com.ayurust.data.model.GhostSettingsPatch
 import com.ayurust.data.model.LifecycleEffect
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
+import com.ayurust.data.model.MessageSearchHit
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.TelegramAuthState
@@ -86,4 +87,5 @@ interface AyuBridge {
 
     suspend fun draft(chatId: Long): String?
     suspend fun setDraft(chatId: Long, text: String)
+    suspend fun searchMessages(query: String, limit: Int = 50): List<MessageSearchHit>
 }

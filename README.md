@@ -20,7 +20,7 @@ and the law allow it.
 | Rust domain core: lifecycle FSM, LRU cache, Ghost policy, update sequencing, paged window | Implemented, unit-tested |
 | SQLite storage: schema migrations, dialogs, keyset message paging, settings, plugin KV | Implemented, unit-tested |
 | UniFFI bridge Kotlin в‡„ Rust | Implemented, **integration-tested on the JVM against the real Rust library** |
-| Compose UI: chat list, conversation history, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
+| Compose UI: chat list, conversation history, local message search, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
 | Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
 | Plugin system: `.ayup`/`.py` inspection, manifests, permissions, registry, Safe Mode, installer UI, exteraGram metadata parsing | Implemented, unit-tested |
 | WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
@@ -105,7 +105,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **103 tests passed** (core 35, storage 12, plugins 36, FFI 4, WASM 10, MTProto 6).
+* `cargo test --workspace`: **104 tests passed** (core 35, storage 13, plugins 36, FFI 4, WASM 10, MTProto 6).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 * `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~44.0 MB
   (two ABIs, unstripped debug Rust), release APK ~19.4 MB unsigned. Both contain

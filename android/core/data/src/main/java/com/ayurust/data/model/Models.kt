@@ -173,3 +173,12 @@ data class PluginInspection(
     val fileCount: Int,
     val totalBytes: Long,
 )
+
+data class MessageSearchHit(
+    val chatId: Long,
+    val chatTitle: String,
+    val messageId: Long,
+    val sentAt: Long,
+    val outgoing: Boolean,
+    val preview: String,
+)

@@ -66,6 +66,7 @@ fun ChatListScreen(
     startupPhase: StartupPhase,
     onChatClick: (Chat) -> Unit,
     onOpenSettings: () -> Unit,
+    onSearchMessages: (String) -> Unit,
     onToggleArchived: () -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
@@ -157,6 +158,14 @@ fun ChatListScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
+            if (query.isNotBlank()) {
+                androidx.compose.material3.TextButton(
+                    onClick = { onSearchMessages(query.trim()) },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                ) {
+                    Text("Search messages for \u201c${query.trim()}\u201d")
+                }
+            }
 
             when {
                 state.loading && state.chats.isEmpty() -> ChatListSkeleton()

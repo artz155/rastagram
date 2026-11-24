@@ -15,6 +15,7 @@ import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
 import com.ayurust.data.model.MessageStatus
+import com.ayurust.data.model.MessageSearchHit
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.PluginPermission
@@ -32,6 +33,7 @@ import uniffi.ayu_ffi.FfiGhostSettings
 import uniffi.ayu_ffi.FfiGhostSettingsPatch
 import uniffi.ayu_ffi.FfiLifecycleEffect
 import uniffi.ayu_ffi.FfiLoginStep
+import uniffi.ayu_ffi.FfiMessageSearchHit
 import uniffi.ayu_ffi.FfiPlugin
 import uniffi.ayu_ffi.FfiPluginInspection
 import uniffi.ayu_ffi.FfiPluginPermission
@@ -312,6 +314,10 @@ class NativeAyuBridge private constructor(
         core.setDraft(chatId, text)
     }
 
+    override suspend fun searchMessages(query: String, limit: Int): List<MessageSearchHit> = call {
+        core.searchMessages(query, limit.toUInt()).map(FfiMessageSearchHit::toDomain)
+    }
+
     private suspend fun <T> call(block: () -> T): T = withContext(dispatcher) { block() }
 
     companion object {
@@ -502,4 +508,13 @@ private fun FfiPluginInspection.toDomain(): PluginInspection = PluginInspection(
     signaturePresent = signaturePresent,
     fileCount = fileCount.toInt(),
     totalBytes = totalBytes.toLong(),
+)
+
+private fun FfiMessageSearchHit.toDomain(): MessageSearchHit = MessageSearchHit(
+    chatId = chatId,
+    chatTitle = chatTitle,
+    messageId = messageId,
+    sentAt = sentAt,
+    outgoing = outgoing,
+    preview = preview,
 )

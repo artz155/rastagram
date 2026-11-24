@@ -735,6 +735,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_record_incoming(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_search_messages(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_set_draft(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_set_pinned(
@@ -863,6 +865,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_record_incoming(`ptr`: Long,`message`: RustBuffer.ByValue,`incrementUnread`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_ayu_ffi_fn_method_ayucore_search_messages(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_set_draft(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_set_pinned(`ptr`: Long,`chatId`: Long,`pinned`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -1110,6 +1114,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_record_incoming() and 0xFFFF) != 6880) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_search_messages() and 0xFFFF) != 24637) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_set_draft() and 0xFFFF) != 59995) {
@@ -1716,6 +1723,8 @@ public interface AyuCoreInterface {
     fun `quickCheck`(): kotlin.Boolean
     
     fun `recordIncoming`(`message`: FfiMessage, `incrementUnread`: kotlin.Boolean): kotlin.Boolean
+    
+    fun `searchMessages`(`query`: kotlin.String, `limit`: kotlin.UInt): List<FfiMessageSearchHit>
     
     fun `setDraft`(`chatId`: kotlin.Long, `text`: kotlin.String)
     
@@ -2357,6 +2366,22 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         
         FfiConverterTypeFfiMessage.lower(`message`),
         FfiConverterBoolean.lower(`incrementUnread`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(AyuException::class)override fun `searchMessages`(`query`: kotlin.String, `limit`: kotlin.UInt): List<FfiMessageSearchHit> {
+            return FfiConverterSequenceTypeFfiMessageSearchHit.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_search_messages(
+        it,
+        
+        FfiConverterString.lower(`query`),
+        FfiConverterUInt.lower(`limit`),_status)
 }
     }
     )
@@ -3138,6 +3163,64 @@ public object FfiConverterTypeFfiMessagePage: FfiConverterRustBuffer<FfiMessageP
             FfiConverterSequenceTypeFfiMessage.write(value.`messages`, buf)
             FfiConverterOptionalLong.write(value.`nextBeforeId`, buf)
             FfiConverterBoolean.write(value.`reachedStart`, buf)
+    }
+}
+
+
+
+data class FfiMessageSearchHit (
+    var `chatId`: kotlin.Long
+    , 
+    var `chatTitle`: kotlin.String
+    , 
+    var `messageId`: kotlin.Long
+    , 
+    var `sentAt`: kotlin.Long
+    , 
+    var `outgoing`: kotlin.Boolean
+    , 
+    var `preview`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMessageSearchHit: FfiConverterRustBuffer<FfiMessageSearchHit> {
+    override fun read(buf: ByteBuffer): FfiMessageSearchHit {
+        return FfiMessageSearchHit(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiMessageSearchHit) = (
+            FfiConverterLong.allocationSize(value.`chatId`) +
+            FfiConverterString.allocationSize(value.`chatTitle`) +
+            FfiConverterLong.allocationSize(value.`messageId`) +
+            FfiConverterLong.allocationSize(value.`sentAt`) +
+            FfiConverterBoolean.allocationSize(value.`outgoing`) +
+            FfiConverterString.allocationSize(value.`preview`)
+    )
+
+    override fun write(value: FfiMessageSearchHit, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`chatId`, buf)
+            FfiConverterString.write(value.`chatTitle`, buf)
+            FfiConverterLong.write(value.`messageId`, buf)
+            FfiConverterLong.write(value.`sentAt`, buf)
+            FfiConverterBoolean.write(value.`outgoing`, buf)
+            FfiConverterString.write(value.`preview`, buf)
     }
 }
 
@@ -4358,6 +4441,34 @@ public object FfiConverterSequenceTypeFfiMessage: FfiConverterRustBuffer<List<Ff
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiMessage.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiMessageSearchHit: FfiConverterRustBuffer<List<FfiMessageSearchHit>> {
+    override fun read(buf: ByteBuffer): List<FfiMessageSearchHit> {
+        val len = buf.getInt()
+        return List<FfiMessageSearchHit>(len) {
+            FfiConverterTypeFfiMessageSearchHit.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiMessageSearchHit>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiMessageSearchHit.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiMessageSearchHit>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiMessageSearchHit.write(it, buf)
         }
     }
 }

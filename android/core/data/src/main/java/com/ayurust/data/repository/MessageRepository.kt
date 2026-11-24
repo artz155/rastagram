@@ -2,6 +2,7 @@ package com.ayurust.data.repository
 
 import com.ayurust.data.bridge.AyuBridgeProvider
 import com.ayurust.data.model.MessagePage
+import com.ayurust.data.model.MessageSearchHit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,5 +35,10 @@ class MessageRepository(
     suspend fun setDraft(chatId: Long, text: String) {
         val bridge = provider.bridge ?: return
         withContext(dispatcher) { bridge.setDraft(chatId, text) }
+    }
+
+    suspend fun search(query: String, limit: Int = 50): List<MessageSearchHit> {
+        val bridge = provider.bridge ?: return emptyList()
+        return withContext(dispatcher) { bridge.searchMessages(query, limit) }
     }
 }

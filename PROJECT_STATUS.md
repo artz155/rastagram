@@ -18,11 +18,12 @@ history fetch and text send.**
   * SQLite schema v1 with WAL, keyset pagination, denormalised dialog rows,
     settings, plugin KV, additive migrations;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 103 tests pass; clippy `-D warnings` clean.
+  * 104 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`, `:benchmark`;
-  * Compose chat list (search, archive switch, skeleton, empty state), chat
-    history screen with paging and day separators, Ghost/diagnostics screen;
+  * Compose chat list (search, archive switch, skeleton, empty state), local
+    message search with jump-to-chat, chat history screen with paging and day
+    separators, Ghost/diagnostics screen;
   * staged startup, process lifecycle + network observers, corruption quarantine;
   * generated UniFFI bindings committed; JNA dependency packaged;
   * 10 JVM tests pass, including 3 real FFI round-trips against `ayu_ffi.dll`.

@@ -138,6 +138,16 @@ pub struct FfiMessagePage {
     pub reached_start: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMessageSearchHit {
+    pub chat_id: i64,
+    pub chat_title: String,
+    pub message_id: i64,
+    pub sent_at: i64,
+    pub outgoing: bool,
+    pub preview: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct FfiStoreStats {
     pub schema_version: i64,
@@ -613,6 +623,31 @@ impl AyuCore {
 
     pub fn delete_message(&self, chat_id: i64, message_id: i64) -> AyuResult<bool> {
         Ok(self.lock().store.delete_message(chat_id, message_id)?)
+    }
+
+    pub fn search_messages(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> AyuResult<Vec<FfiMessageSearchHit>> {
+        let hits = self
+            .lock()
+            .store
+            .search_messages(&query, limit.clamp(1, 200) as u16)?;
+        Ok(hits
+            .into_iter()
+            .map(|hit| {
+                let preview: String = hit.message.text.chars().take(180).collect();
+                FfiMessageSearchHit {
+                    chat_id: hit.message.chat_id,
+                    chat_title: hit.chat_title,
+                    message_id: hit.message.id,
+                    sent_at: hit.message.sent_at,
+                    outgoing: hit.message.outgoing,
+                    preview,
+                }
+            })
+            .collect())
     }
 
     pub fn message_count(&self, chat_id: i64) -> AyuResult<i64> {

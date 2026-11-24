@@ -14,6 +14,7 @@ import com.ayurust.data.model.GhostSettingsPatch
 import com.ayurust.data.model.LifecycleEffect
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
+import com.ayurust.data.model.MessageSearchHit
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.TelegramAuthState
@@ -117,6 +118,10 @@ class ChatRepositoryTest {
             error("not used")
         override suspend fun draft(chatId: Long): String? = null
         override suspend fun setDraft(chatId: Long, text: String) = Unit
+        override suspend fun searchMessages(
+            query: String,
+            limit: Int,
+        ): List<MessageSearchHit> = emptyList()
     }
 
     private fun chat(id: Long, unread: Int = 0) = Chat(

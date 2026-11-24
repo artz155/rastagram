@@ -18,6 +18,12 @@ pub struct StoreStats {
     pub settings: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageSearchHit {
+    pub chat_title: String,
+    pub message: Message,
+}
+
 /// Sole owner of the SQLite connection. Not `Sync`: the FFI facade serialises
 /// access on a dedicated dispatcher. This is deliberate вЂ” a single writer keeps
 /// SQLite contention at zero.
@@ -323,6 +329,44 @@ impl Store {
         })
     }
 
+    /// Local substring search across message text. The UI keeps queries short;
+    /// this is a bounded scan over the messages table, not a full-text index.
+    pub fn search_messages(&self, query: &str, limit: u16) -> StorageResult<Vec<MessageSearchHit>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let escaped = query
+            .replace('!', "!!")
+            .replace('%', "!%")
+            .replace('_', "!_");
+        let pattern = format!("%{escaped}%");
+        let limit = limit.clamp(1, 200) as i64;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT m.id, m.chat_id, m.sender_id, m.sent_at, m.text, m.outgoing,
+                    m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
+                    m.media_mime, c.title
+             FROM messages m
+             JOIN chats c ON c.id = m.chat_id
+             WHERE m.text <> '' AND m.text LIKE ?1 ESCAPE '!'
+             ORDER BY m.sent_at DESC, m.id DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![pattern, limit], |row| {
+            let message = map_message(row)?;
+            let chat_title: String = row.get(12)?;
+            Ok(message.map(|message| MessageSearchHit {
+                chat_title,
+                message,
+            }))
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row??);
+        }
+        Ok(result)
+    }
+
     pub fn message_count(&self, chat_id: i64) -> StorageResult<i64> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM messages WHERE chat_id = ?1",
@@ -620,6 +664,24 @@ mod tests {
         let store = Store::open(&db.0).unwrap();
         assert_eq!(store.schema_version(), 2);
         assert!(store.quick_check().unwrap());
+    }
+
+    #[test]
+    fn searches_messages_with_literal_wildcards() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(1, "Alice"), 100).unwrap();
+        store
+            .insert_message(&message(1, 10, "a needle here", 10, false))
+            .unwrap();
+        store
+            .insert_message(&message(1, 11, "100% done", 11, true))
+            .unwrap();
+        let hits = store.search_messages("needle", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].chat_title, "Alice");
+        assert_eq!(hits[0].message.id, 10);
+        assert_eq!(store.search_messages("%", 10).unwrap()[0].message.id, 11);
+        assert_eq!(store.search_messages("100%", 10).unwrap()[0].message.id, 11);
     }
 
     #[test]
