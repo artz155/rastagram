@@ -35,7 +35,8 @@ history fetch and text send.**
     text send, a live update stream (new/edit/delete, catch-up) and Ghost-aware
     server read receipts through one UniFFI surface; the chat composer shows
     optimistic Sending/Failed rows;
-  * Compose login gate; API id/hash encrypted with an Android Keystore AES-GCM
+  * Compose login gate with phone/code/2FA, resend, flood-wait cooldown and a
+    privacy notice; API id/hash encrypted with an Android Keystore AES-GCM
     key; the MTProto session file is encrypted with a Keystore-wrapped
     AES-256-GCM data key and lives in app-private `filesDir`.
   * Verified by host compilation, 4 FSM tests and APK build. **No live account
