@@ -7,6 +7,8 @@ import com.ayurust.app.BuildConfig
 import com.ayurust.app.security.SecretStore
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.repository.TelegramRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +20,8 @@ data class LoginUiState(
     val busy: Boolean = false,
     val error: String? = null,
     val needsCredentials: Boolean = false,
+    val restoring: Boolean = false,
+    val floodWaitSeconds: Int = 0,
 )
 
 class LoginViewModel(
@@ -31,10 +35,11 @@ class LoginViewModel(
     private val _state = MutableStateFlow(
         LoginUiState(
             needsCredentials = bundledApiId == 0 && !secrets.hasCredentials,
-            busy = bundledApiId != 0 || secrets.hasCredentials,
+            restoring = bundledApiId != 0 || secrets.hasCredentials,
         ),
     )
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
+    private var cooldownJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -93,8 +98,15 @@ class LoginViewModel(
     fun onBridgeReady() {
         val apiId = bundledApiId.takeIf { it != 0 } ?: secrets.apiId ?: return
         val apiHash = bundledApiHash.takeIf { it.isNotBlank() } ?: secrets.apiHash ?: return
-        if (_state.value.auth.authorized || _state.value.busy) return
+        if (_state.value.auth.authorized) return
         restore(apiId, apiHash)
+    }
+
+    fun onBridgeUnavailable(reason: String) {
+        cooldownJob?.cancel()
+        _state.update {
+            it.copy(restoring = false, busy = false, error = reason)
+        }
     }
 
     fun resetCredentials() {
@@ -107,21 +119,58 @@ class LoginViewModel(
     }
 
     private fun launch(block: suspend () -> Unit) {
+        if (_state.value.floodWaitSeconds > 0) return
         viewModelScope.launch {
             _state.update { it.copy(busy = true, error = null) }
             try {
                 block()
-                _state.update { it.copy(busy = false) }
+                _state.update { it.copy(busy = false, restoring = false, floodWaitSeconds = 0) }
             } catch (error: Throwable) {
+                val seconds = floodWaitSeconds(error.message)
+                if (seconds != null) {
+                    startCooldown(seconds)
+                }
                 _state.update {
                     it.copy(
                         busy = false,
-                        error = error.message ?: "Telegram request failed",
+                        restoring = false,
+                        error = if (seconds != null) {
+                            "Telegram rate limit: retry in ${formatWait(seconds)}"
+                        } else {
+                            error.message ?: "Telegram request failed"
+                        },
                     )
                 }
             }
         }
     }
+
+    private fun startCooldown(seconds: Int) {
+        cooldownJob?.cancel()
+        _state.update { it.copy(floodWaitSeconds = seconds) }
+        cooldownJob = viewModelScope.launch {
+            var remaining = seconds
+            while (remaining > 0) {
+                delay(1_000)
+                remaining -= 1
+                _state.update { current ->
+                    if (current.floodWaitSeconds > 0) {
+                        current.copy(floodWaitSeconds = remaining)
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+    }
+
+    private fun floodWaitSeconds(message: String?): Int? {
+        val match = Regex("FLOOD_WAIT_(\\d+)").find(message.orEmpty()) ?: return null
+        return match.groupValues[1].toIntOrNull()?.coerceIn(1, 24 * 60 * 60)
+    }
+
+    private fun formatWait(seconds: Int): String =
+        if (seconds >= 60) "${seconds / 60}m ${seconds % 60}s" else "${seconds}s"
 
     class Factory(
         private val repository: TelegramRepository,

@@ -70,8 +70,19 @@ fun LoginScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     when {
+                        state.restoring -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            )
+                            Text(
+                                "Restoring session…",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            )
+                        }
+
                         state.needsCredentials -> CredentialsForm(
-                            busy = state.busy,
+                            busy = state.busy || state.floodWaitSeconds > 0,
                             onSave = onSaveCredentials,
                         )
 
@@ -85,7 +96,7 @@ fun LoginScreen(
                             state.auth.passwordHint?.let {
                                 Text("Hint: $it", style = MaterialTheme.typography.bodySmall)
                             }
-                            PasswordForm(busy = state.busy, onSubmit = onSubmitPassword)
+                            PasswordForm(busy = state.busy || state.floodWaitSeconds > 0, onSubmit = onSubmitPassword)
                         }
 
                         state.auth.step == TelegramLoginStep.AWAITING_CODE -> {
@@ -95,7 +106,7 @@ fun LoginScreen(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             CodeForm(
-                                busy = state.busy,
+                                busy = state.busy || state.floodWaitSeconds > 0,
                                 onSubmit = onSubmitCode,
                                 onResend = onResendCode,
                             )
@@ -103,10 +114,17 @@ fun LoginScreen(
 
                         else -> {
                             Text("Sign in", style = MaterialTheme.typography.titleLarge)
-                            PhoneForm(busy = state.busy, onSubmit = onSendCode)
+                            PhoneForm(busy = state.busy || state.floodWaitSeconds > 0, onSubmit = onSendCode)
                         }
                     }
 
+                    state.floodWaitSeconds.takeIf { it > 0 }?.let { seconds ->
+                        Text(
+                            "Telegram rate limit: ${seconds}s remaining",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     if (state.busy) {
                         CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -195,6 +213,12 @@ private fun PhoneForm(busy: Boolean, onSubmit: (String) -> Unit) {
     ) {
         Text("Send code")
     }
+    Text(
+        "AyuRust is an unofficial client. Your phone number, login code and " +
+            "messages go directly to Telegram; nothing is sent to the developer.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

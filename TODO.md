@@ -6,7 +6,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 
 - [x] `rust/ayu-mtproto` (grammers-client 0.12): one Tokio runtime and sender pool per session, file-backed session storage.
 - [x] Login: send code, sign in, 2FA password, explicit errors to Kotlin.
-- [ ] Login polish: resend code, flood-wait countdown, privacy/terms notice before first request.
+- [x] Login polish: resend code, flood-wait countdown, privacy notice before the first request.
 - [x] Encrypt the session file at rest with an Android Keystore-wrapped AES-256-GCM key; `api_hash` is Keystore-encrypted too.
 - [x] Fetch dialogs and last messages; map Bot API chat ids and upsert through `ayu-storage`.
 - [x] Fetch history pages on demand and persist them.

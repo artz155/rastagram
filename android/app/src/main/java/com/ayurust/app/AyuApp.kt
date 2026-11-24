@@ -52,8 +52,12 @@ fun AyuApp(container: AppContainer) {
     }
 
     LaunchedEffect(bridgeStatus) {
-        if (bridgeStatus is com.ayurust.data.model.BridgeStatus.Ready) {
-            loginViewModel.onBridgeReady()
+        val status = bridgeStatus
+        when (status) {
+            is com.ayurust.data.model.BridgeStatus.Ready -> loginViewModel.onBridgeReady()
+            is com.ayurust.data.model.BridgeStatus.Unavailable ->
+                loginViewModel.onBridgeUnavailable(status.reason)
+            else -> Unit
         }
     }
 
