@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::session::FileSession;
+use ayu_core::model::{MediaKind, MediaRef};
+use grammers_client::media::Media;
 use grammers_client::message::InputMessage;
 use grammers_client::peer::Peer;
 use grammers_client::{Client, SignInError};
@@ -99,6 +101,7 @@ pub struct RemoteMessage {
     pub text: String,
     pub outgoing: bool,
     pub reply_to: Option<i64>,
+    pub media: Option<MediaRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -376,6 +379,7 @@ impl TelegramSession {
                 text: message.text().to_string(),
                 outgoing: message.outgoing(),
                 reply_to: message.reply_to_message_id().map(i64::from),
+                media: remote_media(message),
             });
             result.push(RemoteDialog {
                 chat_id,
@@ -421,6 +425,7 @@ impl TelegramSession {
                 text: message.text().to_string(),
                 outgoing: message.outgoing(),
                 reply_to: message.reply_to_message_id().map(i64::from),
+                media: remote_media(&message),
             });
         }
         Ok(result)
@@ -454,6 +459,7 @@ impl TelegramSession {
             text: message.text().to_string(),
             outgoing: message.outgoing(),
             reply_to,
+            media: None,
         })
     }
 
@@ -535,6 +541,44 @@ fn remote_update(update: &grammers_client::update::Update) -> Option<RemoteUpdat
     }
 }
 
+fn remote_media(message: &grammers_client::message::Message) -> Option<MediaRef> {
+    match message.media()? {
+        Media::Photo(photo) => Some(MediaRef {
+            id: photo.id().to_string(),
+            kind: MediaKind::Photo,
+            size_bytes: photo.size().unwrap_or(0) as u64,
+            mime_type: "image/jpeg".into(),
+        }),
+        Media::Document(document) => {
+            let mime = document.mime_type().unwrap_or_default().to_string();
+            let kind = if mime.starts_with("video/") {
+                MediaKind::Video
+            } else if mime.starts_with("audio/") {
+                MediaKind::Audio
+            } else {
+                MediaKind::Document
+            };
+            Some(MediaRef {
+                id: document.id().to_string(),
+                kind,
+                size_bytes: document.size().unwrap_or(0) as u64,
+                mime_type: mime,
+            })
+        }
+        Media::Sticker(sticker) => Some(MediaRef {
+            id: sticker.document.id().to_string(),
+            kind: MediaKind::Sticker,
+            size_bytes: sticker.document.size().unwrap_or(0) as u64,
+            mime_type: sticker
+                .document
+                .mime_type()
+                .unwrap_or("application/x-tgsticker")
+                .to_string(),
+        }),
+        _ => None,
+    }
+}
+
 fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteMessage> {
     let chat_id = message.peer_id().bot_api_dialog_id()?;
     Some(RemoteMessage {
@@ -547,5 +591,6 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
         text: message.text().to_string(),
         outgoing: message.outgoing(),
         reply_to: message.reply_to_message_id().map(i64::from),
+        media: remote_media(message),
     })
 }

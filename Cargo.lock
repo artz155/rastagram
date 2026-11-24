@@ -162,6 +162,7 @@ name = "ayu-mtproto"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "ayu-core",
  "grammers-client",
  "grammers-session",
  "rand",

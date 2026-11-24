@@ -791,7 +791,7 @@ impl AyuCore {
                     outgoing: message.outgoing,
                     status: MessageStatus::Sent,
                     reply_to: message.reply_to,
-                    media: None,
+                    media: message.media.clone(),
                 })?;
             }
         }
@@ -895,7 +895,7 @@ impl AyuCore {
                 outgoing: message.outgoing,
                 status: FfiMessageStatus::Sent,
                 reply_to: message.reply_to,
-                media: None,
+                media: message.media.map(media_to_ffi),
             };
             state.store.insert_message(&ffi.clone().into())?;
             result.push(ffi);
@@ -1372,7 +1372,7 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
         outgoing: remote.outgoing,
         status,
         reply_to: remote.reply_to,
-        media: None,
+        media: remote.media,
     }
 }
 
@@ -1515,6 +1515,15 @@ fn load_plugin(path: &str) -> AyuResult<PluginPackage> {
         total_bytes: package.total_uncompressed_bytes,
         entry_source: package.entry_source,
     })
+}
+
+fn media_to_ffi(media: MediaRef) -> FfiMedia {
+    FfiMedia {
+        id: media.id,
+        kind: media.kind.into(),
+        size_bytes: media.size_bytes,
+        mime_type: media.mime_type,
+    }
 }
 
 fn permission_views(manifest: &Manifest) -> Vec<FfiPluginPermission> {
