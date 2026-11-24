@@ -151,6 +151,9 @@ pub struct RemoteStory {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteStoryPeer {
     pub peer_id: i64,
+    /// Display name from the stories response, used when the chat cache has no
+    /// row yet (e.g. a story from a user the account has not opened).
+    pub name: String,
     pub max_read_id: i64,
     pub stories: Vec<RemoteStory>,
 }
@@ -1016,6 +1019,29 @@ impl TelegramSession {
         let tl::enums::stories::AllStories::Stories(all) = response else {
             return Ok(Vec::new());
         };
+        let mut names: std::collections::HashMap<i64, String> = std::collections::HashMap::new();
+        for user in &all.users {
+            if let tl::enums::User::User(user) = user {
+                let first = user.first_name.clone().unwrap_or_default();
+                let last = user.last_name.clone().unwrap_or_default();
+                let name = format!("{first} {last}");
+                let name = name.trim();
+                if !name.is_empty() {
+                    names.insert(user.id, name.to_string());
+                }
+            }
+        }
+        for chat in &all.chats {
+            match chat {
+                tl::enums::Chat::Chat(chat) => {
+                    names.insert(-chat.id, chat.title.clone());
+                }
+                tl::enums::Chat::Channel(channel) => {
+                    names.insert(-(1_000_000_000_000 + channel.id), channel.title.clone());
+                }
+                _ => {}
+            }
+        }
         let mut result = Vec::new();
         for peer in all.peer_stories {
             let tl::enums::PeerStories::Stories(peer) = peer;
@@ -1044,6 +1070,7 @@ impl TelegramSession {
             if !stories.is_empty() {
                 result.push(RemoteStoryPeer {
                     peer_id,
+                    name: names.get(&peer_id).cloned().unwrap_or_default(),
                     max_read_id,
                     stories,
                 });

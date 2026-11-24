@@ -1430,11 +1430,16 @@ impl AyuCore {
         let state = self.lock();
         let mut result = Vec::with_capacity(peers.len());
         for peer in peers {
-            let title = state
+            let stored_title = state
                 .store
                 .chat(peer.peer_id)?
                 .map(|chat| chat.title)
                 .unwrap_or_default();
+            let title = if stored_title.trim().is_empty() {
+                peer.name.clone()
+            } else {
+                stored_title
+            };
             result.push(FfiStoryPeer {
                 peer_id: peer.peer_id,
                 title,
