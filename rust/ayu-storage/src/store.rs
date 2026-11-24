@@ -701,9 +701,8 @@ mod tests {
         }
         let bytes = std::fs::read(&db.0).unwrap();
         std::fs::write(&db.0, &bytes[..bytes.len().min(128)]).unwrap();
-        match Store::open(&db.0) {
-            Ok(store) => assert!(!store.quick_check().unwrap_or(false)),
-            Err(_) => {}
+        if let Ok(store) = Store::open(&db.0) {
+            assert!(!store.quick_check().unwrap_or(false));
         }
     }
 
