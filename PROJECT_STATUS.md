@@ -32,8 +32,8 @@ history fetch and text send.**
   * one Tokio runtime per session, file-backed session storage (avoids the
     second bundled SQLite that collides with rusqlite);
   * phone → code → 2FA login FSM, dialog + last-message sync, history fetch,
-    text send and a live update stream (new/edit/delete, catch-up) through one
-    UniFFI surface;
+    text send, a live update stream (new/edit/delete, catch-up) and Ghost-aware
+    server read receipts through one UniFFI surface;
   * Compose login gate; API id/hash encrypted with an Android Keystore AES-GCM
     key; the MTProto session file is encrypted with a Keystore-wrapped
     AES-256-GCM data key and lives in app-private `filesDir`.

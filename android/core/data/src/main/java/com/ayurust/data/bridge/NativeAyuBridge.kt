@@ -246,6 +246,10 @@ class NativeAyuBridge private constructor(
         core.telegramPollUpdates().toInt()
     }
 
+    override suspend fun telegramMarkRead(chatId: Long): Boolean = call {
+        core.telegramMarkRead(chatId)
+    }
+
     override suspend fun telegramFetchHistory(
         chatId: Long,
         limit: Int,

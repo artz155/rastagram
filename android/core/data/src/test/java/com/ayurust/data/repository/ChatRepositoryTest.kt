@@ -87,6 +87,7 @@ class ChatRepositoryTest {
         override suspend fun telegramLogout(): TelegramAuthState = TelegramAuthState()
         override suspend fun telegramSyncDialogs(limit: Int): Int = 0
         override suspend fun telegramPollUpdates(): Int = 0
+        override suspend fun telegramMarkRead(chatId: Long): Boolean = false
         override suspend fun telegramFetchHistory(chatId: Long, limit: Int): List<Message> =
             emptyList()
         override suspend fun telegramSendText(chatId: Long, text: String): Message =

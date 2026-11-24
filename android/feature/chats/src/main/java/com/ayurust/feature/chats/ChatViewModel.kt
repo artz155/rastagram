@@ -53,7 +53,9 @@ class ChatViewModel(
         viewModelScope.launch {
             // Pull the latest server page before the first local read, so a
             // freshly synced dialog has more than its last message. Offline
-            // simply falls back to the cache.
+            // simply falls back to the cache. Opening the chat is also the
+            // point where a read receipt is sent, subject to Ghost Mode.
+            telegram.markRead(chatId)
             telegram.fetchHistory(chatId, pageSize)
             loadInitial()
         }

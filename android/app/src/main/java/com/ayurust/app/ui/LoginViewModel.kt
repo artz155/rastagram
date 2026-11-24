@@ -74,6 +74,11 @@ class LoginViewModel(
         repository.submitPassword(password).getOrThrow()
     }
 
+    fun resendCode() {
+        val phone = _state.value.auth.phone ?: return
+        sendCode(phone)
+    }
+
     fun retry() {
         val apiId = secrets.apiId ?: return
         val apiHash = secrets.apiHash ?: return

@@ -733,6 +733,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_logout(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_mark_read(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_open(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates(
@@ -841,6 +843,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_logout(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_mark_read(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_open(`ptr`: Long,`sessionPath`: RustBuffer.ByValue,`apiId`: Int,`apiHash`: RustBuffer.ByValue,`sessionKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_poll_updates(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1067,6 +1071,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_logout() and 0xFFFF) != 60295) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_mark_read() and 0xFFFF) != 14314) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_open() and 0xFFFF) != 42874) {
@@ -1632,6 +1639,12 @@ public interface AyuCoreInterface {
     fun `telegramIsAuthorized`(): FfiTelegramState
     
     fun `telegramLogout`(): FfiTelegramState
+    
+    /**
+     * Marks a chat read on the server unless Ghost Mode suppresses read
+     * receipts. Local rows are still marked read by the caller.
+     */
+    fun `telegramMarkRead`(`chatId`: kotlin.Long): kotlin.Boolean
     
     /**
      * Opens the MTProto session file without touching the network. The first
@@ -2218,6 +2231,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_logout(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Marks a chat read on the server unless Ghost Mode suppresses read
+     * receipts. Local rows are still marked read by the caller.
+     */
+    @Throws(AyuException::class)override fun `telegramMarkRead`(`chatId`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_mark_read(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),_status)
 }
     }
     )

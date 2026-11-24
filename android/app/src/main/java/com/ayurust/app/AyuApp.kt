@@ -59,9 +59,14 @@ fun AyuApp(container: AppContainer) {
     LaunchedEffect(telegram.authorized, lifecycleOwner) {
         if (!telegram.authorized) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var ticks = 0
             while (true) {
                 val applied = container.telegramRepository.pollUpdates().getOrDefault(0)
-                if (applied > 0) {
+                ticks += 1
+                if (applied > 0 || ticks % 30 == 0) {
+                    if (ticks % 30 == 0) {
+                        container.telegramRepository.syncDialogs()
+                    }
                     container.chatRepository.refresh()
                 }
                 kotlinx.coroutines.delay(2_000)
@@ -76,6 +81,7 @@ fun AyuApp(container: AppContainer) {
             onSendCode = loginViewModel::sendCode,
             onSubmitCode = loginViewModel::submitCode,
             onSubmitPassword = loginViewModel::submitPassword,
+            onResendCode = loginViewModel::resendCode,
             onRetry = loginViewModel::retry,
             onResetCredentials = loginViewModel::resetCredentials,
         )

@@ -11,6 +11,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Fetch dialogs and last messages; map Bot API chat ids and upsert through `ayu-storage`.
 - [x] Fetch history pages on demand and persist them.
 - [x] Real-time updates: grammers ordered stream with catch-up; new/edit/delete applied to SQLite by a foreground poller.
+- [x] Server read receipts on chat open, suppressed by Ghost Mode `hideReadReceipts`.
 - [x] Send text through MTProto and persist the returned message.
 - [x] Message composer in `ChatScreen`; sends through MTProto and reloads the local page. Optimistic Sending/Failed rows still pending.
 - [x] Compose login screen (credentials/phone/code/password) wired to `AppContainer`; syncs dialogs after login.

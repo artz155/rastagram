@@ -42,6 +42,7 @@ fun LoginScreen(
     onSendCode: (phone: String) -> Unit,
     onSubmitCode: (code: String) -> Unit,
     onSubmitPassword: (password: String) -> Unit,
+    onResendCode: () -> Unit,
     onRetry: () -> Unit,
     onResetCredentials: () -> Unit,
 ) {
@@ -93,7 +94,11 @@ fun LoginScreen(
                                 state.auth.phone ?: "Sent by Telegram",
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            CodeForm(busy = state.busy, onSubmit = onSubmitCode)
+                            CodeForm(
+                                busy = state.busy,
+                                onSubmit = onSubmitCode,
+                                onResend = onResendCode,
+                            )
                         }
 
                         else -> {
@@ -193,7 +198,11 @@ private fun PhoneForm(busy: Boolean, onSubmit: (String) -> Unit) {
 }
 
 @Composable
-private fun CodeForm(busy: Boolean, onSubmit: (String) -> Unit) {
+private fun CodeForm(
+    busy: Boolean,
+    onSubmit: (String) -> Unit,
+    onResend: () -> Unit,
+) {
     var code by remember { mutableStateOf("") }
     OutlinedTextField(
         value = code,
@@ -210,6 +219,13 @@ private fun CodeForm(busy: Boolean, onSubmit: (String) -> Unit) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text("Sign in")
+    }
+    TextButton(
+        onClick = onResend,
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text("Resend code")
     }
 }
 

@@ -70,6 +70,7 @@ interface AyuBridge {
     suspend fun telegramLogout(): TelegramAuthState
     suspend fun telegramSyncDialogs(limit: Int = 200): Int
     suspend fun telegramPollUpdates(): Int
+    suspend fun telegramMarkRead(chatId: Long): Boolean
     suspend fun telegramFetchHistory(chatId: Long, limit: Int = 50): List<Message>
     suspend fun telegramSendText(chatId: Long, text: String): Message
 }

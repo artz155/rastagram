@@ -745,6 +745,36 @@ impl AyuCore {
         Ok(applied)
     }
 
+    /// Marks a chat read on the server unless Ghost Mode suppresses read
+    /// receipts. Local rows are still marked read by the caller.
+    pub fn telegram_mark_read(&self, chat_id: i64) -> AyuResult<bool> {
+        let (allowed, lifecycle_state) = {
+            let state = self.lock();
+            (
+                !state.ghost.settings().hide_read_receipts,
+                state.lifecycle.state(),
+            )
+        };
+        if !allowed {
+            return Ok(false);
+        }
+        let decision = {
+            let state = self.lock();
+            state
+                .ghost
+                .decide(OutboundAction::ReadHistory, lifecycle_state)
+        };
+        if matches!(decision, Decision::Suppress(_)) {
+            return Ok(false);
+        }
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.mark_read(chat_id)?;
+        Ok(true)
+    }
+
     pub fn telegram_fetch_history(&self, chat_id: i64, limit: u32) -> AyuResult<Vec<FfiMessage>> {
         let messages = {
             let mut guard = self.lock_telegram();

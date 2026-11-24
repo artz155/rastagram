@@ -72,6 +72,11 @@ class TelegramRepository(
         it.telegramPollUpdates()
     }
 
+    /** Server-side read receipt, suppressed by Ghost Mode when configured. */
+    suspend fun markRead(chatId: Long): Result<Boolean> = callResult {
+        it.telegramMarkRead(chatId)
+    }
+
     suspend fun fetchHistory(chatId: Long, limit: Int = 50): Result<List<Message>> = callResult {
         it.telegramFetchHistory(chatId, limit)
     }

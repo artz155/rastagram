@@ -440,6 +440,15 @@ impl TelegramSession {
         })
     }
 
+    /// Marks the dialog as read on the server. The caller must already have
+    /// checked the Ghost policy; this method performs no policy decisions.
+    pub fn mark_read(&mut self, chat_id: i64) -> Result<(), MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        self.runtime
+            .block_on(self.client.mark_as_read(peer))
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
     fn peer_ref(&mut self, chat_id: i64) -> Result<PeerRef, MtError> {
         if let Some(peer) = self.peers.get(&chat_id) {
             return Ok(*peer);
