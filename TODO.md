@@ -13,7 +13,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Real-time updates: grammers ordered stream with catch-up; new/edit/delete applied to SQLite by a foreground poller.
 - [x] Server read receipts on chat open, suppressed by Ghost Mode `hideReadReceipts`.
 - [x] Send text through MTProto and persist the returned message.
-- [x] Message composer in `ChatScreen`; sends through MTProto and reloads the local page. Optimistic Sending/Failed rows still pending.
+- [x] Message composer in `ChatScreen`; sends through MTProto with optimistic Sending and failed states.
 - [x] Compose login screen (credentials/phone/code/password) wired to `AppContainer`; syncs dialogs after login.
 - [ ] Instrumented test with a throwaway test account/API key supplied via env (never commit credentials).
 

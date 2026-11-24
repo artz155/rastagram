@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ayurust.data.model.Message
+import com.ayurust.data.model.MessageStatus
 import com.ayurust.data.repository.MessageRepository
 import com.ayurust.data.repository.TelegramRepository
 import kotlinx.coroutines.CancellationException
@@ -99,7 +100,25 @@ class ChatViewModel(
     fun send(text: String) {
         val body = text.trim()
         if (body.isEmpty() || _state.value.sending) return
-        _state.update { it.copy(sending = true, sendError = null) }
+        val temporaryId = -System.currentTimeMillis()
+        val optimistic = Message(
+            id = temporaryId,
+            chatId = chatId,
+            senderId = null,
+            sentAt = System.currentTimeMillis() / 1_000,
+            text = body,
+            outgoing = true,
+            status = MessageStatus.SENDING,
+            replyTo = null,
+            media = null,
+        )
+        _state.update {
+            it.copy(
+                messages = (listOf(optimistic) + it.messages).take(maxInMemory),
+                sending = true,
+                sendError = null,
+            )
+        }
         viewModelScope.launch {
             try {
                 telegram.sendText(chatId, body).getOrThrow()
@@ -108,8 +127,11 @@ class ChatViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                _state.update {
-                    it.copy(
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.map {
+                            if (it.id == temporaryId) it.copy(status = MessageStatus.FAILED) else it
+                        },
                         sending = false,
                         sendError = error.message ?: "message was not sent",
                     )
