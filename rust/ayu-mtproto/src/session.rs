@@ -1,0 +1,239 @@
+//! File-backed Telegram session storage.
+//!
+//! grammers' optional SQLite storage links a second bundled SQLite, which
+//! collides with rusqlite's bundled build in the same binary. This storage keeps
+//! the same session data in an atomically replaced JSON file instead. The file
+//! contains authorization keys and must live in app-private storage; callers may
+//! additionally encrypt it (the format is opaque bytes to this crate).
+//!
+//! Writes are synchronous and small (a few KiB). They happen on session-state
+//! changes such as a new auth key or cached peer, not per message.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use grammers_session::types::{DcOption, PeerId, PeerInfo, UpdateState, UpdatesState};
+use grammers_session::{BoxFuture, Session, SessionData};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug)]
+pub struct SessionError(String);
+
+impl fmt::Display for SessionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+impl From<std::io::Error> for SessionError {
+    fn from(value: std::io::Error) -> Self {
+        Self(value.to_string())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Snapshot {
+    home_dc: i32,
+    dc_options: Vec<DcOption>,
+    peers: Vec<(PeerId, PeerInfo)>,
+    updates: UpdatesState,
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        let data = SessionData::default();
+        Self {
+            home_dc: data.home_dc,
+            dc_options: data.dc_options.into_values().collect(),
+            peers: Vec::new(),
+            updates: data.updates_state,
+        }
+    }
+}
+
+struct State {
+    home_dc: i32,
+    dc_options: HashMap<i32, DcOption>,
+    peers: HashMap<PeerId, PeerInfo>,
+    updates: UpdatesState,
+}
+
+impl From<Snapshot> for State {
+    fn from(snapshot: Snapshot) -> Self {
+        Self {
+            home_dc: snapshot.home_dc,
+            dc_options: snapshot
+                .dc_options
+                .into_iter()
+                .map(|option| (option.id, option))
+                .collect(),
+            peers: snapshot.peers.into_iter().collect(),
+            updates: snapshot.updates,
+        }
+    }
+}
+
+impl State {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            home_dc: self.home_dc,
+            dc_options: self.dc_options.values().cloned().collect(),
+            peers: self
+                .peers
+                .iter()
+                .map(|(id, info)| (*id, info.clone()))
+                .collect(),
+            updates: self.updates.clone(),
+        }
+    }
+}
+
+pub struct FileSession {
+    path: PathBuf,
+    state: Mutex<State>,
+}
+
+impl FileSession {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, SessionError> {
+        let path = path.as_ref().to_path_buf();
+        let snapshot = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|error| SessionError(format!("corrupt session file: {error}")))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Snapshot::default(),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Self {
+            path,
+            state: Mutex::new(snapshot.into()),
+        })
+    }
+
+    fn with_state<T>(&self, mutate: impl FnOnce(&mut State) -> T) -> Result<T, SessionError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SessionError("session lock poisoned".into()))?;
+        let result = mutate(&mut state);
+        self.persist(&state)?;
+        Ok(result)
+    }
+
+    fn persist(&self, state: &State) -> Result<(), SessionError> {
+        let bytes = serde_json::to_vec(&state.snapshot())
+            .map_err(|error| SessionError(error.to_string()))?;
+        let temporary = self.path.with_extension("tmp");
+        fs::write(&temporary, bytes)?;
+        // Windows cannot atomically replace an existing file with rename, so
+        // remove first; a crash between the two leaves the .tmp file and the
+        // previous session missing, which correctly forces a re-login.
+        if self.path.exists() {
+            fs::remove_file(&self.path)?;
+        }
+        fs::rename(temporary, &self.path)?;
+        Ok(())
+    }
+}
+
+impl Session for FileSession {
+    type Error = SessionError;
+
+    fn home_dc_id(&self) -> Result<i32, SessionError> {
+        Ok(self
+            .state
+            .lock()
+            .map_err(|_| SessionError("session lock poisoned".into()))?
+            .home_dc)
+    }
+
+    fn set_home_dc_id(&self, dc_id: i32) -> BoxFuture<'_, Result<(), SessionError>> {
+        Box::pin(async move { self.with_state(|state| state.home_dc = dc_id) })
+    }
+
+    fn dc_option(&self, dc_id: i32) -> Result<Option<DcOption>, SessionError> {
+        Ok(self
+            .state
+            .lock()
+            .map_err(|_| SessionError("session lock poisoned".into()))?
+            .dc_options
+            .get(&dc_id)
+            .cloned())
+    }
+
+    fn set_dc_option(&self, dc_option: &DcOption) -> BoxFuture<'_, Result<(), SessionError>> {
+        let option = dc_option.clone();
+        Box::pin(async move {
+            self.with_state(|state| {
+                state.dc_options.insert(option.id, option);
+            })
+        })
+    }
+
+    fn peer(&self, peer: PeerId) -> BoxFuture<'_, Result<Option<PeerInfo>, SessionError>> {
+        Box::pin(async move {
+            Ok(self
+                .state
+                .lock()
+                .map_err(|_| SessionError("session lock poisoned".into()))?
+                .peers
+                .get(&peer)
+                .cloned())
+        })
+    }
+
+    fn cache_peer(&self, peer: PeerInfo) -> BoxFuture<'_, Result<(), SessionError>> {
+        Box::pin(async move {
+            self.with_state(|state| {
+                if let Some(existing) = state.peers.get_mut(&peer.id()) {
+                    existing.extend_info(&peer);
+                } else {
+                    state.peers.insert(peer.id(), peer);
+                }
+            })
+        })
+    }
+
+    fn updates_state(&self) -> BoxFuture<'_, Result<UpdatesState, SessionError>> {
+        Box::pin(async move {
+            Ok(self
+                .state
+                .lock()
+                .map_err(|_| SessionError("session lock poisoned".into()))?
+                .updates
+                .clone())
+        })
+    }
+
+    fn set_update_state(&self, update: UpdateState) -> BoxFuture<'_, Result<(), SessionError>> {
+        Box::pin(async move {
+            self.with_state(|state| match update {
+                UpdateState::All(all) => state.updates = all,
+                UpdateState::Primary { pts, date, seq } => {
+                    state.updates.pts = pts;
+                    state.updates.date = date;
+                    state.updates.seq = seq;
+                }
+                UpdateState::Secondary { qts } => state.updates.qts = qts,
+                UpdateState::Channel { id, pts } => {
+                    if let Some(channel) = state
+                        .updates
+                        .channels
+                        .iter_mut()
+                        .find(|channel| channel.id == id)
+                    {
+                        channel.pts = pts;
+                    } else {
+                        state
+                            .updates
+                            .channels
+                            .push(grammers_session::types::ChannelState { id, pts });
+                    }
+                }
+            })
+        })
+    }
+}

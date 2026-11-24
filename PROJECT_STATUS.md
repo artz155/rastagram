@@ -4,8 +4,9 @@ Last updated: 2026-11-24
 
 ## Current stage
 
-**Stage 0 (research) and Stage 1вЂ“2 (foundation + performance foundation) are
-complete. Stage 3 is partially complete. Stage 4 has not started.**
+**Stage 0 (research), Stage 1-2 (foundation) are complete. Stage 3 is
+partially complete. Stage 4 has a working vertical slice: login, dialog sync,
+history fetch and text send.**
 
 ## Done and verified
 
@@ -17,7 +18,7 @@ complete. Stage 3 is partially complete. Stage 4 has not started.**
   * SQLite schema v1 with WAL, keyset pagination, denormalised dialog rows,
     settings, plugin KV, additive migrations;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 93 tests pass; clippy `-D warnings` clean.
+  * 97 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`, `:benchmark`;
   * Compose chat list (search, archive switch, skeleton, empty state), chat
@@ -27,6 +28,15 @@ complete. Stage 3 is partially complete. Stage 4 has not started.**
   * 9 JVM tests pass, including 2 real FFI round-trips against `ayu_ffi.dll`.
 * **APK**: `:app:assembleDebug` succeeds; `libayu_ffi.so` (arm64-v8a) is packaged.
 * **WASM runtime** (`ayu-wasm`): no-import wasmi sandbox with fuel, memory and I/O caps, JSON event ABI, example plugin and 8 tests.
+* **Telegram MTProto vertical slice** (`ayu-mtproto`, grammers 0.12):
+  * one Tokio runtime per session, file-backed session storage (avoids the
+    second bundled SQLite that collides with rusqlite);
+  * phone → code → 2FA login FSM, dialog + last-message sync, history fetch and
+    text send through one UniFFI surface;
+  * Compose login gate; API id/hash encrypted with an Android Keystore AES-GCM
+    key; session lives in app-private `filesDir`.
+  * Verified by host compilation, 4 FSM tests and APK build. **No live account
+    has been exercised yet** (no credentials/device in this environment).
 * **Plugin engine foundation**: `.ayup` inspection with ZIP/path/size limits,
   manifest validation, 12 permissions with risk levels, registry with grants,
   dependency checks, crash auto-disable and Safe Mode; static exteraGram
@@ -36,28 +46,27 @@ complete. Stage 3 is partially complete. Stage 4 has not started.**
 
 ## Last failures encountered
 
+* **No live Telegram account has been exercised**: login, dialog sync and send
+  compile and build into the APK, but this environment has no api_id/api_hash,
+  test account or Android device. Treat the network path as unverified until
+  the instrumented test in TODO.md passes.
 * JNA/UniFFI library loading on a real Android device has **not** been exercised
   yet; host JVM loading works.
 * Earlier Gradle test workers crashed when the checkout lived under a non-ASCII
   path with a non-ASCII `GRADLE_USER_HOME`. The whole repository and the local
-  toolchain/caches now live in `C:\AyuRust` (`.tools`, `.gradle-home`), which
-  removes the issue; this is also documented in docs/BUILD.md.
+  toolchain/caches now live in `C:\AyuRust` (`.tools`, `.gradle-home`); the
+  Android Rust build script also pins the local `RUSTUP_HOME` and mingw PATH.
 
 ## Next step (single most important)
 
-Start **Stage 4 vertical slice** with `grammers-client 0.12` behind
-`rust/ayu-mtproto`:
+Run the Stage 4 vertical slice against a real test account, then close the
+gaps found in that run:
 
-1. Create the crate with a `TelegramSession` actor (single Tokio runtime, no
-   per-message tasks), login state machine (phone в†’ code в†’ 2FA), encrypted
-   session storage via Android Keystore bridge (never SQLite plaintext).
-2. Map dialogs/messages into `ayu-core` models and persist through `ayu-storage`.
-3. Wire update sequencing (`SequenceGate`) into the session loop and apply
-   Ghost policy before `readHistory`/`setTyping`/`updateStatus`.
-4. Add the Compose login flow and replace the startup `SyncDeferred` phase with
-   the real sync pipeline.
-
-Before that, optionally close the remaining Stage 3 safety gap: run the Python
-runtime out-of-process with Chaquopy and the WASM host with wasmtime limits.
+1. Enter api_id/api_hash and log in on a device; verify code, 2FA, dialog sync,
+   history and send. Record failures and fix flood-wait/resend handling.
+2. Add the message composer with optimistic Sending/Sent/Failed states.
+3. Wire real-time updates through `SequenceGate` and `updates.getDifference`.
+4. Encrypt the session file at rest (Keystore-wrapped key) and add the
+   instrumented credential test.
 
 See [TODO.md](../TODO.md) for the concrete backlog.

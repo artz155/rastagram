@@ -1,0 +1,125 @@
+package com.ayurust.app.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.ayurust.app.security.SecretStore
+import com.ayurust.data.model.TelegramAuthState
+import com.ayurust.data.repository.TelegramRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class LoginUiState(
+    val auth: TelegramAuthState = TelegramAuthState(),
+    val busy: Boolean = false,
+    val error: String? = null,
+    val needsCredentials: Boolean = false,
+)
+
+class LoginViewModel(
+    private val repository: TelegramRepository,
+    private val secrets: SecretStore,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(
+        LoginUiState(
+            needsCredentials = !secrets.hasCredentials,
+            busy = secrets.hasCredentials,
+        ),
+    )
+    val state: StateFlow<LoginUiState> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.state.collect { auth ->
+                _state.update { current ->
+                    current.copy(
+                        auth = auth,
+                        busy = if (auth.authorized) false else current.busy,
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveCredentials(apiIdText: String, apiHashText: String) {
+        val apiId = apiIdText.trim().toIntOrNull()
+        val apiHash = apiHashText.trim()
+        if (apiId == null || apiId <= 0) {
+            _state.update { it.copy(error = "API ID must be a positive number") }
+            return
+        }
+        if (apiHash.length < 16) {
+            _state.update { it.copy(error = "API hash looks too short") }
+            return
+        }
+        secrets.apiId = apiId
+        secrets.apiHash = apiHash
+        _state.update { it.copy(needsCredentials = false, error = null) }
+        restore(apiId, apiHash)
+    }
+
+    fun sendCode(phone: String) = launch {
+        repository.requestCode(phone).getOrThrow()
+    }
+
+    fun submitCode(code: String) = launch {
+        repository.submitCode(code).getOrThrow()
+    }
+
+    fun submitPassword(password: String) = launch {
+        repository.submitPassword(password).getOrThrow()
+    }
+
+    fun retry() {
+        val apiId = secrets.apiId ?: return
+        val apiHash = secrets.apiHash ?: return
+        restore(apiId, apiHash)
+    }
+
+    /** The native bridge opens asynchronously; retry once it is ready. */
+    fun onBridgeReady() {
+        val apiId = secrets.apiId ?: return
+        val apiHash = secrets.apiHash ?: return
+        if (_state.value.auth.authorized || _state.value.busy) return
+        restore(apiId, apiHash)
+    }
+
+    fun resetCredentials() {
+        secrets.clear()
+        _state.value = LoginUiState(needsCredentials = true)
+    }
+
+    private fun restore(apiId: Int, apiHash: String) = launch {
+        repository.restore(apiId, apiHash).getOrThrow()
+    }
+
+    private fun launch(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true, error = null) }
+            try {
+                block()
+                _state.update { it.copy(busy = false) }
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        error = error.message ?: "Telegram request failed",
+                    )
+                }
+            }
+        }
+    }
+
+    class Factory(
+        private val repository: TelegramRepository,
+        private val secrets: SecretStore,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+            LoginViewModel(repository, secrets) as T
+    }
+}

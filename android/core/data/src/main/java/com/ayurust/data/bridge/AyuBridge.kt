@@ -11,6 +11,7 @@ import com.ayurust.data.model.GhostSettingsPatch
 import com.ayurust.data.model.LifecycleEffect
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
+import com.ayurust.data.model.TelegramAuthState
 
 /**
  * Boundary between Kotlin and the Rust core.
@@ -54,4 +55,15 @@ interface AyuBridge {
     suspend fun onNetworkLost(nowMs: Long): List<LifecycleEffect>
     suspend fun onNetworkRestored(): List<LifecycleEffect>
     suspend fun onTerminate(): List<LifecycleEffect>
+
+    suspend fun telegramOpen(sessionPath: String, apiId: Int, apiHash: String): TelegramAuthState
+    suspend fun telegramState(): TelegramAuthState
+    suspend fun telegramIsAuthorized(): TelegramAuthState
+    suspend fun telegramRequestCode(phone: String): TelegramAuthState
+    suspend fun telegramSubmitCode(code: String): TelegramAuthState
+    suspend fun telegramSubmitPassword(password: String): TelegramAuthState
+    suspend fun telegramLogout(): TelegramAuthState
+    suspend fun telegramSyncDialogs(limit: Int = 200): Int
+    suspend fun telegramFetchHistory(chatId: Long, limit: Int = 50): List<Message>
+    suspend fun telegramSendText(chatId: Long, text: String): Message
 }

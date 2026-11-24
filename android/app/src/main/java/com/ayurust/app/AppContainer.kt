@@ -10,7 +10,9 @@ import com.ayurust.data.lifecycle.NetworkMonitor
 import com.ayurust.data.repository.ChatRepository
 import com.ayurust.data.repository.GhostRepository
 import com.ayurust.data.repository.MessageRepository
+import com.ayurust.data.repository.TelegramRepository
 import com.ayurust.data.startup.StartupCoordinator
+import com.ayurust.app.security.SecretStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +30,11 @@ class AppContainer(context: Context) {
     val chatRepository = ChatRepository(bridgeProvider)
     val messageRepository = MessageRepository(bridgeProvider)
     val ghostRepository = GhostRepository(bridgeProvider)
+    val secrets = SecretStore(appContext)
+    val telegramRepository = TelegramRepository(
+        provider = bridgeProvider,
+        sessionFile = File(appContext.filesDir, "telegram.session"),
+    )
 
     val startup = StartupCoordinator(bridgeProvider, chatRepository, ghostRepository, scope)
 

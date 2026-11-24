@@ -53,6 +53,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val audit by container.ghostRepository.audit.collectAsState()
     val bridgeStatus by container.bridgeProvider.status.collectAsState()
     val startup by container.startup.state.collectAsState()
+    val telegram by container.telegramRepository.state.collectAsState()
     val scope = rememberCoroutineScope()
 
     var stats by remember { mutableStateOf<CoreStats?>(null) }
@@ -91,6 +92,36 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item(key = "account") {
+                Card {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(
+                            telegram.me ?: "Telegram account",
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (telegram.authorized) "Connected through the Rust MTProto core"
+                            else "Not signed in",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            enabled = telegram.authorized && !busy,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    container.telegramRepository.logout()
+                                    busy = false
+                                }
+                            },
+                        ) {
+                            Text("Sign out")
+                        }
+                    }
+                }
+            }
+
             item(key = "intro") {
                 Card {
                     Column(Modifier.padding(14.dp)) {

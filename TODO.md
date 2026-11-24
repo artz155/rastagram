@@ -1,17 +1,19 @@
-# TODO
+﻿# TODO
 
 Only current, actionable work. Completed items are removed rather than archived.
 
-## P0 — Stage 4: MTProto vertical slice
+## P0 - Stage 4: MTProto vertical slice
 
-- [ ] Add `rust/ayu-mtproto` (grammers-client 0.12) with a single session actor and Tokio runtime owned by Rust (no runtime per request).
-- [ ] Login flow: send code, sign in, 2FA password, resend/flood-wait handling; explicit error mapping to Kotlin.
-- [ ] Session storage encrypted with a Keystore-held key; never put `api_hash` or auth keys in SQLite/plugins.
-- [ ] Fetch dialogs and last messages; upsert through `ayu-storage`; emit incremental UI updates.
-- [ ] Fetch history pages on demand and persist them; preserve keyset pagination invariants.
+- [x] `rust/ayu-mtproto` (grammers-client 0.12): one Tokio runtime and sender pool per session, file-backed session storage.
+- [x] Login: send code, sign in, 2FA password, explicit errors to Kotlin.
+- [ ] Login polish: resend code, flood-wait countdown, privacy/terms notice before first request.
+- [ ] Encrypt the session file at rest with an Android Keystore key (today it is app-private but plaintext JSON; `api_hash` is already Keystore-encrypted).
+- [x] Fetch dialogs and last messages; map Bot API chat ids and upsert through `ayu-storage`.
+- [x] Fetch history pages on demand and persist them.
 - [ ] Real-time updates: drive `SequenceGate`, request `updates.getDifference` on gaps, dedupe, apply to storage.
-- [ ] Send text messages with optimistic local row + status transitions (Sending → Sent/Read/Failed).
-- [ ] Compose login screen + auth state in `AppContainer`; remove `SyncDeferred` messaging.
+- [x] Send text through MTProto and persist the returned message.
+- [ ] Message composer in `ChatScreen` + optimistic Sending/Sent/Failed states; currently send is backend-only.
+- [x] Compose login screen (credentials/phone/code/password) wired to `AppContainer`; syncs dialogs after login.
 - [ ] Instrumented test with a throwaway test account/API key supplied via env (never commit credentials).
 
 ## P1 — Finish Stage 3 safety

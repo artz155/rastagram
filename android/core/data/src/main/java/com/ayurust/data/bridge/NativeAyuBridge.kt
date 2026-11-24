@@ -15,6 +15,8 @@ import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
 import com.ayurust.data.model.MessageStatus
+import com.ayurust.data.model.TelegramAuthState
+import com.ayurust.data.model.TelegramLoginStep
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,6 +28,8 @@ import uniffi.ayu_ffi.FfiGhostDecision
 import uniffi.ayu_ffi.FfiGhostSettings
 import uniffi.ayu_ffi.FfiGhostSettingsPatch
 import uniffi.ayu_ffi.FfiLifecycleEffect
+import uniffi.ayu_ffi.FfiLoginStep
+import uniffi.ayu_ffi.FfiTelegramState
 import uniffi.ayu_ffi.FfiLifecycleState
 import uniffi.ayu_ffi.FfiMedia
 import uniffi.ayu_ffi.FfiMediaKind
@@ -36,7 +40,7 @@ import uniffi.ayu_ffi.FfiMessageStatus
  * Production bridge over UniFFI-generated bindings.
  *
  * Every method hops to [dispatcher]; no native call can run on the main thread.
- * Mapping allocates only small Kotlin objects — no message bodies are copied
+ * Mapping allocates only small Kotlin objects вЂ” no message bodies are copied
  * twice because the generated layer already hands us Kotlin strings.
  *
  * `System.loadLibrary` is invoked once before the generated library object is
@@ -201,6 +205,53 @@ class NativeAyuBridge private constructor(
         core.onTerminate().map(FfiLifecycleEffect::toDomain)
     }
 
+    override suspend fun telegramOpen(
+        sessionPath: String,
+        apiId: Int,
+        apiHash: String,
+    ): TelegramAuthState = call {
+        core.telegramOpen(sessionPath, apiId.toUInt(), apiHash).toDomain()
+    }
+
+    override suspend fun telegramState(): TelegramAuthState = call {
+        core.telegramState().toDomain()
+    }
+
+    override suspend fun telegramIsAuthorized(): TelegramAuthState = call {
+        core.telegramIsAuthorized().toDomain()
+    }
+
+    override suspend fun telegramRequestCode(phone: String): TelegramAuthState = call {
+        core.telegramRequestCode(phone).toDomain()
+    }
+
+    override suspend fun telegramSubmitCode(code: String): TelegramAuthState = call {
+        core.telegramSubmitCode(code).toDomain()
+    }
+
+    override suspend fun telegramSubmitPassword(password: String): TelegramAuthState = call {
+        core.telegramSubmitPassword(password).toDomain()
+    }
+
+    override suspend fun telegramLogout(): TelegramAuthState = call {
+        core.telegramLogout().toDomain()
+    }
+
+    override suspend fun telegramSyncDialogs(limit: Int): Int = call {
+        core.telegramSyncDialogs(limit.toUInt()).toInt()
+    }
+
+    override suspend fun telegramFetchHistory(
+        chatId: Long,
+        limit: Int,
+    ): List<Message> = call {
+        core.telegramFetchHistory(chatId, limit.toUInt()).map(FfiMessage::toDomain)
+    }
+
+    override suspend fun telegramSendText(chatId: Long, text: String): Message = call {
+        core.telegramSendText(chatId, text).toDomain()
+    }
+
     private suspend fun <T> call(block: () -> T): T = withContext(dispatcher) { block() }
 
     companion object {
@@ -348,3 +399,16 @@ private fun FfiLifecycleEffect.toDomain(): LifecycleEffect = when (this) {
     FfiLifecycleEffect.CancelReconnect -> LifecycleEffect.CancelReconnect
     FfiLifecycleEffect.CloseNetwork -> LifecycleEffect.CloseNetwork
 }
+
+private fun FfiTelegramState.toDomain(): TelegramAuthState = TelegramAuthState(
+    step = when (step) {
+        FfiLoginStep.IDLE -> TelegramLoginStep.IDLE
+        FfiLoginStep.AWAITING_CODE -> TelegramLoginStep.AWAITING_CODE
+        FfiLoginStep.AWAITING_PASSWORD -> TelegramLoginStep.AWAITING_PASSWORD
+        FfiLoginStep.AUTHORIZED -> TelegramLoginStep.AUTHORIZED
+    },
+    authorized = authorized,
+    me = me,
+    phone = phone,
+    passwordHint = passwordHint,
+)

@@ -12,3 +12,4 @@ the old one instead of rewriting history.
 | [0005](0005-sqlite-schema.md) | Single SQLite owner, denormalised dialogs, keyset paging | accepted, implemented |
 | [0006](0006-uniffi-jna.md) | UniFFI facade, committed bindings, JNA trade-off | accepted, implemented |
 | [0007](0007-wasmi-runtime.md) | wasmi for the WebAssembly plugin host | accepted, implemented |
+| [0008](0008-file-session.md) | File-backed MTProto session instead of grammers SQLite | accepted, implemented |

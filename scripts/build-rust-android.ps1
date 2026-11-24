@@ -18,6 +18,22 @@ $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $apiLevel = 26
 
+# Use the repository-local Rust toolchain. The default rustup home contains a
+# non-ASCII user name, which GNU ld cannot link from on Windows.
+$localRustup = Join-Path $repoRoot ".tools\rustup"
+$localCargo = Join-Path $repoRoot ".tools\cargo"
+if (Test-Path $localRustup) { $env:RUSTUP_HOME = $localRustup }
+if (Test-Path $localCargo) {
+    $env:CARGO_HOME = $localCargo
+    $env:PATH = "$localCargo\bin;$env:PATH"
+}
+# Cargo also builds host build-scripts while targeting Android. Some crates pull
+# windows-sys for the host and need dlltool/ar from the local mingw toolchain.
+$hostMingw = Join-Path $repoRoot ".tools\mingw64\bin"
+if (Test-Path $hostMingw) {
+    $env:PATH = "$hostMingw;$env:PATH"
+}
+
 function Resolve-Ndk {
     foreach ($candidate in @($env:ANDROID_NDK_HOME, $env:ANDROID_NDK_ROOT)) {
         if ($candidate -and (Test-Path $candidate)) { return (Resolve-Path $candidate).Path }

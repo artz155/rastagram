@@ -3,6 +3,7 @@ package com.ayurust.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -13,6 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ayurust.app.ui.LoginScreen
+import com.ayurust.app.ui.LoginViewModel
 import com.ayurust.app.ui.SettingsScreen
 import com.ayurust.feature.chats.ChatListScreen
 import com.ayurust.feature.chats.ChatListViewModel
@@ -29,6 +32,38 @@ private sealed interface Screen {
 fun AyuApp(container: AppContainer) {
     val startup by container.startup.state.collectAsState()
     val bridgeStatus by container.bridgeProvider.status.collectAsState()
+    val telegram by container.telegramRepository.state.collectAsState()
+    val loginFactory = remember(container) {
+        LoginViewModel.Factory(container.telegramRepository, container.secrets)
+    }
+    val loginViewModel: LoginViewModel = viewModel(factory = loginFactory)
+    val loginState by loginViewModel.state.collectAsState()
+
+    LaunchedEffect(telegram.authorized) {
+        if (telegram.authorized) {
+            container.telegramRepository.syncDialogs()
+            container.chatRepository.refresh()
+        }
+    }
+
+    LaunchedEffect(bridgeStatus) {
+        if (bridgeStatus is com.ayurust.data.model.BridgeStatus.Ready) {
+            loginViewModel.onBridgeReady()
+        }
+    }
+
+    if (!telegram.authorized) {
+        LoginScreen(
+            state = loginState,
+            onSaveCredentials = loginViewModel::saveCredentials,
+            onSendCode = loginViewModel::sendCode,
+            onSubmitCode = loginViewModel::submitCode,
+            onSubmitPassword = loginViewModel::submitPassword,
+            onRetry = loginViewModel::retry,
+            onResetCredentials = loginViewModel::resetCredentials,
+        )
+        return
+    }
 
     var chatId by rememberSaveable { mutableLongStateOf(0L) }
     var chatTitle by rememberSaveable { mutableStateOf("") }

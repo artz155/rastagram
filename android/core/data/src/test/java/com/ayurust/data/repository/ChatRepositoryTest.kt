@@ -14,6 +14,7 @@ import com.ayurust.data.model.GhostSettingsPatch
 import com.ayurust.data.model.LifecycleEffect
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
+import com.ayurust.data.model.TelegramAuthState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -70,6 +71,24 @@ class ChatRepositoryTest {
         override suspend fun onNetworkLost(nowMs: Long): List<LifecycleEffect> = emptyList()
         override suspend fun onNetworkRestored(): List<LifecycleEffect> = emptyList()
         override suspend fun onTerminate(): List<LifecycleEffect> = emptyList()
+        override suspend fun telegramOpen(
+            sessionPath: String,
+            apiId: Int,
+            apiHash: String,
+        ): TelegramAuthState = TelegramAuthState()
+        override suspend fun telegramState(): TelegramAuthState = TelegramAuthState()
+        override suspend fun telegramIsAuthorized(): TelegramAuthState = TelegramAuthState()
+        override suspend fun telegramRequestCode(phone: String): TelegramAuthState =
+            TelegramAuthState()
+        override suspend fun telegramSubmitCode(code: String): TelegramAuthState = TelegramAuthState()
+        override suspend fun telegramSubmitPassword(password: String): TelegramAuthState =
+            TelegramAuthState()
+        override suspend fun telegramLogout(): TelegramAuthState = TelegramAuthState()
+        override suspend fun telegramSyncDialogs(limit: Int): Int = 0
+        override suspend fun telegramFetchHistory(chatId: Long, limit: Int): List<Message> =
+            emptyList()
+        override suspend fun telegramSendText(chatId: Long, text: String): Message =
+            error("not used")
     }
 
     private fun chat(id: Long, unread: Int = 0) = Chat(

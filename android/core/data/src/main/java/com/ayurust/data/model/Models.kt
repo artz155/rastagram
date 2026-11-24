@@ -133,3 +133,13 @@ data class StartupState(
     val bridgeStatus: BridgeStatus = BridgeStatus.Idle,
     val detail: String? = null,
 )
+
+enum class TelegramLoginStep { IDLE, AWAITING_CODE, AWAITING_PASSWORD, AUTHORIZED }
+
+data class TelegramAuthState(
+    val step: TelegramLoginStep = TelegramLoginStep.IDLE,
+    val authorized: Boolean = false,
+    val me: String? = null,
+    val phone: String? = null,
+    val passwordHint: String? = null,
+)

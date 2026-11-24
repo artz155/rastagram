@@ -1,0 +1,15 @@
+﻿[package]
+name = "ayu-mtproto"
+description = "Telegram MTProto session actor and login flow for AyuRust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+grammers-client = "0.12.0"
+grammers-session = { version = "0.12.0", default-features = false, features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1.48.0", features = ["rt-multi-thread", "time", "sync", "macros"] }

@@ -52,14 +52,15 @@ Exit criteria: an example Python plugin and an example WASM plugin run through
 the same API, respect permissions, survive crashes, and cannot access the MTProto
 session or main DB. Safe Mode verified by an instrumented test.
 
-## Stage 4 — Telegram core (next)
+## Stage 4 - Telegram core (started)
 
-1. `rust/ayu-mtproto` with grammers 0.12; one session actor + Tokio runtime.
-2. Login (phone, code, 2FA), resend and flood-wait handling.
-3. Keystore-encrypted session persistence.
-4. Dialogs, history pages, send/receive, live updates with `SequenceGate`.
-5. Optimistic message statuses and failure recovery.
-6. Compose login flow; replace `SyncDeferred`.
+Done: `rust/ayu-mtproto` with grammers 0.12 (one runtime + sender pool), login
+phone/code/2FA, file-backed session storage, dialog/last-message sync, history
+fetch, text send, UniFFI surface and Compose login gate.
+
+Remaining: live-device test, resend/flood-wait UX, Keystore encryption of the
+session file, composer with optimistic statuses, real-time updates through
+`SequenceGate`, process-death/reconnect verification.
 
 Exit criteria: the seven-step vertical slice works on a physical device, survives
 process death and restart, and reconnects after network loss without duplicate

@@ -25,6 +25,7 @@ makes impossible.
                         ▼
 Rust workspace
  ├── ayu-ffi          facade object `AyuCore`; the only exported surface
+ ├── ayu-mtproto      grammers client, Tokio runtime, login FSM, file session
  ├── ayu-core         domain model, policies (no I/O, no threads, no clock)
  ├── ayu-storage      SQLite ownership, migrations, repositories
  └── ayu-plugins      manifests, package inspection, permission registry

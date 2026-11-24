@@ -38,7 +38,7 @@ Why no Room, Hilt, Navigation, Coil, Retrofit:
 | `serde` / `serde_json` | 1.0.229 / 1.0.140+ | MIT OR Apache-2.0 | manifests, models |
 | `thiserror` | 2.0.17 | MIT OR Apache-2.0 | typed errors |
 | `zip` | 9.8.2 (`deflate`) | MIT | `.ayup` inspection |
-| `grammers-client` | 0.12.0 (planned) | MIT OR Apache-2.0 | MTProto high-level client |
+| `grammers-client` | 0.12.0 | MIT OR Apache-2.0 | MTProto high-level client, implemented in `ayu-mtproto` |
 
 Toolchain: Rust stable **1.100.0** (2026-11-09); `rust-version = 1.82` is the
 declared MSRV floor, not a tested matrix.

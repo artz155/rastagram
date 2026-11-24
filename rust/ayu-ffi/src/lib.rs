@@ -12,6 +12,7 @@ use ayu_core::lifecycle::{AppLifecycle, LifecycleConfig, LifecycleEffect, Lifecy
 use ayu_core::model::{
     ChatKind, ChatSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
 };
+use ayu_mtproto::{LoginStep, MtError, RemoteChatKind, TelegramConfig, TelegramSession};
 use ayu_storage::{StorageError, Store};
 
 uniffi::setup_scaffolding!();
@@ -22,6 +23,19 @@ pub enum AyuError {
     Storage(String),
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
+    #[error("network: {0}")]
+    Network(String),
+}
+
+impl From<MtError> for AyuError {
+    fn from(value: MtError) -> Self {
+        match value {
+            MtError::Config(message) | MtError::Login(message) => {
+                AyuError::InvalidArgument(message)
+            }
+            other => AyuError::Network(other.to_string()),
+        }
+    }
 }
 
 impl From<StorageError> for AyuError {
@@ -118,6 +132,23 @@ pub struct FfiStoreStats {
     pub messages: i64,
     pub database_bytes: i64,
     pub settings: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiLoginStep {
+    Idle,
+    AwaitingCode,
+    AwaitingPassword,
+    Authorized,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTelegramState {
+    pub step: FfiLoginStep,
+    pub authorized: bool,
+    pub me: Option<String>,
+    pub phone: Option<String>,
+    pub password_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -433,6 +464,7 @@ struct CoreState {
 #[derive(uniffi::Object)]
 pub struct AyuCore {
     state: Mutex<CoreState>,
+    telegram: Mutex<Option<TelegramSession>>,
 }
 
 #[uniffi::export]
@@ -455,6 +487,7 @@ impl AyuCore {
                 ghost: GhostPolicy::new(settings),
                 audit: ayu_core::ghost::GhostAuditLog::new(256),
             }),
+            telegram: Mutex::new(None),
         }))
     }
 
@@ -528,6 +561,205 @@ impl AyuCore {
 
     pub fn message_count(&self, chat_id: i64) -> AyuResult<i64> {
         Ok(self.lock().store.message_count(chat_id)?)
+    }
+
+    // ------------------------------------------------------------ telegram
+
+    /// Opens the MTProto session file without touching the network. The first
+    /// network call happens when the UI asks whether the session is authorized
+    /// or requests a login code. Safe to call again with new credentials: the
+    /// previous session is dropped and the new one takes over.
+    pub fn telegram_open(
+        &self,
+        session_path: String,
+        api_id: u32,
+        api_hash: String,
+    ) -> AyuResult<FfiTelegramState> {
+        let api_id = i32::try_from(api_id)
+            .map_err(|_| AyuError::InvalidArgument("api_id is out of range".into()))?;
+        let session =
+            TelegramSession::connect(TelegramConfig::new(api_id, api_hash, session_path))?;
+        let state = ffi_telegram_state(Some(&session));
+        *self.lock_telegram() = Some(session);
+        Ok(state)
+    }
+
+    pub fn telegram_state(&self) -> FfiTelegramState {
+        ffi_telegram_state(self.lock_telegram().as_ref())
+    }
+
+    /// Verifies the stored session against Telegram. This is the first network
+    /// request; call it from IO, never from composition.
+    pub fn telegram_is_authorized(&self) -> AyuResult<FfiTelegramState> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.is_authorized()?;
+        Ok(ffi_telegram_state(Some(session)))
+    }
+
+    pub fn telegram_request_code(&self, phone: String) -> AyuResult<FfiTelegramState> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.request_login_code(phone.trim())?;
+        Ok(ffi_telegram_state(Some(session)))
+    }
+
+    pub fn telegram_submit_code(&self, code: String) -> AyuResult<FfiTelegramState> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.submit_code(code.trim())?;
+        Ok(ffi_telegram_state(Some(session)))
+    }
+
+    pub fn telegram_submit_password(&self, password: String) -> AyuResult<FfiTelegramState> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.submit_password(&password)?;
+        Ok(ffi_telegram_state(Some(session)))
+    }
+
+    pub fn telegram_logout(&self) -> AyuResult<FfiTelegramState> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.logout()?;
+        Ok(ffi_telegram_state(Some(session)))
+    }
+
+    /// Pulls dialogs and their last messages into SQLite. Returns the number of
+    /// dialogs applied. Unread counts come from the server; local optimistic
+    /// state is overwritten on purpose during a full sync.
+    pub fn telegram_sync_dialogs(&self, limit: u32) -> AyuResult<u32> {
+        let dialogs = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.fetch_dialogs(limit.clamp(1, 500) as usize)?
+        };
+        let now = now_unix_ms();
+        let mut state = self.lock();
+        for dialog in &dialogs {
+            let chat = FfiChat {
+                id: dialog.chat_id,
+                kind: match dialog.kind {
+                    RemoteChatKind::Private => FfiChatKind::Private,
+                    RemoteChatKind::Group => FfiChatKind::Group,
+                    RemoteChatKind::Channel => FfiChatKind::Channel,
+                    RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
+                },
+                title: dialog.title.clone(),
+                last_message_preview: dialog
+                    .last_message
+                    .as_ref()
+                    .map(|message| message.text.clone())
+                    .unwrap_or_default(),
+                last_message_ts: dialog
+                    .last_message
+                    .as_ref()
+                    .map(|message| message.sent_at)
+                    .unwrap_or(0),
+                last_message_id: dialog
+                    .last_message
+                    .as_ref()
+                    .map(|message| message.id)
+                    .unwrap_or(0),
+                unread_count: dialog.unread_count,
+                pinned: dialog.pinned,
+                muted: false,
+                archived: dialog.archived,
+                avatar_color: avatar_color(dialog.chat_id),
+            };
+            state.store.upsert_chat(&chat.clone().into(), now)?;
+            if let Some(message) = &dialog.last_message {
+                state.store.insert_message(&Message {
+                    id: message.id,
+                    chat_id: message.chat_id,
+                    sender_id: message.sender_id,
+                    sent_at: message.sent_at,
+                    text: message.text.clone(),
+                    outgoing: message.outgoing,
+                    status: MessageStatus::Sent,
+                    reply_to: None,
+                    media: None,
+                })?;
+            }
+        }
+        Ok(dialogs.len() as u32)
+    }
+
+    /// Loads one page of server history into the local cache and returns it.
+    /// The next page is requested with the same keyset rule as the UI.
+    pub fn telegram_fetch_history(&self, chat_id: i64, limit: u32) -> AyuResult<Vec<FfiMessage>> {
+        let messages = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.fetch_history(chat_id, limit.clamp(1, 200) as usize)?
+        };
+        let mut state = self.lock();
+        let mut result = Vec::with_capacity(messages.len());
+        for message in messages {
+            let ffi = FfiMessage {
+                id: message.id,
+                chat_id: message.chat_id,
+                sender_id: message.sender_id,
+                sent_at: message.sent_at,
+                text: message.text,
+                outgoing: message.outgoing,
+                status: FfiMessageStatus::Sent,
+                reply_to: None,
+                media: None,
+            };
+            state.store.insert_message(&ffi.clone().into())?;
+            result.push(ffi);
+        }
+        Ok(result)
+    }
+
+    pub fn telegram_send_text(&self, chat_id: i64, text: String) -> AyuResult<FfiMessage> {
+        if text.trim().is_empty() {
+            return Err(AyuError::InvalidArgument("message text is empty".into()));
+        }
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_text(chat_id, &text)?
+        };
+        let ffi = FfiMessage {
+            id: sent.id,
+            chat_id: sent.chat_id,
+            sender_id: sent.sender_id,
+            sent_at: sent.sent_at,
+            text: sent.text,
+            outgoing: true,
+            status: FfiMessageStatus::Sent,
+            reply_to: None,
+            media: None,
+        };
+        let now = now_unix_ms();
+        let mut state = self.lock();
+        state.store.insert_message(&ffi.clone().into())?;
+        if let Some(chat) = state.store.chat(chat_id)? {
+            let mut chat: FfiChat = chat.into();
+            chat.last_message_preview = ffi.text.clone();
+            chat.last_message_ts = ffi.sent_at;
+            chat.last_message_id = ffi.id;
+            state.store.upsert_chat(&chat.into(), now)?;
+        }
+        Ok(ffi)
     }
 
     // ------------------------------------------------------------ lifecycle
@@ -672,6 +904,12 @@ impl AyuCore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn lock_telegram(&self) -> std::sync::MutexGuard<'_, Option<TelegramSession>> {
+        self.telegram
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn effects(
         &self,
         f: impl FnOnce(&mut AppLifecycle) -> Vec<LifecycleEffect>,
@@ -686,6 +924,53 @@ impl AyuCore {
 
 fn ms(value: u64) -> std::time::Duration {
     std::time::Duration::from_millis(value)
+}
+
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
+fn avatar_color(chat_id: i64) -> u32 {
+    const PALETTE: [u32; 8] = [
+        0xFF5B8DEF, 0xFF34B7F1, 0xFF31C48D, 0xFFF59E0B, 0xFFEF6C6C, 0xFFA78BFA, 0xFFEC4899,
+        0xFF14B8A6,
+    ];
+    PALETTE[chat_id.unsigned_abs() as usize % PALETTE.len()]
+}
+
+fn ffi_telegram_state(session: Option<&TelegramSession>) -> FfiTelegramState {
+    let Some(session) = session else {
+        return FfiTelegramState {
+            step: FfiLoginStep::Idle,
+            authorized: false,
+            me: None,
+            phone: None,
+            password_hint: None,
+        };
+    };
+    let authorized = matches!(session.login_step(), LoginStep::Authorized);
+    let (step, phone, password_hint) = match session.login_step() {
+        LoginStep::Idle => (FfiLoginStep::Idle, None, None),
+        LoginStep::AwaitingCode { phone, hint } => (
+            FfiLoginStep::AwaitingCode,
+            Some(phone.clone()),
+            hint.clone(),
+        ),
+        LoginStep::AwaitingPassword { hint } => {
+            (FfiLoginStep::AwaitingPassword, None, hint.clone())
+        }
+        LoginStep::Authorized => (FfiLoginStep::Authorized, None, None),
+    };
+    FfiTelegramState {
+        step,
+        authorized,
+        me: session.me().map(str::to_string),
+        phone,
+        password_hint,
+    }
 }
 
 #[cfg(test)]

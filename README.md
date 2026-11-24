@@ -8,10 +8,10 @@ The project targets a fast cold start, no busy background loops, bounded memory,
 and a permissioned plugin system with exteraGram compatibility where the protocol
 and the law allow it.
 
-> **Status: Stage 0вЂ“2 complete, Stage 3 (plugin engine) partially complete,
-> Stage 4 (MTProto) not started.** This repository contains a buildable APK and a
-> tested Rust core, not a finished messenger. See [PROJECT_STATUS.md](PROJECT_STATUS.md)
-> for the exact, verified state.
+> **Status: Stage 0-2 complete, Stage 3 (plugin engine) partially complete,
+> Stage 4 (MTProto) vertical slice started.** This repository contains a
+> buildable APK with real Telegram login/dialog sync, not a finished messenger.
+> See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the exact, verified state.
 
 ## What works today
 
@@ -20,16 +20,30 @@ and the law allow it.
 | Rust domain core: lifecycle FSM, LRU cache, Ghost policy, update sequencing, paged window | Implemented, unit-tested |
 | SQLite storage: schema migrations, dialogs, keyset message paging, settings, plugin KV | Implemented, unit-tested |
 | UniFFI bridge Kotlin в‡„ Rust | Implemented, **integration-tested on the JVM against the real Rust library** |
-| Compose UI: chat list, conversation history, Ghost Mode + diagnostics | Implemented, builds into an APK |
+| Compose UI: chat list, conversation history, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
 | Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
 | Plugin system: `.ayup` inspection, manifests, permissions, registry, Safe Mode, exteraGram metadata parsing | Implemented, unit-tested |
 | WASM plugin runtime | Sandboxed pure-transform host implemented (wasmi); permissioned host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
-| MTProto, auth, network sync, real Telegram data | **Not implemented** (Stage 4) |
+| MTProto: login (code/2FA), dialog + history sync, send text | Implemented in `ayu-mtproto`; real-time updates, flood-wait UX and live account testing pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
 
 The UI deliberately shows an empty state instead of fake chats: there is no mock
 data path in production code.
+
+## First run
+
+1. Create an application at <https://my.telegram.org> and copy its `api_id` and
+   `api_hash`.
+2. Install the debug APK, enter both values on the login screen (the hash is
+   encrypted with Android Keystore), then sign in with phone, code and the 2FA
+   password if enabled.
+3. Dialogs and their last messages are pulled into SQLite after login. The chat
+   list and history screens then read only from the local core.
+
+Live Telegram testing has **not** been performed in this environment: there are
+no credentials and no Android device here. The login and sync code paths are
+compiled and unit-tested, not proven against the network.
 
 ## Build
 
@@ -84,7 +98,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **93 tests passed** (core 35, storage 12, plugins 34, FFI 4, WASM host 8).
+* `cargo test --workspace`: **97 tests passed** (core 35, storage 12, plugins 34, FFI 4, WASM 8, MTProto login 4).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 * `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK в‰€ 27 MB
   (two ABIs, unstripped debug Rust), release APK в‰€ 6.5 MB unsigned. Both contain

@@ -1,0 +1,102 @@
+﻿package com.ayurust.data.repository
+
+import com.ayurust.data.bridge.AyuBridgeProvider
+import com.ayurust.data.model.Message
+import com.ayurust.data.model.TelegramAuthState
+import com.ayurust.data.model.TelegramLoginStep
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Owns the Telegram login flow and the sync entry points. All native calls run
+ * on [dispatcher]; the UI only sees plain state.
+ *
+ * The session file contains MTProto authorization keys. It is placed in
+ * app-private storage by the caller; credential encryption is handled by the
+ * app's SecretStore, not by this class.
+ */
+class TelegramRepository(
+    private val provider: AyuBridgeProvider,
+    private val sessionFile: File,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val _state = MutableStateFlow(TelegramAuthState())
+    val state: StateFlow<TelegramAuthState> = _state.asStateFlow()
+
+    suspend fun open(apiId: Int, apiHash: String): Result<TelegramAuthState> = call {
+        sessionFile.parentFile?.mkdirs()
+        it.telegramOpen(sessionFile.absolutePath, apiId, apiHash)
+    }
+
+    suspend fun restore(apiId: Int, apiHash: String): Result<TelegramAuthState> {
+        val opened = open(apiId, apiHash)
+        opened.getOrElse { return opened }
+        return call { it.telegramIsAuthorized() }
+    }
+
+    suspend fun requestCode(phone: String): Result<TelegramAuthState> = call {
+        it.telegramRequestCode(phone)
+    }
+
+    suspend fun submitCode(code: String): Result<TelegramAuthState> = call {
+        it.telegramSubmitCode(code)
+    }
+
+    suspend fun submitPassword(password: String): Result<TelegramAuthState> = call {
+        it.telegramSubmitPassword(password)
+    }
+
+    suspend fun logout(): Result<TelegramAuthState> = call { it.telegramLogout() }
+
+    /** Pulls dialogs into SQLite. Returns how many were applied. */
+    suspend fun syncDialogs(limit: Int = 200): Result<Int> = callResult {
+        it.telegramSyncDialogs(limit)
+    }
+
+    suspend fun fetchHistory(chatId: Long, limit: Int = 50): Result<List<Message>> = callResult {
+        it.telegramFetchHistory(chatId, limit)
+    }
+
+    suspend fun sendText(chatId: Long, text: String): Result<Message> = callResult {
+        it.telegramSendText(chatId, text)
+    }
+
+    private suspend fun call(
+        block: suspend (com.ayurust.data.bridge.AyuBridge) -> TelegramAuthState,
+    ): Result<TelegramAuthState> {
+        val bridge = provider.bridge
+            ?: return Result.failure(IllegalStateException("Rust core is not available"))
+        return try {
+            val result = withContext(dispatcher) { block(bridge) }
+            _state.value = result
+            Result.success(result)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun <T> callResult(
+        block: suspend (com.ayurust.data.bridge.AyuBridge) -> T,
+    ): Result<T> {
+        val bridge = provider.bridge
+            ?: return Result.failure(IllegalStateException("Rust core is not available"))
+        return try {
+            Result.success(withContext(dispatcher) { block(bridge) })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+    }
+
+    val isSignedIn: Boolean
+        get() = _state.value.step == TelegramLoginStep.AUTHORIZED
+}
