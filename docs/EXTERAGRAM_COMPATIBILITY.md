@@ -51,12 +51,14 @@ repository metadata. No exteraGram source code is copied into this project.
   permissions implicitly.
 * Inspect `.ayup` ZIP packages: manifest, entry point, limits, traversal
   rejection, signature presence.
-* Install/import UI and version/dependency display (UI is tracked in TODO; the
-  registry and validation are done).
+* Inspect Elyx `.elyx`/`.eaf`/`.elyx.zip` archives: discover `refmap.yml`
+  (YAML or JSON), resolve `metainfo`/`main`, parse YAML/JSON metadata,
+  requirements and plugin dependencies, and map them to a native manifest.
+* Install/import UI and version/dependency display.
 
-Limits: Elyx YAML metadata and wheels are not parsed yet; `.ayup` is the native
-package format, import of legacy single files is metadata-only until the Python
-runtime exists.
+Limits: Elyx assets, localization and wheels are not installed yet; `.ayup` is
+the native package format, import of legacy single files is metadata-only until
+the Python runtime exists.
 
 ### Level 2 — Python SDK surface (planned)
 
@@ -95,9 +97,9 @@ AyuRust Plugin API.
 
 | Format | Level | Status |
 |---|---|---|
-| `.ayup` (native) | 1 | Inspection + manifest validation implemented; installer UI TODO |
+| `.ayup` (native) | 1 | Inspection + manifest validation + installer UI implemented |
 | `.py` / `.plugin` (single file) | 1 metadata | Static parser implemented; execution TODO |
-| `.elyx` / `.eaf` (Elyx) | 1 | Not implemented; refmap/metainfo parsing TODO |
+| `.elyx` / `.eaf` (Elyx) | 1 metadata | `refmap`/`metainfo` import implemented; assets/wheels/execution TODO |
 | exteraGram plugin repository index (`extera-plugins.json`) | 1 | Not implemented; schema known (id/name/version/file/sha256/size) |
 
 ## Security posture for imported plugins
@@ -129,7 +131,8 @@ AyuRust Plugin API.
 At this commit:
 
 * **Level 1 metadata**: works for documented single-file plugins (tested parser).
-* **Level 1 packaging**: works for `.ayup`; Elyx/repo index pending.
+* **Level 1 packaging**: works for `.ayup` and Elyx metadata/refmap; repository
+  index import pending.
 * **Level 2**: not implemented; no Python plugin can execute yet.
 * **Level 3**: intentionally unsupported.
 

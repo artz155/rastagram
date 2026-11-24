@@ -16,6 +16,7 @@
 //! The module has no I/O apart from reading an in-memory ZIP, so it is fully
 //! unit-testable on any platform.
 
+pub mod elyx;
 pub mod error;
 pub mod manifest;
 pub mod package;

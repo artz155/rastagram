@@ -200,4 +200,30 @@ class AyuCoreIntegrationTest {
         active.pluginUninstall("demo_plugin")
         assertTrue(active.plugins().isEmpty())
     }
+    @Test
+    fun `elyx archive metadata imports as a python plugin`() {
+        val file = directory.resolve("demo.elyx").toFile()
+        java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("refmap.yml"))
+            zip.write("metainfo: plugin/meta.yml\nmain: plugin/main.py\n".toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(java.util.zip.ZipEntry("plugin/meta.yml"))
+            zip.write(
+                "id: elyx_demo\nname: Elyx Demo\nversion: \"1.1.0\"\nauthor: test\n".toByteArray(),
+            )
+            zip.closeEntry()
+            zip.putNextEntry(java.util.zip.ZipEntry("plugin/main.py"))
+            zip.write("class Demo:\n    pass\n".toByteArray())
+            zip.closeEntry()
+        }
+        val inspection = core!!.pluginInspect(file.absolutePath)
+        assertEquals("elyx_demo", inspection.id)
+        assertEquals("python", inspection.runtime)
+        assertTrue(inspection.permissions.isEmpty())
+        assertTrue(inspection.entrySource?.contains("class Demo") == true)
+        val installed = core!!.pluginInstall(file.absolutePath, approved = true, grants = emptyList())
+        assertEquals("elyx_demo", installed.id)
+        assertEquals("python", installed.runtime)
+        core!!.pluginUninstall("elyx_demo")
+    }
 }

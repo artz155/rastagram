@@ -99,7 +99,7 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
         ) {
             item(key = "intro") {
                 Text(
-                    "Install .ayup or legacy .py/.plugin files. Nothing runs on import: " +
+                    "Install .ayup, .elyx/.eaf or legacy .py/.plugin files. Nothing runs on import: " +
                         "inspection is static and grants are explicit.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -335,8 +335,14 @@ private fun copyPlugin(context: android.content.Context, uri: android.net.Uri): 
                 null
             }
         }
-        val extension = name?.substringAfterLast('.', "ayup")?.lowercase()
-            ?.takeIf { it == "ayup" || it == "py" || it == "plugin" } ?: "ayup"
+        val lowerName = name?.lowercase().orEmpty()
+        val extension = when {
+            lowerName.endsWith(".elyx.zip") -> "elyx.zip"
+            lowerName.endsWith(".eaf.zip") -> "eaf.zip"
+            else -> lowerName.substringAfterLast('.', "ayup")
+                .takeIf { it == "ayup" || it == "py" || it == "plugin" || it == "elyx" || it == "eaf" }
+                ?: "ayup"
+        }
         val directory = File(context.filesDir, "plugins").apply { mkdirs() }
         val target = File(directory, "incoming-${System.currentTimeMillis()}.$extension")
         context.contentResolver.openInputStream(uri)?.use { input ->

@@ -14,6 +14,7 @@ use ayu_core::model::{
     ChatKind, ChatSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
 };
 use ayu_mtproto::{LoginStep, MtError, RemoteChatKind, TelegramConfig, TelegramSession};
+use ayu_plugins::elyx::inspect_elyx;
 use ayu_plugins::package::{inspect_ayup, read_package_entry};
 use ayu_plugins::{
     python_metadata, InstalledPlugin, Manifest, Permission, PermissionSet, PluginError,
@@ -1396,6 +1397,21 @@ fn load_plugin(path: &str) -> AyuResult<PluginPackage> {
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    let lower_path = path.to_ascii_lowercase();
+    if extension == "elyx"
+        || extension == "eaf"
+        || lower_path.ends_with(".elyx.zip")
+        || lower_path.ends_with(".eaf.zip")
+    {
+        let package = inspect_elyx(&bytes)?;
+        return Ok(PluginPackage {
+            manifest: package.manifest,
+            signature_present: package.signature_present,
+            file_count: package.file_count as u32,
+            total_bytes: package.total_uncompressed_bytes,
+            entry_source: package.entry_source,
+        });
+    }
     if extension == "py" || extension == "plugin" {
         let source = String::from_utf8(bytes)
             .map_err(|_| AyuError::InvalidArgument("Python plugin is not UTF-8".into()))?;
