@@ -474,6 +474,41 @@ impl TelegramSession {
         Ok(())
     }
 
+    /// Downloads the media attached to one message into `destination`. The
+    /// caller owns the path (app-private cache) and file type.
+    pub fn download_media(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        destination: &std::path::Path,
+    ) -> Result<u64, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let id = message_id.min(i32::MAX as i64).max(1) as i32;
+        let messages = self
+            .runtime
+            .block_on(self.client.get_messages_by_id(peer, &[id]))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let message = messages
+            .into_iter()
+            .flatten()
+            .next()
+            .ok_or_else(|| MtError::Session(format!("message {message_id} not found")))?;
+        let media = message
+            .media()
+            .ok_or_else(|| MtError::Config("message has no media".into()))?;
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        self.runtime
+            .block_on(self.client.download_media(&media, destination))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let size = std::fs::metadata(destination)
+            .map_err(|error| MtError::Session(error.to_string()))?
+            .len();
+        Ok(size)
+    }
+
     /// Marks the dialog as read on the server. The caller must already have
     /// checked the Ghost policy; this method performs no policy decisions.
     pub fn mark_read(&mut self, chat_id: i64) -> Result<(), MtError> {

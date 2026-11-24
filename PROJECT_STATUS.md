@@ -38,8 +38,8 @@ search and background notifications.**
     second bundled SQLite that collides with rusqlite);
   * phone → code → 2FA login FSM, dialog + last-message sync, history fetch,
     text send, replies and deletion, a live update stream (new/edit/delete,
-    catch-up), photo/video/sticker metadata and Ghost-aware server read receipts
-    through one UniFFI surface; the chat
+    catch-up), photo/video/sticker metadata with on-demand download and
+    Ghost-aware server read receipts through one UniFFI surface; the chat
     composer shows optimistic Sending/Failed rows;
   * Compose login gate with phone/code/2FA, resend, flood-wait cooldown and a
     privacy notice; API id/hash encrypted with an Android Keystore AES-GCM

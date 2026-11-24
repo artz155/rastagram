@@ -751,6 +751,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_message(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_is_authorized(
@@ -889,6 +891,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_delete_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_media(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_history(`ptr`: Long,`chatId`: Long,`limit`: Int,`beforeId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_is_authorized(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1154,6 +1158,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_message() and 0xFFFF) != 52769) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media() and 0xFFFF) != 3005) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history() and 0xFFFF) != 16790) {
@@ -1767,6 +1774,8 @@ public interface AyuCoreInterface {
     fun `stats`(): FfiStoreStats
     
     fun `telegramDeleteMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long)
+    
+    fun `telegramDownloadMedia`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
     
     fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt, `beforeId`: kotlin.Long?): List<FfiMessage>
     
@@ -2531,6 +2540,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 }
     }
     
+    
+
+    
+    @Throws(AyuException::class)override fun `telegramDownloadMedia`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_download_media(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`messageId`),
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
     
 
     

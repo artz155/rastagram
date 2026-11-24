@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.repeatOnLifecycle
@@ -61,6 +62,8 @@ fun ChatScreen(
     onDraftChange: (String) -> Unit,
     onReply: (Message) -> Unit,
     onDelete: (Message) -> Unit,
+    onDownload: (Message) -> Unit,
+    onDownloadHandled: () -> Unit,
     onCancelReply: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
@@ -69,6 +72,33 @@ fun ChatScreen(
     val zone = remember { ZoneId.systemDefault() }
     var actionTarget by remember { mutableStateOf<Message?>(null) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val context = LocalContext.current
+
+    LaunchedEffect(state.downloaded) {
+        val downloaded = state.downloaded ?: return@LaunchedEffect
+        runCatching {
+            val file = java.io.File(downloaded.path)
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.files",
+                file,
+            )
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                .setDataAndType(uri, downloaded.mimeType)
+                .addFlags(
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK,
+                )
+            context.startActivity(intent)
+        }.onFailure {
+            android.widget.Toast.makeText(
+                context,
+                "No app can open ${downloaded.mimeType}",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+        onDownloadHandled()
+    }
 
     androidx.compose.runtime.LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
@@ -227,6 +257,14 @@ fun ChatScreen(
                             actionTarget = null
                         },
                     ) { Text("Delete") }
+                    if (target.media != null) {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                onDownload(target)
+                                actionTarget = null
+                            },
+                        ) { Text("Download") }
+                    }
                 }
             },
             confirmButton = {

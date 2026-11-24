@@ -181,6 +181,7 @@ fun AyuApp(
                     container.messageRepository,
                     container.telegramRepository,
                     current.chatId,
+                    java.io.File(container.appContext.cacheDir, "media"),
                 )
             }
             val viewModel: ChatViewModel = viewModel(
@@ -199,6 +200,8 @@ fun AyuApp(
                 onDraftChange = viewModel::updateDraft,
                 onReply = viewModel::startReply,
                 onDelete = viewModel::delete,
+                onDownload = viewModel::download,
+                onDownloadHandled = viewModel::clearDownload,
                 onCancelReply = viewModel::cancelReply,
                 onRefresh = viewModel::refreshLocal,
             )

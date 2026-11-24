@@ -903,6 +903,19 @@ impl AyuCore {
         Ok(result)
     }
 
+    pub fn telegram_download_media(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        path: String,
+    ) -> AyuResult<u64> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.download_media(chat_id, message_id, std::path::Path::new(&path))?)
+    }
+
     pub fn telegram_delete_message(&self, chat_id: i64, message_id: i64) -> AyuResult<()> {
         {
             let mut guard = self.lock_telegram();

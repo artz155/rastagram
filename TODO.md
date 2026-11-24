@@ -43,7 +43,8 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Text replies with reply context in the composer and bubble.
 - [x] Delete a message from the long-press menu (server + local cache).
 - [ ] Folders/archive UI, read state, reactions, pins, forwarding.
-- [ ] Media pipeline (thumbnails, lazy download queue, disk quota); photo/video/sticker metadata is now synced and shown.
+- [x] On-demand media download from the message menu into the app cache and open with the system viewer.
+- [ ] Media pipeline: thumbnails, lazy download queue, disk quota; metadata and single-file download exist, uploads do not.
 - [ ] Theme parity, tablet/landscape layouts, keyboard insets polish.
 - [ ] Settings sync between devices (optional, versioned).
 

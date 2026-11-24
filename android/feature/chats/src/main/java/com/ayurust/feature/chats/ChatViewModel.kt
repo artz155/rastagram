@@ -16,6 +16,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class DownloadedMedia(
+    val path: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+)
+
 data class ChatUiState(
     val messages: List<Message> = emptyList(),
     val loading: Boolean = true,
@@ -30,6 +36,7 @@ data class ChatUiState(
     val sendError: String? = null,
     val draft: String = "",
     val replyingTo: Message? = null,
+    val downloaded: DownloadedMedia? = null,
 )
 
 /**
@@ -45,6 +52,7 @@ class ChatViewModel(
     private val repository: MessageRepository,
     private val telegram: TelegramRepository,
     private val chatId: Long,
+    private val cacheDir: java.io.File,
     private val pageSize: Int = 50,
     private val maxInMemory: Int = 5_000,
 ) : ViewModel() {
@@ -147,6 +155,49 @@ class ChatViewModel(
                 }
             }
         }
+    }
+
+    fun download(message: Message) {
+        val media = message.media ?: return
+        if (message.id <= 0) return
+        viewModelScope.launch {
+            try {
+                val directory = java.io.File(cacheDir, chatId.toString()).apply { mkdirs() }
+                val target = java.io.File(directory, "${message.id}.${extensionFor(media.kind)}")
+                val size = telegram.downloadMedia(chatId, message.id, target.absolutePath)
+                    .getOrThrow()
+                _state.update {
+                    it.copy(
+                        downloaded = DownloadedMedia(
+                            path = target.absolutePath,
+                            mimeType = media.mimeType.ifBlank { "application/octet-stream" },
+                            sizeBytes = size,
+                        ),
+                        error = null,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(error = error.message ?: "failed to download media")
+                }
+            }
+        }
+    }
+
+    fun clearDownload() {
+        _state.update { it.copy(downloaded = null) }
+    }
+
+    private fun extensionFor(kind: com.ayurust.data.model.MediaKind): String = when (kind) {
+        com.ayurust.data.model.MediaKind.PHOTO -> "jpg"
+        com.ayurust.data.model.MediaKind.VIDEO -> "mp4"
+        com.ayurust.data.model.MediaKind.ANIMATION -> "mp4"
+        com.ayurust.data.model.MediaKind.VOICE -> "ogg"
+        com.ayurust.data.model.MediaKind.AUDIO -> "mp3"
+        com.ayurust.data.model.MediaKind.STICKER -> "webp"
+        com.ayurust.data.model.MediaKind.DOCUMENT -> "bin"
     }
 
     fun send(text: String) {
@@ -265,9 +316,10 @@ class ChatViewModel(
         private val repository: MessageRepository,
         private val telegram: TelegramRepository,
         private val chatId: Long,
+        private val cacheDir: java.io.File,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ChatViewModel(repository, telegram, chatId) as T
+            ChatViewModel(repository, telegram, chatId, cacheDir) as T
     }
 }

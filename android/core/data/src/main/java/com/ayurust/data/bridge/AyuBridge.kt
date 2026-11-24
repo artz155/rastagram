@@ -77,6 +77,7 @@ interface AyuBridge {
     suspend fun telegramFetchHistory(chatId: Long, beforeId: Long? = null, limit: Int = 50): List<Message>
     suspend fun telegramSendText(chatId: Long, text: String, replyTo: Long? = null): Message
     suspend fun telegramDeleteMessage(chatId: Long, messageId: Long)
+    suspend fun telegramDownloadMedia(chatId: Long, messageId: Long, path: String): Long
 
     suspend fun plugins(): List<PluginInfo>
     suspend fun inspectPlugin(path: String): PluginInspection

@@ -27,6 +27,7 @@ android {
 dependencies {
     implementation(project(":core:ui"))
     implementation(project(":core:data"))
+    implementation(libs.androidx.core.ktx)
     val compose = platform(libs.androidx.compose.bom)
     implementation(compose)
     implementation(libs.androidx.compose.ui)

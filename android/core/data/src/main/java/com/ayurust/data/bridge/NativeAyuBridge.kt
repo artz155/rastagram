@@ -270,6 +270,14 @@ class NativeAyuBridge private constructor(
         core.telegramDeleteMessage(chatId, messageId)
     }
 
+    override suspend fun telegramDownloadMedia(
+        chatId: Long,
+        messageId: Long,
+        path: String,
+    ): Long = call {
+        core.telegramDownloadMedia(chatId, messageId, path).toLong()
+    }
+
     override suspend fun telegramSendText(
         chatId: Long,
         text: String,

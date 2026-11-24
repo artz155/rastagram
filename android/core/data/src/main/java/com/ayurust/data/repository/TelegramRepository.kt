@@ -105,6 +105,11 @@ class TelegramRepository(
         it.telegramDeleteMessage(chatId, messageId)
     }
 
+    suspend fun downloadMedia(chatId: Long, messageId: Long, path: String): Result<Long> =
+        callResult {
+            it.telegramDownloadMedia(chatId, messageId, path)
+        }
+
     private suspend fun call(
         block: suspend (com.ayurust.data.bridge.AyuBridge) -> TelegramAuthState,
     ): Result<TelegramAuthState> {
