@@ -18,7 +18,7 @@ history fetch and text send.**
   * SQLite schema v1 with WAL, keyset pagination, denormalised dialog rows,
     settings, plugin KV, additive migrations;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 101 tests pass; clippy `-D warnings` clean.
+  * 103 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`, `:benchmark`;
   * Compose chat list (search, archive switch, skeleton, empty state), chat
@@ -27,7 +27,9 @@ history fetch and text send.**
   * generated UniFFI bindings committed; JNA dependency packaged;
   * 10 JVM tests pass, including 3 real FFI round-trips against `ayu_ffi.dll`.
 * **APK**: `:app:assembleDebug` succeeds; `libayu_ffi.so` (arm64-v8a) is packaged.
-* **WASM runtime** (`ayu-wasm`): no-import wasmi sandbox with fuel, memory and I/O caps, JSON event ABI, example plugin and 8 tests.
+* **WASM runtime** (`ayu-wasm`): wasmi sandbox with fuel, memory and I/O caps,
+  JSON event ABI, and permission-gated `ayu.kv_get`/`kv_set`/`log` host imports;
+  10 tests cover pure transforms, traps, fuel, limits and denied host calls.
 * **Telegram MTProto vertical slice** (`ayu-mtproto`, grammers 0.12):
   * one Tokio runtime per session, file-backed session storage (avoids the
     second bundled SQLite that collides with rusqlite);

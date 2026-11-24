@@ -5,6 +5,7 @@
 //! `Dispatchers.IO`, never from the main thread. Batching/streaming is the job
 //! of the caller — returning `Vec<Record>` per page avoids per-row JNI calls.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use ayu_core::ghost::{Decision, GhostAuditEntry, GhostPolicy, GhostSettings, OutboundAction};
@@ -19,7 +20,7 @@ use ayu_plugins::{
     PluginRegistry, TrustLevel,
 };
 use ayu_storage::{StorageError, Store};
-use ayu_wasm::{WasmLimits, WasmRuntime};
+use ayu_wasm::{HostApi, WasmLimits, WasmRuntime};
 
 uniffi::setup_scaffolding!();
 
@@ -1102,7 +1103,7 @@ impl AyuCore {
     /// intentionally rejected until the Chaquopy host exists. The WASM host has
     /// no imports, so the plugin cannot reach messages, storage or the network.
     pub fn plugin_run(&self, id: String, event_json: String) -> AyuResult<String> {
-        let (path, entry, runtime) = {
+        let (path, entry, runtime, storage_allowed, values) = {
             let state = self.lock();
             let plugin = state
                 .plugins
@@ -1114,10 +1115,17 @@ impl AyuCore {
             let path = plugin.package_path.clone().ok_or_else(|| {
                 AyuError::InvalidArgument("plugin package path is missing".into())
             })?;
+            let values = if plugin.manifest.api_version >= 2 {
+                state.store.plugin_entries(&id)?.into_iter().collect()
+            } else {
+                BTreeMap::new()
+            };
             (
                 path,
                 plugin.manifest.entry_point.clone(),
                 plugin.manifest.runtime,
+                plugin.manifest.api_version >= 2 && plugin.authorizes(Permission::Storage),
+                values,
             )
         };
         if runtime != ayu_plugins::PluginRuntime::Wasm {
@@ -1127,13 +1135,14 @@ impl AyuCore {
         }
         let event: serde_json::Value = serde_json::from_str(&event_json)
             .map_err(|error| AyuError::InvalidArgument(format!("event JSON: {error}")))?;
+        let host = Arc::new(PluginHost::new(storage_allowed, values));
         let result = (|| -> AyuResult<String> {
             let package = std::fs::read(&path).map_err(|error| {
                 AyuError::InvalidArgument(format!("cannot read plugin: {error}"))
             })?;
             let wasm = read_package_entry(&package, &entry)?;
             let mut plugin = WasmRuntime::new(WasmLimits::default())
-                .load(&wasm)
+                .load_with_host(&wasm, host.clone())
                 .map_err(|error| AyuError::InvalidArgument(error.to_string()))?;
             let value = plugin
                 .handle_json(&event)
@@ -1141,14 +1150,18 @@ impl AyuCore {
             serde_json::to_string(&value)
                 .map_err(|error| AyuError::InvalidArgument(error.to_string()))
         })();
+
+        let writes = host.take_writes();
+        let mut state = self.lock();
+        for (key, value) in writes {
+            state.store.plugin_set(&id, &key, &value)?;
+        }
         match &result {
             Ok(_) => {
-                let mut state = self.lock();
                 state.plugins.record_success(&id)?;
                 persist_plugins(&mut state)?;
             }
             Err(error) => {
-                let mut state = self.lock();
                 state.plugins.record_crash(&id, error.to_string())?;
                 persist_plugins(&mut state)?;
             }
@@ -1257,6 +1270,54 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
         reply_to: None,
         media: None,
     }
+}
+
+struct PluginHost {
+    allowed: bool,
+    values: Mutex<BTreeMap<String, String>>,
+    dirty: Mutex<BTreeSet<String>>,
+}
+
+impl PluginHost {
+    fn new(allowed: bool, values: BTreeMap<String, String>) -> Self {
+        Self {
+            allowed,
+            values: Mutex::new(values),
+            dirty: Mutex::new(BTreeSet::new()),
+        }
+    }
+
+    fn take_writes(&self) -> Vec<(String, String)> {
+        let dirty = std::mem::take(&mut *self.dirty.lock().expect("host lock"));
+        let values = self.values.lock().expect("host lock");
+        dirty
+            .into_iter()
+            .filter_map(|key| values.get(&key).map(|value| (key, value.clone())))
+            .collect()
+    }
+}
+
+impl HostApi for PluginHost {
+    fn authorize(&self, permission: &str) -> bool {
+        self.allowed && permission == "storage"
+    }
+
+    fn kv_get(&self, key: &str) -> Option<String> {
+        self.values.lock().expect("host lock").get(key).cloned()
+    }
+
+    fn kv_set(&self, key: &str, value: &str) {
+        self.values
+            .lock()
+            .expect("host lock")
+            .insert(key.to_string(), value.to_string());
+        self.dirty
+            .lock()
+            .expect("host lock")
+            .insert(key.to_string());
+    }
+
+    fn log(&self, _level: u32, _message: &str) {}
 }
 
 struct PluginPackage {

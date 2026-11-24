@@ -1,11 +1,11 @@
 //! Sandboxed WebAssembly plugin host.
 //!
-//! Stage 3 runtime for pure transform plugins. A `.wasm` module (wasm32) is
-//! instantiated with **no imports**: it cannot read files, open sockets, call the
-//! clock or reach the host. The host passes one JSON event and receives one JSON
-//! result; anything else is rejected.
+//! A `.wasm` module (wasm32) is instantiated with only the explicitly declared
+//! `ayu.*` host imports. It cannot read files, open sockets, call the clock or
+//! reach anything else. The host passes one JSON event and receives one JSON
+//! result.
 //!
-//! ## ABI v1
+//! ## ABI v2
 //!
 //! The module must export:
 //!
@@ -15,32 +15,46 @@
 //! | `ayu_alloc` | `(i32 len) -> i32 ptr` | reserve `len` bytes |
 //! | `ayu_handle` | `(i32 ptr, i32 len) -> i64` | handle JSON event |
 //!
+//! Optional imports, each authorized by the host for every call:
+//!
+//! | Import | Signature | Permission |
+//! |---|---|---|
+//! | `ayu.kv_get` | `(key_ptr, key_len, out_ptr, out_cap) -> len` | `storage` |
+//! | `ayu.kv_set` | `(key_ptr, key_len, value_ptr, value_len) -> 0` | `storage` |
+//! | `ayu.log` | `(level, ptr, len)` | none |
+//!
+//! `kv_get` returns `0` when absent, a negative value on denial/error and the
+//! byte length otherwise. Values are capped at 64 KiB; the host persists them
+//! in `plugin_kv` under the plugin id.
+//!
 //! `ayu_handle` returns a packed pointer/result:
 //! `(ptr as u64) << 32 | (len as u64)`. The result must be valid UTF-8 JSON.
 //!
 //! ## Limits
 //!
-//! * no imports, no WASI, no filesystem/network/clock;
+//! * no WASI, filesystem, network or clock;
 //! * linear memory bytes capped by [`WasmLimits::max_memory_bytes`];
 //! * instructions capped by fuel (`max_fuel` per call);
 //! * input/output JSON capped (`max_io_bytes`);
 //! * one module = one isolated `Store`; a trap does not poison the host;
-//! * the instance is dropped on error (callers should disable the plugin after
-//!   repeated traps, using the plugin registry crash budget).
+//! * unknown imports fail instantiation; denied capabilities return errors
+//!   instead of trapping.
 //!
 //! Wasmi is a pure-Rust interpreter: smaller and easier to cross-compile than
 //! wasmtime. It is slower, which is acceptable for event hooks that run off the
 //! network hot path; replacing the engine later only affects this crate.
 
 use std::fmt;
+use std::sync::Arc;
 
 use serde_json::Value;
 use thiserror::Error;
 use wasmi::{
-    Config, Engine, Instance, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
+    Caller, Config, Engine, Instance, Linker, Memory, Module, Store, StoreLimits,
+    StoreLimitsBuilder, TypedFunc,
 };
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 const EXPORT_MEMORY: &str = "memory";
 const EXPORT_ALLOC: &str = "ayu_alloc";
 const EXPORT_HANDLE: &str = "ayu_handle";
@@ -84,6 +98,29 @@ pub enum WasmError {
 
 struct HostState {
     limits: StoreLimits,
+    host: Arc<dyn HostApi>,
+}
+
+/// Capabilities exposed to an ABI v2 module. Every call is authorized by the
+/// host; the WASM crate never decides permissions itself.
+pub trait HostApi: Send + Sync {
+    fn authorize(&self, permission: &str) -> bool;
+    fn kv_get(&self, key: &str) -> Option<String>;
+    fn kv_set(&self, key: &str, value: &str);
+    fn log(&self, level: u32, message: &str);
+}
+
+struct DeniedHost;
+
+impl HostApi for DeniedHost {
+    fn authorize(&self, _permission: &str) -> bool {
+        false
+    }
+    fn kv_get(&self, _key: &str) -> Option<String> {
+        None
+    }
+    fn kv_set(&self, _key: &str, _value: &str) {}
+    fn log(&self, _level: u32, _message: &str) {}
 }
 
 pub struct WasmRuntime {
@@ -109,9 +146,19 @@ impl WasmRuntime {
         }
     }
 
-    /// Compiles and instantiates a module. No imports are provided, so a module
-    /// that declares any import is rejected at instantiation.
+    /// Compiles and instantiates a v1 module. No usable imports are provided:
+    /// storage calls are denied and unknown imports fail instantiation.
     pub fn load(&self, wasm: &[u8]) -> Result<WasmPlugin, WasmError> {
+        self.load_with_host(wasm, Arc::new(DeniedHost))
+    }
+
+    /// Compiles and instantiates a module with `ayu.*` host functions. The
+    /// module may omit them entirely; only declared imports are linked.
+    pub fn load_with_host(
+        &self,
+        wasm: &[u8],
+        host: Arc<dyn HostApi>,
+    ) -> Result<WasmPlugin, WasmError> {
         let module = Module::new(&self.engine, wasm)
             .map_err(|error| WasmError::Module(error.to_string()))?;
         let store_limits = StoreLimitsBuilder::new()
@@ -124,13 +171,86 @@ impl WasmRuntime {
             &self.engine,
             HostState {
                 limits: store_limits,
+                host,
             },
         );
         store.limiter(|state| &mut state.limits);
         store
             .set_fuel(self.limits.max_fuel)
             .map_err(|error| WasmError::Trap(error.to_string()))?;
-        let instance = Instance::new(&mut store, &module, &[])
+        let mut linker = Linker::new(&self.engine);
+        linker
+            .func_wrap(
+                "ayu",
+                "kv_get",
+                |mut caller: Caller<'_, HostState>,
+                 key_ptr: i32,
+                 key_len: i32,
+                 out_ptr: i32,
+                 out_cap: i32|
+                 -> i32 {
+                    let host = caller.data().host.clone();
+                    if !host.authorize("storage") {
+                        return -1;
+                    }
+                    let Some(key) = read_guest(&caller, key_ptr, key_len) else {
+                        return -1;
+                    };
+                    let Some(value) = host.kv_get(&key) else {
+                        return 0;
+                    };
+                    let bytes = value.as_bytes();
+                    if out_cap < 0 || bytes.len() > out_cap as usize {
+                        return -2;
+                    }
+                    if !write_guest(&mut caller, out_ptr, bytes) {
+                        return -1;
+                    }
+                    bytes.len() as i32
+                },
+            )
+            .map_err(|error| WasmError::Module(error.to_string()))?;
+        linker
+            .func_wrap(
+                "ayu",
+                "kv_set",
+                |caller: Caller<'_, HostState>,
+                 key_ptr: i32,
+                 key_len: i32,
+                 value_ptr: i32,
+                 value_len: i32|
+                 -> i32 {
+                    let host = caller.data().host.clone();
+                    if !host.authorize("storage") {
+                        return -1;
+                    }
+                    let Some(key) = read_guest(&caller, key_ptr, key_len) else {
+                        return -1;
+                    };
+                    let Some(value) = read_guest(&caller, value_ptr, value_len) else {
+                        return -1;
+                    };
+                    if key.len() > 256 || value.len() > 64 * 1024 {
+                        return -2;
+                    }
+                    host.kv_set(&key, &value);
+                    0
+                },
+            )
+            .map_err(|error| WasmError::Module(error.to_string()))?;
+        linker
+            .func_wrap(
+                "ayu",
+                "log",
+                |caller: Caller<'_, HostState>, level: i32, ptr: i32, len: i32| {
+                    if let Some(message) = read_guest(&caller, ptr, len) {
+                        caller.data().host.log(level.max(0) as u32, &message);
+                    }
+                },
+            )
+            .map_err(|error| WasmError::Module(error.to_string()))?;
+        let instance = linker
+            .instantiate_and_start(&mut store, &module)
             .map_err(|error| WasmError::Module(error.to_string()))?;
         let memory = instance
             .get_memory(&store, EXPORT_MEMORY)
@@ -240,6 +360,29 @@ impl fmt::Debug for WasmPlugin {
     }
 }
 
+fn read_guest(caller: &Caller<'_, HostState>, ptr: i32, len: i32) -> Option<String> {
+    if ptr < 0 || !(0..=64 * 1024).contains(&len) {
+        return None;
+    }
+    let memory = caller.get_export(EXPORT_MEMORY)?.into_memory()?;
+    let mut buffer = vec![0u8; len as usize];
+    memory.read(caller, ptr as usize, &mut buffer).ok()?;
+    String::from_utf8(buffer).ok()
+}
+
+fn write_guest(caller: &mut Caller<'_, HostState>, ptr: i32, bytes: &[u8]) -> bool {
+    if ptr < 0 {
+        return false;
+    }
+    let Some(memory) = caller
+        .get_export(EXPORT_MEMORY)
+        .and_then(|value| value.into_memory())
+    else {
+        return false;
+    };
+    memory.write(caller, ptr as usize, bytes).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,5 +485,77 @@ mod tests {
             plugin.handle_json(&json!({"x": 1})).unwrap(),
             json!({"ok": true})
         );
+    }
+
+    struct TestHost {
+        allowed: bool,
+        values: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+    }
+
+    impl TestHost {
+        fn new(allowed: bool) -> Arc<Self> {
+            Arc::new(Self {
+                allowed,
+                values: std::sync::Mutex::new(Default::default()),
+            })
+        }
+    }
+
+    impl HostApi for TestHost {
+        fn authorize(&self, permission: &str) -> bool {
+            self.allowed && permission == "storage"
+        }
+        fn kv_get(&self, key: &str) -> Option<String> {
+            self.values.lock().unwrap().get(key).cloned()
+        }
+        fn kv_set(&self, key: &str, value: &str) {
+            self.values
+                .lock()
+                .unwrap()
+                .insert(key.to_string(), value.to_string());
+        }
+        fn log(&self, _level: u32, _message: &str) {}
+    }
+
+    const KV_SET: &str = r#"
+        (module
+          (import "ayu" "kv_set" (func $kv_set (param i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 1024) "keyvalue")
+          (data (i32.const 2000) "{}")
+          (global $next (mut i32) (i32.const 2048))
+          (func $ayu_alloc (export "ayu_alloc") (param $len i32) (result i32)
+            (local $ptr i32)
+            (local.set $ptr (global.get $next))
+            (global.set $next (i32.add (global.get $next) (local.get $len)))
+            (local.get $ptr))
+          (func (export "ayu_handle") (param $ptr i32) (param $len i32) (result i64)
+            (drop (call $kv_set (i32.const 1024) (i32.const 3) (i32.const 1027) (i32.const 5)))
+            (i64.or
+              (i64.shl (i64.const 2000) (i64.const 32))
+              (i64.const 2))))
+    "#;
+
+    #[test]
+    fn permissioned_host_receives_storage_writes() {
+        let host = TestHost::new(true);
+        let mut plugin = runtime()
+            .load_with_host(KV_SET.as_bytes(), host.clone())
+            .unwrap();
+        assert_eq!(plugin.handle_json(&json!({})).unwrap(), json!({}));
+        assert_eq!(
+            host.values.lock().unwrap().get("key").map(String::as_str),
+            Some("value")
+        );
+    }
+
+    #[test]
+    fn denied_host_blocks_storage_writes() {
+        let host = TestHost::new(false);
+        let mut plugin = runtime()
+            .load_with_host(KV_SET.as_bytes(), host.clone())
+            .unwrap();
+        assert_eq!(plugin.handle_json(&json!({})).unwrap(), json!({}));
+        assert!(host.values.lock().unwrap().is_empty());
     }
 }

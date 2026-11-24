@@ -23,7 +23,7 @@ and the law allow it.
 | Compose UI: chat list, conversation history, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
 | Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
 | Plugin system: `.ayup`/`.py` inspection, manifests, permissions, registry, Safe Mode, installer UI, exteraGram metadata parsing | Implemented, unit-tested |
-| WASM plugin runtime | Sandboxed pure-transform host implemented (wasmi), runnable from the plugin screen; permissioned host APIs pending |
+| WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
 | MTProto: login (code/2FA), dialog + history sync, send text, live new/edit/delete updates, Ghost-aware read receipts | Implemented in `ayu-mtproto`; media, flood-wait UX and live account testing pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
@@ -105,7 +105,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **101 tests passed** (core 35, storage 12, plugins 36, FFI 4, WASM 8, MTProto 6).
+* `cargo test --workspace`: **103 tests passed** (core 35, storage 12, plugins 36, FFI 4, WASM 10, MTProto 6).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 * `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~34.8 MB
   (two ABIs, unstripped debug Rust), release APK ~19.2 MB unsigned. Both contain

@@ -381,6 +381,20 @@ impl Store {
             .optional()?)
     }
 
+    pub fn plugin_entries(&self, plugin_id: &str) -> StorageResult<Vec<(String, String)>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT key, value FROM plugin_kv WHERE plugin_id = ?1 ORDER BY key")?;
+        let rows = statement.query_map(params![plugin_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row?);
+        }
+        Ok(result)
+    }
+
     pub fn plugin_set(&mut self, plugin_id: &str, key: &str, value: &str) -> StorageResult<()> {
         self.conn.execute(
             "INSERT INTO plugin_kv (plugin_id, key, value) VALUES (?1, ?2, ?3)
