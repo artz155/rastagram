@@ -121,14 +121,20 @@ class ChatRepositoryTest {
             sendAtUnixSeconds: Long,
         ): Message = error("not used")
         override suspend fun telegramSetMuted(chatId: Long, muted: Boolean): Boolean = muted
+        override suspend fun telegramSetMuteUntil(chatId: Long, untilUnixSeconds: Long?): Boolean =
+            untilUnixSeconds != null
         override suspend fun telegramSearchMessages(chatId: Long, query: String, limit: Int) =
             emptyList<Message>()
+        override suspend fun telegramSearchGlobal(query: String, limit: Int) =
+            emptyList<Message>()
         override suspend fun telegramPinnedMessage(chatId: Long): Message? = null
+        override suspend fun telegramPinMessage(chatId: Long, messageId: Long, pinned: Boolean): Message? = null
         override suspend fun telegramTranslateMessage(
             chatId: Long,
             messageId: Long,
             toLang: String,
         ): String = ""
+        override suspend fun telegramStartChat(username: String): Chat = error("not used")
         override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> =
             emptyList()
         override suspend fun telegramDownloadStoryMedia(
@@ -151,6 +157,7 @@ class ChatRepositoryTest {
             width: Int,
             height: Int,
         ) = Unit
+        override suspend fun telegramUpdateProfile(firstName: String, lastName: String, about: String) = Unit
         override suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile =
             com.ayurust.data.model.SelfProfile(0L, "", null, null)
         override suspend fun telegramSetOnline(online: Boolean): Boolean = false
@@ -211,6 +218,16 @@ class ChatRepositoryTest {
             caption: String,
         ): Message = error("not used")
 
+        override suspend fun telegramSendFile(
+            chatId: Long,
+            path: String,
+            caption: String,
+            isVideo: Boolean,
+            durationSecs: Int,
+            width: Int,
+            height: Int,
+            mimeType: String,
+        ): Message = error("not used")
         override suspend fun telegramSendVideoNote(
             chatId: Long,
             path: String,

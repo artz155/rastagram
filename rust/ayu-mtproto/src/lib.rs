@@ -161,6 +161,15 @@ pub struct RemoteStoryPeer {
     pub stories: Vec<RemoteStory>,
 }
 
+/// Options for [`TelegramSession::send_file`].
+pub struct OutgoingFile<'a> {
+    pub is_video: bool,
+    pub duration_secs: u32,
+    pub width: u32,
+    pub height: u32,
+    pub mime_type: &'a str,
+}
+
 /// One recent sticker, flattened for the picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteSticker {
@@ -176,6 +185,14 @@ pub struct RemoteSticker {
 struct StickerEntry {
     input: grammers_client::tl::enums::InputDocument,
     thumbs: Vec<grammers_client::media::PhotoSize>,
+}
+
+/// A peer resolved from a public username.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedChat {
+    pub chat_id: i64,
+    pub title: String,
+    pub kind: RemoteChatKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -783,6 +800,49 @@ impl TelegramSession {
         })
     }
 
+    /// Sends a local file as a document; videos get the `InputVideo` attributes
+    /// so Telegram streams them inline instead of showing a generic file.
+    pub fn send_file(
+        &mut self,
+        chat_id: i64,
+        path: &std::path::Path,
+        caption: &str,
+        file: OutgoingFile<'_>,
+    ) -> Result<RemoteMessage, MtError> {
+        use grammers_client::media::InputVideo;
+        let peer = self.peer_ref(chat_id)?;
+        let uploaded = self.upload(path)?;
+        let input = if file.is_video {
+            let video = InputVideo::new(uploaded)
+                .size(
+                    file.width.min(i32::MAX as u32) as i32,
+                    file.height.min(i32::MAX as u32) as i32,
+                )
+                .duration(std::time::Duration::from_secs(u64::from(
+                    file.duration_secs.max(1),
+                )))
+                .mime_type(if file.mime_type.is_empty() {
+                    "video/mp4"
+                } else {
+                    file.mime_type
+                });
+            let media: grammers_client::tl::enums::InputMedia = video.into();
+            InputMessage::new().media(media)
+        } else {
+            InputMessage::new().document(uploaded)
+        };
+        let input = if caption.trim().is_empty() {
+            input
+        } else {
+            input.text(caption.trim())
+        };
+        let message = self
+            .runtime
+            .block_on(self.client.send_message(peer, input))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
+    }
+
     /// Uploads a local file as a photo message.
     pub fn send_photo(
         &mut self,
@@ -953,6 +1013,60 @@ impl TelegramSession {
             .next()
             .and_then(|message| remote_message(&message))
             .ok_or_else(|| MtError::Session(format!("message {message_id} not found")))
+    }
+
+    /// Resolves `@username` to a peer that can be opened and written to.
+    pub fn resolve_username(&mut self, username: &str) -> Result<ResolvedChat, MtError> {
+        let username = username.trim().trim_start_matches('@');
+        if username.is_empty() {
+            return Err(MtError::Config("username is empty".into()));
+        }
+        let peer = self
+            .runtime
+            .block_on(self.client.resolve_username(username))
+            .map_err(|error| MtError::Network(error.to_string()))?
+            .ok_or_else(|| MtError::Config("username not found".into()))?;
+        let chat_id = peer
+            .id()
+            .bot_api_dialog_id()
+            .ok_or_else(|| MtError::Session("peer has no stable id".into()))?;
+        let reference = self
+            .runtime
+            .block_on(peer.to_ref())
+            .map_err(|error| MtError::Session(error.to_string()))?
+            .ok_or_else(|| MtError::Session("peer has no cached authority".into()))?;
+        self.peers.insert(chat_id, reference);
+        let kind = match &peer {
+            Peer::User(user) if user.is_self() => RemoteChatKind::SavedMessages,
+            Peer::User(_) => RemoteChatKind::Private,
+            Peer::Group(_) | Peer::Community(_) => RemoteChatKind::Group,
+            Peer::Channel(_) => RemoteChatKind::Channel,
+        };
+        let title = peer.name().unwrap_or(username).to_string();
+        self.peer_objects.insert(chat_id, peer);
+        Ok(ResolvedChat {
+            chat_id,
+            title,
+            kind,
+        })
+    }
+
+    /// Updates the signed-in account's name and bio.
+    pub fn update_profile(
+        &mut self,
+        first_name: &str,
+        last_name: &str,
+        about: &str,
+    ) -> Result<(), MtError> {
+        use grammers_client::tl;
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::account::UpdateProfile {
+                first_name: Some(first_name.trim().to_string()).filter(|value| !value.is_empty()),
+                last_name: Some(last_name.trim().to_string()).filter(|value| !value.is_empty()),
+                about: Some(about.trim().to_string()).filter(|value| !value.is_empty()),
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
     }
 
     /// Identity of the signed-in account (name, username, phone).
@@ -1352,6 +1466,31 @@ impl TelegramSession {
         Ok(translated)
     }
 
+    /// Server-wide message search across all chats.
+    pub fn search_global(
+        &mut self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RemoteMessage>, MtError> {
+        let mut iter = self
+            .client
+            .search_all_messages()
+            .query(query)
+            .limit(limit.clamp(1, 100));
+        let mut result = Vec::new();
+        while result.len() < limit {
+            let next = self
+                .runtime
+                .block_on(iter.next())
+                .map_err(|error| MtError::Network(error.to_string()))?;
+            let Some(message) = next else { break };
+            if let Some(remote) = remote_message(&message) {
+                result.push(remote);
+            }
+        }
+        Ok(result)
+    }
+
     /// Server-side text search inside one chat, newest first.
     pub fn search_messages(
         &mut self,
@@ -1377,6 +1516,24 @@ impl TelegramSession {
             }
         }
         Ok(result)
+    }
+
+    /// Pins or unpins one message in a chat.
+    pub fn set_message_pinned(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        pinned: bool,
+    ) -> Result<(), MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let id = message_id.clamp(1, i32::MAX as i64) as i32;
+        let result = if pinned {
+            self.runtime.block_on(self.client.pin_message(peer, id))
+        } else {
+            self.runtime.block_on(self.client.unpin_message(peer, id))
+        };
+        result.map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
     }
 
     /// The currently pinned message of a chat, if any.
@@ -1453,14 +1610,23 @@ impl TelegramSession {
 
     /// Mutes or unmutes a dialog on the server ("forever" when muting).
     pub fn set_muted(&mut self, chat_id: i64, muted: bool) -> Result<(), MtError> {
+        self.set_mute_until(chat_id, if muted { Some(i32::MAX as i64) } else { None })
+    }
+
+    /// Mutes a chat until `until` (unix seconds); `None` unmutes it. Telegram
+    /// stores one absolute timestamp, so "8 hours" is `now + 28800`.
+    pub fn set_mute_until(&mut self, chat_id: i64, until: Option<i64>) -> Result<(), MtError> {
         use grammers_client::tl;
         let peer = self.peer_ref(chat_id)?;
         let input_peer: tl::enums::InputPeer = peer.into();
+        let mute_until = until
+            .map(|value| value.clamp(0, i32::MAX as i64) as i32)
+            .unwrap_or(0);
         let settings =
             tl::enums::InputPeerNotifySettings::Settings(tl::types::InputPeerNotifySettings {
                 show_previews: None,
                 silent: None,
-                mute_until: Some(if muted { i32::MAX } else { 0 }),
+                mute_until: Some(mute_until),
                 sound: None,
                 stories_muted: None,
                 stories_hide_sender: None,

@@ -52,6 +52,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ayurust.app.ui.DeletedMessagesScreen
+import com.ayurust.app.ui.ChatInfoScreen
 import com.ayurust.app.ui.LoginScreen
 import com.ayurust.app.ui.LoginViewModel
 import com.ayurust.app.ui.PluginsScreen
@@ -76,6 +77,7 @@ private sealed interface Screen {
     data object Profile : Screen
     data object Deleted : Screen
     data object Stories : Screen
+    data class ChatInfo(val chatId: Long, val title: String) : Screen
 }
 
 /**
@@ -179,6 +181,8 @@ fun AyuApp(
     var showDeleted by rememberSaveable { mutableStateOf(false) }
     var searchSeed by rememberSaveable { mutableStateOf("") }
     var storiesPeerId by rememberSaveable { mutableLongStateOf(0L) }
+    var infoChatId by rememberSaveable { mutableLongStateOf(0L) }
+    var infoChatTitle by rememberSaveable { mutableStateOf("") }
 
     // Shared between the chat-list strip and the full-screen viewer so both see
     // the same downloaded media and read state.
@@ -202,6 +206,15 @@ fun AyuApp(
         },
     )
     val avatars by chatListViewModel.avatars.collectAsState()
+    val startedChat by chatListViewModel.startedChat.collectAsState()
+
+    LaunchedEffect(startedChat?.id) {
+        startedChat?.let { chat ->
+            chatTitle = chat.displayTitle
+            chatId = chat.id
+            chatListViewModel.consumeStartedChat()
+        }
+    }
 
     // The viewer clears its own state when the last story is passed; leave the
     // route as well so the chat list becomes visible again.
@@ -212,6 +225,7 @@ fun AyuApp(
     }
 
     val screen: Screen = when {
+        infoChatId != 0L -> Screen.ChatInfo(infoChatId, infoChatTitle)
         storiesPeerId != 0L -> Screen.Stories
         showSearch -> Screen.Search
         showPlugins -> Screen.Plugins
@@ -234,6 +248,7 @@ fun AyuApp(
                 storiesViewModel.close()
                 storiesPeerId = 0L
             }
+            is Screen.ChatInfo -> infoChatId = 0L
             Screen.Chats -> Unit
         }
     }
@@ -294,9 +309,11 @@ fun AyuApp(
                     onAddStory = storiesViewModel::addStory,
                     onDismissStoriesError = storiesViewModel::clearAddError,
                     onToggleMute = chatListViewModel::toggleMute,
+                    onMuteFor = chatListViewModel::muteFor,
                     onTogglePin = chatListViewModel::togglePin,
                     onMarkRead = chatListViewModel::markRead,
                     onDeleteChat = chatListViewModel::deleteChat,
+                    onStartChat = chatListViewModel::startChat,
                 )
             }
 
@@ -313,11 +330,23 @@ fun AyuApp(
                 onReact = storiesViewModel::reactToStory,
             )
 
+            is Screen.ChatInfo -> ChatInfoScreen(
+                container = container,
+                chatId = current.chatId,
+                onBack = { infoChatId = 0L },
+                onOpenChat = { infoChatId = 0L },
+                onOpenSearch = { infoChatId = 0L },
+            )
+
             is Screen.Conversation -> ConversationRoute(
                 container = container,
                 route = current,
                 active = current == screen,
                 onBack = { chatId = 0L },
+                onOpenInfo = {
+                    infoChatTitle = current.title
+                    infoChatId = current.chatId
+                },
             )
 
             Screen.Settings -> SettingsScreen(
@@ -361,6 +390,7 @@ fun AyuApp(
                     value = container.telegramRepository.selfProfile().getOrNull()
                 }
                 ProfileScreen(
+                    container = container,
                     me = telegram.me,
                     profile = profile,
                     onOpenSettings = { showSettings = true },
@@ -492,6 +522,7 @@ private fun ConversationRoute(
     route: Screen.Conversation,
     active: Boolean,
     onBack: () -> Unit,
+    onOpenInfo: () -> Unit,
 ) {
     // Keep the ViewModel through the exit transition, but not in the Activity's store.
     val storeOwner = remember(route.chatId) {
@@ -547,6 +578,12 @@ private fun ConversationRoute(
             onSendPhoto = { uri ->
                 viewModel.sendPhoto(uri, container.appContext.contentResolver)
             },
+            onVideoPicked = { uri ->
+                viewModel.sendFile(uri, container.appContext.contentResolver, isVideo = true)
+            },
+            onFilePicked = { uri ->
+                viewModel.sendFile(uri, container.appContext.contentResolver, isVideo = false)
+            },
             onStartVoice = viewModel::startVoiceRecording,
             onCancelVoice = viewModel::cancelVoiceRecording,
             onSendVoice = viewModel::sendVoiceRecording,
@@ -581,6 +618,12 @@ private fun ConversationRoute(
             onTranslate = viewModel::translate,
             onToggleStickers = viewModel::toggleStickerPanel,
             onSendSticker = viewModel::sendSticker,
+            onOpenSearch = viewModel::openSearch,
+            onCloseSearch = viewModel::closeSearch,
+            onSearchQuery = viewModel::updateSearch,
+            onJumpToMessage = viewModel::jumpToMessage,
+            onPinMessage = viewModel::setPinnedMessage,
+            onOpenInfo = onOpenInfo,
             active = active,
         )
     }

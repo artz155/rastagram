@@ -44,7 +44,12 @@ fun SearchMessagesScreen(
     onOpenChat: (Long, String) -> Unit,
 ) {
     val factory = remember(initialQuery) {
-        SearchViewModel.Factory(container.messageRepository, initialQuery)
+        SearchViewModel.Factory(
+            container.messageRepository,
+            container.telegramRepository,
+            container.chatRepository,
+            initialQuery,
+        )
     }
     val viewModel: SearchViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         key = "search-$initialQuery",

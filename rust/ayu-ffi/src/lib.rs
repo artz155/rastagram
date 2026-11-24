@@ -1365,6 +1365,24 @@ impl AyuCore {
         Ok(session.translate_message(chat_id, message_id, &to_lang)?)
     }
 
+    /// Server-wide message search; results carry the chat id for navigation.
+    pub fn telegram_search_global(&self, query: String, limit: u32) -> AyuResult<Vec<FfiMessage>> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let messages = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.search_global(&query, limit.clamp(1, 100) as usize)?
+        };
+        Ok(messages
+            .into_iter()
+            .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent)))
+            .collect())
+    }
+
     /// Server-side text search inside one chat.
     pub fn telegram_search_messages(
         &self,
@@ -1386,6 +1404,24 @@ impl AyuCore {
             .into_iter()
             .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent)))
             .collect())
+    }
+
+    /// Pins or unpins a message and returns the chat's new pinned message.
+    pub fn telegram_pin_message(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        pinned: bool,
+    ) -> AyuResult<Option<FfiMessage>> {
+        let result = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.set_message_pinned(chat_id, message_id, pinned)?;
+            session.pinned_message(chat_id)?
+        };
+        Ok(result.map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent))))
     }
 
     /// The pinned message shown in the chat header, if one exists.
@@ -1560,6 +1596,56 @@ impl AyuCore {
         Ok(message.into())
     }
 
+    /// Resolves a username and registers a local chat row for it.
+    pub fn telegram_start_chat(&self, username: String) -> AyuResult<FfiChat> {
+        let resolved = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.resolve_username(&username)?
+        };
+        let chat = FfiChat {
+            id: resolved.chat_id,
+            kind: match resolved.kind {
+                RemoteChatKind::Private => FfiChatKind::Private,
+                RemoteChatKind::Group => FfiChatKind::Group,
+                RemoteChatKind::Channel => FfiChatKind::Channel,
+                RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
+            },
+            title: resolved.title,
+            last_message_preview: String::new(),
+            last_message_ts: 0,
+            last_message_id: 0,
+            unread_count: 0,
+            pinned: false,
+            muted: false,
+            archived: false,
+            avatar_color: avatar_color(resolved.chat_id),
+            folder_ids: Vec::new(),
+        };
+        let mut state = self.lock();
+        state
+            .store
+            .upsert_chat(&chat.clone().into(), now_unix_ms())?;
+        Ok(chat)
+    }
+
+    /// Updates the signed-in account's name and bio.
+    pub fn telegram_update_profile(
+        &self,
+        first_name: String,
+        last_name: String,
+        about: String,
+    ) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.update_profile(&first_name, &last_name, &about)?;
+        Ok(())
+    }
+
     /// Name, username and phone of the signed-in account.
     pub fn telegram_self_profile(&self) -> AyuResult<FfiSelfProfile> {
         let mut guard = self.lock_telegram();
@@ -1599,15 +1685,20 @@ impl AyuCore {
 
     /// Mutes/unmutes a chat on the server and in the local cache.
     pub fn telegram_set_muted(&self, chat_id: i64, muted: bool) -> AyuResult<bool> {
+        self.telegram_set_mute_until(chat_id, muted.then_some(i32::MAX as i64))
+    }
+
+    /// Mutes a chat until an absolute unix time; `None` unmutes it.
+    pub fn telegram_set_mute_until(&self, chat_id: i64, until: Option<i64>) -> AyuResult<bool> {
         {
             let mut guard = self.lock_telegram();
             let session = guard
                 .as_mut()
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-            session.set_muted(chat_id, muted)?;
+            session.set_mute_until(chat_id, until)?;
         }
         let mut state = self.lock();
-        Ok(state.store.set_muted(chat_id, muted)?)
+        Ok(state.store.set_muted(chat_id, until.is_some())?)
     }
 
     pub fn telegram_delete_message(&self, chat_id: i64, message_id: i64) -> AyuResult<()> {
@@ -1664,6 +1755,43 @@ impl AyuCore {
             state.store.upsert_chat(&chat.into(), now)?;
         }
         Ok(ffi)
+    }
+
+    /// Uploads any local file; `is_video` adds streaming video attributes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn telegram_send_file(
+        &self,
+        chat_id: i64,
+        path: String,
+        caption: String,
+        is_video: bool,
+        duration_secs: u32,
+        width: u32,
+        height: u32,
+        mime_type: String,
+    ) -> AyuResult<FfiMessage> {
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_file(
+                chat_id,
+                std::path::Path::new(&path),
+                &caption,
+                ayu_mtproto::OutgoingFile {
+                    is_video,
+                    duration_secs,
+                    width,
+                    height,
+                    mime_type: &mime_type,
+                },
+            )?
+        };
+        let message = remote_to_message(sent, MessageStatus::Sent);
+        let mut state = self.lock();
+        state.store.insert_message(&message)?;
+        Ok(message.into())
     }
 
     /// Uploads a local image and sends it as a photo message.

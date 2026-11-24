@@ -105,10 +105,15 @@ interface AyuBridge {
         sendAtUnixSeconds: Long,
     ): Message
     suspend fun telegramSetMuted(chatId: Long, muted: Boolean): Boolean
+    suspend fun telegramSetMuteUntil(chatId: Long, untilUnixSeconds: Long?): Boolean
     suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile
+    suspend fun telegramUpdateProfile(firstName: String, lastName: String, about: String)
     suspend fun telegramSearchMessages(chatId: Long, query: String, limit: Int = 50): List<Message>
+    suspend fun telegramSearchGlobal(query: String, limit: Int = 50): List<Message>
     suspend fun telegramPinnedMessage(chatId: Long): Message?
+    suspend fun telegramPinMessage(chatId: Long, messageId: Long, pinned: Boolean): Message?
     suspend fun telegramTranslateMessage(chatId: Long, messageId: Long, toLang: String): String
+    suspend fun telegramStartChat(username: String): Chat
     suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer>
     suspend fun telegramDownloadStoryMedia(peerId: Long, storyId: Long, path: String): Long
     suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean
@@ -141,6 +146,16 @@ interface AyuBridge {
         maxWidth: Int = 800,
     ): Long
     suspend fun telegramSendPhoto(chatId: Long, path: String, caption: String = ""): Message
+    suspend fun telegramSendFile(
+        chatId: Long,
+        path: String,
+        caption: String,
+        isVideo: Boolean,
+        durationSecs: Int,
+        width: Int,
+        height: Int,
+        mimeType: String,
+    ): Message
     suspend fun telegramSendVideoNote(
         chatId: Long,
         path: String,

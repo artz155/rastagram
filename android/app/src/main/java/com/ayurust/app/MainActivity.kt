@@ -30,7 +30,9 @@ class MainActivity : ComponentActivity() {
         consumeNotificationIntent(intent)
         val container = (application as AyuApplication).container
         setContent {
-            AyuTheme {
+            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val darkTheme = container.appearance.isDark(systemDark)
+            AyuTheme(darkTheme = darkTheme) {
                 if (container.appLock.locked) {
                     com.ayurust.app.ui.LockScreen(
                         lock = container.appLock,

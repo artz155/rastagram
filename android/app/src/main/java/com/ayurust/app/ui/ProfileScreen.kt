@@ -17,6 +17,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import kotlinx.coroutines.launch
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +47,7 @@ import com.ayurust.ui.components.InitialsAvatar
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
+    container: com.ayurust.app.AppContainer,
     me: String?,
     profile: com.ayurust.data.model.SelfProfile? = null,
     onOpenSettings: () -> Unit,
@@ -51,7 +55,15 @@ fun ProfileScreen(
     onLogout: () -> Unit,
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
-    val displayName = profile?.name?.trim().orEmpty().ifBlank { me?.trim().orEmpty() }.ifBlank { "Telegram account" }
+    var editOpen by remember { mutableStateOf(false) }
+    var editName by remember { mutableStateOf("") }
+    var editBio by remember { mutableStateOf("") }
+    var editError by remember { mutableStateOf<String?>(null) }
+    var localName by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val displayName = localName ?: profile?.name?.trim().orEmpty()
+        .ifBlank { me?.trim().orEmpty() }
+        .ifBlank { "Telegram account" }
     Scaffold(
         topBar = { TopAppBar(title = { Text("Профиль") }) },
     ) { padding ->
@@ -112,6 +124,17 @@ fun ProfileScreen(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ProfileRow(
+                icon = Icons.Filled.Edit,
+                title = "Edit profile",
+                subtitle = "Change your name and bio",
+                onClick = {
+                    editName = displayName
+                    editBio = ""
+                    editError = null
+                    editOpen = true
+                },
+            )
+            ProfileRow(
                 icon = Icons.Filled.Settings,
                 title = "Настройки",
                 subtitle = "Ghost Mode, уведомления, диагностика",
@@ -131,6 +154,62 @@ fun ProfileScreen(
                 onClick = { confirmLogout = true },
             )
         }
+    }
+
+    if (editOpen) {
+        AlertDialog(
+            onDismissRequest = { editOpen = false },
+            title = { Text("Edit profile") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = editBio,
+                        onValueChange = { editBio = it },
+                        label = { Text("Bio") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    editError?.let {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editName.isNotBlank(),
+                    onClick = {
+                        val parts = editName.trim().split(' ', limit = 2)
+                        val first = parts.firstOrNull().orEmpty()
+                        val last = parts.getOrNull(1).orEmpty()
+                        scope.launch {
+                            container.telegramRepository
+                                .updateProfile(first, last, editBio.trim())
+                                .onSuccess {
+                                    localName = editName.trim()
+                                    editOpen = false
+                                }
+                                .onFailure { editError = it.message ?: "could not save" }
+                        }
+                    },
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editOpen = false }) { Text("Cancel") }
+            },
+        )
     }
 
     if (confirmLogout) {

@@ -92,6 +92,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Story posting: "Your story" ring with photo/video pickers, cache copy, metadata probe for videos and `stories.sendStory` upload.
 - [x] Story reactions: server-side `stories.sendReaction`, optimistic toggle with rollback and a reaction bar in the viewer.
 - [x] Premium status from the user profile (badge on the Profile tab), recent-sticker picker with previews and sending, and a chat long-press menu (pin, mute, mark read, delete).
+- [x] Basics batch: in-chat search with jump-to-message, pin/unpin messages, mute timers (1h/8h/2d/forever), video and file attachments, new chat by @username, chat info screen, light/dark/system appearance, global server search merged with local hits, profile name/bio editing.
 - [ ] Custom emoji rendering in message text (`MessageEntity::CustomEmoji`) and sticker-set browsing.
 - [x] Message menu extras: Repeat, Save to gallery (MediaStore), Delete for everyone vs Delete here.
 - [x] Multi-select: long-press → Select, tap to add, action bar with forward/copy/delete.

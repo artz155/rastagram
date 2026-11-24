@@ -337,8 +337,23 @@ class NativeAyuBridge private constructor(
         core.telegramSearchMessages(chatId, query, limit.toUInt()).map(FfiMessage::toDomain)
     }
 
+    override suspend fun telegramSearchGlobal(
+        query: String,
+        limit: Int,
+    ): List<com.ayurust.data.model.Message> = call {
+        core.telegramSearchGlobal(query, limit.toUInt()).map(FfiMessage::toDomain)
+    }
+
     override suspend fun telegramPinnedMessage(chatId: Long): com.ayurust.data.model.Message? = call {
         core.telegramPinnedMessage(chatId)?.toDomain()
+    }
+
+    override suspend fun telegramPinMessage(
+        chatId: Long,
+        messageId: Long,
+        pinned: Boolean,
+    ): com.ayurust.data.model.Message? = call {
+        core.telegramPinMessage(chatId, messageId, pinned)?.toDomain()
     }
 
     override suspend fun telegramTranslateMessage(
@@ -347,6 +362,10 @@ class NativeAyuBridge private constructor(
         toLang: String,
     ): String = call {
         core.telegramTranslateMessage(chatId, messageId, toLang)
+    }
+
+    override suspend fun telegramStartChat(username: String): Chat = call {
+        core.telegramStartChat(username).toDomain()
     }
 
     override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> = call {
@@ -493,6 +512,21 @@ class NativeAyuBridge private constructor(
         core.telegramSetMuted(chatId, muted)
     }
 
+    override suspend fun telegramSetMuteUntil(
+        chatId: Long,
+        untilUnixSeconds: Long?,
+    ): Boolean = call {
+        core.telegramSetMuteUntil(chatId, untilUnixSeconds)
+    }
+
+    override suspend fun telegramUpdateProfile(
+        firstName: String,
+        lastName: String,
+        about: String,
+    ): Unit = call {
+        core.telegramUpdateProfile(firstName, lastName, about)
+    }
+
     override suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile = call {
         core.telegramSelfProfile().let { profile ->
             com.ayurust.data.model.SelfProfile(
@@ -526,6 +560,28 @@ class NativeAyuBridge private constructor(
         caption: String,
     ): Message = call {
         core.telegramSendPhoto(chatId, path, caption).toDomain()
+    }
+
+    override suspend fun telegramSendFile(
+        chatId: Long,
+        path: String,
+        caption: String,
+        isVideo: Boolean,
+        durationSecs: Int,
+        width: Int,
+        height: Int,
+        mimeType: String,
+    ): com.ayurust.data.model.Message = call {
+        core.telegramSendFile(
+            chatId,
+            path,
+            caption,
+            isVideo,
+            durationSecs.toUInt(),
+            width.toUInt(),
+            height.toUInt(),
+            mimeType,
+        ).toDomain()
     }
 
     override suspend fun telegramSendVideoNote(

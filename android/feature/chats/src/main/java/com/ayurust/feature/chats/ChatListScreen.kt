@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
@@ -124,13 +125,17 @@ fun ChatListScreen(
     onAddStory: (android.net.Uri, Boolean) -> Unit = { _, _ -> },
     onDismissStoriesError: () -> Unit = {},
     onToggleMute: (Chat) -> Unit = {},
+    onMuteFor: (Chat, Long?) -> Unit = { _, _ -> },
     onTogglePin: (Chat) -> Unit = {},
     onMarkRead: (Chat) -> Unit = {},
     onDeleteChat: (Chat) -> Unit = {},
+    onStartChat: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var actionChat by remember { mutableStateOf<Chat?>(null) }
+    var newChatOpen by remember { mutableStateOf(false) }
+    var newChatName by remember { mutableStateOf("") }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -190,6 +195,13 @@ fun ChatListScreen(
     Scaffold(
         modifier = modifier.imePadding(),
         containerColor = MaterialTheme.colorScheme.surface,
+        floatingActionButton = {
+            androidx.compose.material3.ExtendedFloatingActionButton(
+                onClick = { newChatOpen = true },
+                icon = { Icon(Icons.Filled.Add, contentDescription = "New message") },
+                text = { Text("New message") },
+            )
+        },
         topBar = {
             ChatListAppBar(
                 archived = state.archived,
@@ -267,6 +279,45 @@ fun ChatListScreen(
         }
     }
 
+    if (newChatOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { newChatOpen = false },
+            title = { Text("New message") },
+            text = {
+                Column {
+                    Text(
+                        text = "Enter a public username or a t.me link. Telegram resolves it and opens the chat.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = newChatName,
+                        onValueChange = { newChatName = it },
+                        label = { Text("Username") },
+                        placeholder = { Text("@durov") },
+                        singleLine = true,
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = newChatName.isNotBlank(),
+                    onClick = {
+                        onStartChat(newChatName.trim())
+                        newChatName = ""
+                        newChatOpen = false
+                    },
+                ) { Text("Open") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { newChatOpen = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     actionChat?.let { target ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { actionChat = null },
@@ -288,14 +339,33 @@ fun ChatListScreen(
                     ) {
                         Text(if (target.pinned) "Unpin" else "Pin")
                     }
-                    androidx.compose.material3.TextButton(
-                        onClick = {
-                            onToggleMute(target)
-                            actionChat = null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (target.muted) "Unmute" else "Mute")
+                    if (target.muted) {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                onToggleMute(target)
+                                actionChat = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Unmute")
+                        }
+                    } else {
+                        listOf(
+                            "Mute for 1 hour" to 3_600L,
+                            "Mute for 8 hours" to 28_800L,
+                            "Mute for 2 days" to 172_800L,
+                            "Mute forever" to null,
+                        ).forEach { (label, seconds) ->
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    onMuteFor(target, seconds)
+                                    actionChat = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(label)
+                            }
+                        }
                     }
                     androidx.compose.material3.TextButton(
                         onClick = {

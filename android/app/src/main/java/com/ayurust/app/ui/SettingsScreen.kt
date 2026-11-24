@@ -284,6 +284,17 @@ fun SettingsScreen(
                     },
                 )
             }
+            item(key = "appearance") {
+                SettingAction(
+                    title = "Appearance · " + when (container.appearance.mode) {
+                        com.ayurust.app.security.Appearance.Mode.SYSTEM -> "System"
+                        com.ayurust.app.security.Appearance.Mode.LIGHT -> "Light"
+                        com.ayurust.app.security.Appearance.Mode.DARK -> "Dark"
+                    },
+                    description = "Tap to cycle between system, light and dark themes.",
+                    onClick = { container.appearance.cycle() },
+                )
+            }
             item(key = "media-cache") {
                 SettingAction(
                     title = "Media cache · ${formatByteSize(mediaBytes)}",

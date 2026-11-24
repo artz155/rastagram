@@ -106,6 +106,16 @@ data class ChatUiState(
     val pinned: Message? = null,
     /** Server translations keyed by message id. */
     val translations: Map<Long, String> = emptyMap(),
+    /** In-chat search panel. */
+    val searchOpen: Boolean = false,
+    val searchQuery: String = "",
+    val searchResults: List<Message> = emptyList(),
+    val searchLoading: Boolean = false,
+    val searchError: String? = null,
+    /** Message to emphasise after a jump; cleared after a moment. */
+    val highlightedId: Long? = null,
+    /** Incremented on every jump so the screen scrolls even for the same id. */
+    val jumpRequest: Int = 0,
     val stickers: List<com.ayurust.data.model.Sticker> = emptyList(),
     val stickerThumbs: Map<Long, String> = emptyMap(),
     val stickerPanelOpen: Boolean = false,
@@ -146,6 +156,7 @@ class ChatViewModel(
     private var loadingOlder = false
     private var initialLoaded = false
     private var draftJob: Job? = null
+    private var searchJob: Job? = null
 
     /** Message ids already queued for a thumbnail download in this session. */
     private val requestedThumbnails = mutableSetOf<Long>()
@@ -1075,7 +1086,195 @@ class ChatViewModel(
         }
     }
 
-    fun stopVoicePlayback() {        voiceProgressJob?.cancel()
+    /** Pins or unpins a message and refreshes the pinned-message bar. */
+    fun setPinnedMessage(message: Message, pinned: Boolean) {
+        if (message.id <= 0) return
+        viewModelScope.launch {
+            try {
+                val updated = telegram.pinMessage(chatId, message.id, pinned).getOrThrow()
+                _state.update { it.copy(pinned = updated) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(error = error.message ?: "could not change the pinned message")
+                }
+            }
+        }
+    }
+
+    fun openSearch() {        _state.update { it.copy(searchOpen = true, searchError = null) }
+    }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        _state.update {
+            it.copy(
+                searchOpen = false,
+                searchQuery = "",
+                searchResults = emptyList(),
+                searchLoading = false,
+                searchError = null,
+            )
+        }
+    }
+
+    /** Debounced in-chat search backed by `messages.search`. */
+    fun updateSearch(query: String) {
+        _state.update { it.copy(searchQuery = query, searchError = null) }
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _state.update { it.copy(searchResults = emptyList(), searchLoading = false) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(300)
+            _state.update { it.copy(searchLoading = true) }
+            try {
+                val results = telegram.searchInChat(chatId, query.trim()).getOrThrow()
+                _state.update { it.copy(searchResults = results, searchLoading = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        searchLoading = false,
+                        searchError = error.message ?: "search failed",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Scrolls to a message found by search. Older messages are pulled page by
+     * page until the id is inside the window; if Telegram has no more history
+     * the jump is refused instead of pretending the row exists.
+     */
+    fun jumpToMessage(message: Message) {
+        if (message.id <= 0) return
+        closeSearch()
+        viewModelScope.launch {
+            var target = _state.value.messages.indexOfFirst { it.id == message.id }
+            var pages = 0
+            while (target < 0 && pages < 8 && !_state.value.remoteExhausted) {
+                val before = nextBeforeId ?: break
+                val fetched = telegram.fetchHistory(chatId, pageSize, before)
+                    .getOrDefault(emptyList())
+                val page = repository.loadPage(chatId, before, pageSize)
+                nextBeforeId = page.messages.lastOrNull()?.id ?: before
+                val merged = (_state.value.messages + page.messages)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.id }
+                _state.update {
+                    it.copy(
+                        messages = merged,
+                        remoteExhausted = fetched.isEmpty(),
+                        reachedStart = page.reachedStart && fetched.isEmpty(),
+                    )
+                }
+                target = merged.indexOfFirst { it.id == message.id }
+                pages += 1
+                if (fetched.isEmpty()) break
+            }
+            if (target < 0) {
+                _state.update {
+                    it.copy(searchError = "Message is not in the loaded window")
+                }
+                return@launch
+            }
+            _state.update {
+                it.copy(highlightedId = message.id, jumpRequest = it.jumpRequest + 1)
+            }
+            delay(2_500)
+            _state.update { current ->
+                if (current.highlightedId == message.id) {
+                    current.copy(highlightedId = null)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    /**
+     * Sends any picked file. Videos get duration/dimension metadata so Telegram
+     * shows a streaming player; other files are sent as documents.
+     */
+    fun sendFile(
+        uri: android.net.Uri,
+        resolver: android.content.ContentResolver,
+        isVideo: Boolean,
+    ) {
+        if (_state.value.sending) return
+        _state.update { it.copy(sending = true, sendError = null) }
+        viewModelScope.launch {
+            val directory = File(cacheDir, "outbox").apply { mkdirs() }
+            val mime = runCatching { resolver.getType(uri) }.getOrNull()
+                ?: if (isVideo) "video/mp4" else "application/octet-stream"
+            val extension = mime.substringAfter('/', "bin").replace(Regex("[^a-zA-Z0-9]"), "")
+                .ifBlank { "bin" }
+            val target = File(directory, "file-${System.currentTimeMillis()}.$extension")
+            try {
+                val copied = withContext(Dispatchers.IO) {
+                    resolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    target.length()
+                }
+                check(copied > 0L) { "could not read the selected file" }
+                var width = 0
+                var height = 0
+                var durationSecs = 0
+                if (isVideo) {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(target.absolutePath)
+                        durationSecs = retriever
+                            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull()
+                            ?.let { (it / 1_000L).toInt() }
+                            ?: 0
+                        width = retriever
+                            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                            ?.toIntOrNull()
+                            ?: 0
+                        height = retriever
+                            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                            ?.toIntOrNull()
+                            ?: 0
+                    } finally {
+                        retriever.release()
+                    }
+                }
+                telegram.sendFile(
+                    chatId = chatId,
+                    path = target.absolutePath,
+                    caption = _state.value.draft.trim(),
+                    isVideo = isVideo,
+                    durationSecs = durationSecs,
+                    width = width,
+                    height = height,
+                    mimeType = mime,
+                ).getOrThrow()
+                repository.setDraft(chatId, "")
+                _state.update { it.copy(draft = "", notice = "File sent") }
+                loadInitial()
+                _state.update { it.copy(sending = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(sending = false, sendError = error.message ?: "file was not sent")
+                }
+            } finally {
+                withContext(Dispatchers.IO) { target.delete() }
+            }
+        }
+    }
+
+    fun stopVoicePlayback() {
+        voiceProgressJob?.cancel()
         voiceProgressJob = null
         voicePlayer?.let { player ->
             runCatching { player.stop() }

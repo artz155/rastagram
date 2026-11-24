@@ -18,6 +18,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -162,9 +164,24 @@ fun ChatScreen(
     onTranslate: (Message) -> Unit = {},
     onToggleStickers: () -> Unit = {},
     onSendSticker: (com.ayurust.data.model.Sticker) -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    onCloseSearch: () -> Unit = {},
+    onSearchQuery: (String) -> Unit = {},
+    onJumpToMessage: (Message) -> Unit = {},
+    onPinMessage: (Message, Boolean) -> Unit = { _, _ -> },
+    onOpenInfo: () -> Unit = {},
+    onVideoPicked: (android.net.Uri) -> Unit = {},
+    onFilePicked: (android.net.Uri) -> Unit = {},
     active: Boolean = true,
 ) {
     val listState = rememberLazyListState()
+    LaunchedEffect(state.jumpRequest) {
+        val id = state.highlightedId ?: return@LaunchedEffect
+        val index = state.messages.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            listState.animateScrollToItem(index)
+        }
+    }
     val motionEnabled = LocalAyuMotionEnabled.current
     val scrolled by remember(listState) {
         derivedStateOf {
@@ -253,7 +270,12 @@ fun ChatScreen(
                             actionIconContentColor = if (selecting) colors.onPrimaryContainer else colors.onSurface,
                         ),
                         title = {
-                            Column {
+                            Column(
+                                modifier = Modifier.clickable(
+                                    enabled = !selecting,
+                                    onClick = onOpenInfo,
+                                ),
+                            ) {
                                 Text(
                                     if (selecting) "${state.selectedIds.size} selected" else title,
                                     style = MaterialTheme.typography.titleMedium,
@@ -301,6 +323,9 @@ fun ChatScreen(
                                     Icon(Icons.Filled.Delete, contentDescription = "Delete")
                                 }
                             } else {
+                                IconButton(onClick = onOpenSearch) {
+                                    Icon(Icons.Filled.Search, contentDescription = "Search in chat")
+                                }
                                 var menuOpen by remember { mutableStateOf(false) }
                                 Box {
                                     IconButton(onClick = { menuOpen = true }) {
@@ -376,6 +401,71 @@ fun ChatScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                    }
+                }
+                if (state.searchOpen) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = state.searchQuery,
+                        onValueChange = onSearchQuery,
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(Icons.Filled.Search, contentDescription = null)
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = onCloseSearch) {
+                                Icon(Icons.Filled.Close, contentDescription = "Close search")
+                            }
+                        },
+                        placeholder = { Text("Search in chat") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                    if (state.searchLoading) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    state.searchError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                        )
+                    }
+                    if (state.searchResults.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        ) {
+                            items(state.searchResults, key = { "search-${it.id}" }) { hit ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onJumpToMessage(hit) }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = hit.text.ifBlank { "Media message" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = formatMessageTime(hit.sentAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    thickness = 0.5.dp,
+                                )
+                            }
                         }
                     }
                 }
@@ -471,6 +561,7 @@ fun ChatScreen(
                                             joinsNext = newer != null && message.canGroupWith(newer) &&
                                                 dayKey(newer.sentAt, zone) == day && !state.isFiltered(newer),
                                             translatedText = state.translations[message.id],
+                                            highlighted = state.highlightedId == message.id,
                                         )
                                     }
                                 }
@@ -523,6 +614,8 @@ fun ChatScreen(
                         if (state.editing != null) onSaveEdit(text) else onSend(text)
                     },
                     onPhotoPicked = onSendPhoto,
+                    onVideoPicked = onVideoPicked,
+                    onFilePicked = onFilePicked,
                     onRecordVideoNote = onRecordVideoNote,
                     onToggleStickers = onToggleStickers,
                     voice = state.voice,
@@ -647,6 +740,15 @@ fun ChatScreen(
                                 actionTarget = null
                             },
                         ) { Text("Translate") }
+                    }
+                    if (target.id > 0) {
+                        val isPinned = state.pinned?.id == target.id
+                        TextButton(
+                            onClick = {
+                                onPinMessage(target, !isPinned)
+                                actionTarget = null
+                            },
+                        ) { Text(if (isPinned) "Unpin" else "Pin") }
                     }
                     TextButton(
                         onClick = {
@@ -858,6 +960,8 @@ private fun Composer(
     onCancelEdit: () -> Unit = {},
     onSend: (String) -> Unit,
     onPhotoPicked: (Uri) -> Unit,
+    onVideoPicked: (Uri) -> Unit = {},
+    onFilePicked: (Uri) -> Unit = {},
     onRecordVideoNote: () -> Unit,
     voice: VoiceRecordingUi? = null,
     onStartVoice: () -> Unit = {},
@@ -868,6 +972,12 @@ private fun Composer(
 ) {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onPhotoPicked(uri)
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onVideoPicked(uri)
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onFilePicked(uri)
     }
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -945,6 +1055,20 @@ private fun Composer(
                                 onClick = {
                                     attachMenu = false
                                     photoPicker.launch("image/*")
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Video") },
+                                onClick = {
+                                    attachMenu = false
+                                    videoPicker.launch("video/*")
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("File") },
+                                onClick = {
+                                    attachMenu = false
+                                    filePicker.launch("*/*")
                                 },
                             )
                         }

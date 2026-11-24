@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ayurust.data.model.MessageSearchHit
+import com.ayurust.data.repository.ChatRepository
 import com.ayurust.data.repository.MessageRepository
+import com.ayurust.data.repository.TelegramRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -23,6 +25,8 @@ data class SearchUiState(
 
 class SearchViewModel(
     private val repository: MessageRepository,
+    private val telegram: TelegramRepository,
+    private val chats: ChatRepository,
     initialQuery: String,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SearchUiState(query = initialQuery))
@@ -54,7 +58,20 @@ class SearchViewModel(
     private suspend fun perform(text: String) {
         _state.update { it.copy(loading = true, error = null) }
         try {
-            val results = repository.search(text.trim(), 50)
+            val local = repository.search(text.trim(), 50)
+            val remote = telegram.searchGlobal(text.trim(), 50).getOrDefault(emptyList())
+            val titles = chats.state.value.chats.associate { chat -> chat.id to chat.title }
+            val remoteHits = remote.map { message ->
+                MessageSearchHit(
+                    chatId = message.chatId,
+                    chatTitle = titles[message.chatId] ?: "Chat ${message.chatId}",
+                    messageId = message.id,
+                    sentAt = message.sentAt,
+                    outgoing = message.outgoing,
+                    preview = message.text.take(160).ifBlank { "Media message" },
+                )
+            }
+            val results = (remoteHits + local).distinctBy { it.chatId to it.messageId }
             _state.update { current ->
                 if (current.query.trim() == text.trim()) {
                     current.copy(results = results, loading = false)
@@ -73,10 +90,12 @@ class SearchViewModel(
 
     class Factory(
         private val repository: MessageRepository,
+        private val telegram: TelegramRepository,
+        private val chats: ChatRepository,
         private val initialQuery: String,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            SearchViewModel(repository, initialQuery) as T
+            SearchViewModel(repository, telegram, chats, initialQuery) as T
     }
 }

@@ -24,6 +24,25 @@ class ChatListViewModel(
     private val _avatars = MutableStateFlow<Map<Long, String>>(emptyMap())
     val avatars: StateFlow<Map<Long, String>> = _avatars.asStateFlow()
 
+    private val _startedChat = MutableStateFlow<Chat?>(null)
+    /** Set after "@username" resolves; the app opens the conversation. */
+    val startedChat: StateFlow<Chat?> = _startedChat.asStateFlow()
+
+    fun startChat(username: String) {
+        if (username.isBlank()) return
+        viewModelScope.launch {
+            telegram.startChat(username.trim())
+                .onSuccess { chat ->
+                    _startedChat.value = chat
+                    repository.refresh()
+                }
+        }
+    }
+
+    fun consumeStartedChat() {
+        _startedChat.value = null
+    }
+
     private val avatarStore = AvatarStore(
         directory = File(cacheDir, "avatars"),
         scope = viewModelScope,
@@ -70,6 +89,15 @@ class ChatListViewModel(
     fun toggleMute(chat: Chat) {
         viewModelScope.launch {
             telegram.setMuted(chat.id, !chat.muted)
+            repository.refresh()
+        }
+    }
+
+    /** Mutes for `seconds` from now; `null` mutes forever. */
+    fun muteFor(chat: Chat, seconds: Long?) {
+        viewModelScope.launch {
+            val until = seconds?.let { System.currentTimeMillis() / 1_000L + it }
+            telegram.setMuteUntil(chat.id, until ?: Long.MAX_VALUE)
             repository.refresh()
         }
     }

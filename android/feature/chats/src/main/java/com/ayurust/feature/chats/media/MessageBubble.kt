@@ -115,6 +115,7 @@ internal fun MessageBubble(
     joinsPrevious: Boolean = false,
     joinsNext: Boolean = false,
     translatedText: String? = null,
+    highlighted: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val media = message.media
@@ -129,7 +130,11 @@ internal fun MessageBubble(
         bottomStart = if (outgoing) 18.dp else bottomEdge,
         bottomEnd = if (outgoing) bottomEdge else 18.dp,
     )
-    val selectionBorder = if (selected) BorderStroke(2.dp, colors.primary) else null
+    val selectionBorder = when {
+        selected -> BorderStroke(2.dp, colors.primary)
+        highlighted -> BorderStroke(2.dp, colors.primary.copy(alpha = 0.55f))
+        else -> null
+    }
     Column(optimisticEntrance(message)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = if (joinsPrevious) 2.dp else 6.dp),

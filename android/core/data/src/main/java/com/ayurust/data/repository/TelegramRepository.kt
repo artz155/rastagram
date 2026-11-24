@@ -173,6 +173,10 @@ class TelegramRepository(
         it.telegramSetMuted(chatId, muted)
     }
 
+    suspend fun setMuteUntil(chatId: Long, untilUnixSeconds: Long?): Result<Boolean> = callResult {
+        it.telegramSetMuteUntil(chatId, untilUnixSeconds)
+    }
+
     suspend fun selfProfile(): Result<com.ayurust.data.model.SelfProfile> = callResult {
         it.telegramSelfProfile()
     }
@@ -182,14 +186,32 @@ class TelegramRepository(
             it.telegramSearchMessages(chatId, query, limit)
         }
 
+    suspend fun searchGlobal(query: String, limit: Int = 50): Result<List<Message>> = callResult {
+        it.telegramSearchGlobal(query, limit)
+    }
+
     suspend fun pinnedMessage(chatId: Long): Result<Message?> = callResult {
         it.telegramPinnedMessage(chatId)
     }
+
+    suspend fun pinMessage(chatId: Long, messageId: Long, pinned: Boolean): Result<Message?> =
+        callResult {
+            it.telegramPinMessage(chatId, messageId, pinned)
+        }
 
     suspend fun translateMessage(chatId: Long, messageId: Long, toLang: String): Result<String> =
         callResult {
             it.telegramTranslateMessage(chatId, messageId, toLang)
         }
+
+    suspend fun updateProfile(firstName: String, lastName: String, about: String): Result<Unit> =
+        callResult {
+            it.telegramUpdateProfile(firstName, lastName, about)
+        }
+
+    suspend fun startChat(username: String): Result<com.ayurust.data.model.Chat> = callResult {
+        it.telegramStartChat(username)
+    }
 
     suspend fun stories(): Result<List<com.ayurust.data.model.StoryPeer>> = callResult {
         it.telegramStories()
@@ -246,6 +268,19 @@ class TelegramRepository(
         callResult {
             it.telegramSendPhoto(chatId, path, caption)
         }
+
+    suspend fun sendFile(
+        chatId: Long,
+        path: String,
+        caption: String,
+        isVideo: Boolean,
+        durationSecs: Int,
+        width: Int,
+        height: Int,
+        mimeType: String,
+    ): Result<Message> = callResult {
+        it.telegramSendFile(chatId, path, caption, isVideo, durationSecs, width, height, mimeType)
+    }
 
     suspend fun sendVideoNote(
         chatId: Long,
