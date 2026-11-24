@@ -178,6 +178,17 @@ pub struct FfiSelfProfile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiUserProfile {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+    /// Empty when the account has no bio.
+    pub bio: String,
+    pub premium: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiMessageEdit {
     pub text: String,
     pub edited_at: i64,
@@ -1756,6 +1767,24 @@ impl AyuCore {
             name: profile.name,
             username: profile.username,
             phone: profile.phone,
+            premium: profile.premium,
+        })
+    }
+
+    /// Public profile (name, username, phone, bio, premium) of another user.
+    /// Fails for groups and channels; callers keep the generic chat info there.
+    pub fn telegram_user_profile(&self, chat_id: i64) -> AyuResult<FfiUserProfile> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        let profile = session.fetch_user_profile(chat_id)?;
+        Ok(FfiUserProfile {
+            user_id: profile.user_id,
+            name: profile.name,
+            username: profile.username,
+            phone: profile.phone,
+            bio: profile.bio,
             premium: profile.premium,
         })
     }

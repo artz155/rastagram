@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.ayurust.data.model.StoryPeer
 import com.ayurust.ui.components.InitialsAvatar
+import com.ayurust.ui.strings.LocalUiStrings
 import java.io.File
 
 /**
@@ -64,6 +65,7 @@ fun StoriesStrip(
 ) {
     var pendingVideo by remember { mutableStateOf(false) }
     var addMenuOpen by remember { mutableStateOf(false) }
+    val strings = LocalUiStrings.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onAddStory(uri, pendingVideo)
     }
@@ -111,12 +113,12 @@ fun StoriesStrip(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Story was not published: $error",
+                    text = String.format(strings.storyNotPublished, error),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onDismissAddError) { Text("Dismiss") }
+                TextButton(onClick = onDismissAddError) { Text(strings.dismiss) }
             }
         }
     }
@@ -130,6 +132,7 @@ private fun AddStoryRing(
     onPickPhoto: () -> Unit,
     onPickVideo: () -> Unit,
 ) {
+    val strings = LocalUiStrings.current
     Box {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -145,7 +148,7 @@ private fun AddStoryRing(
                     .padding(3.dp),
             ) {
                 InitialsAvatar(
-                    title = "Me",
+                    title = strings.meLabel,
                     color = 0xFF3390EC.toInt(),
                     size = 56.dp,
                 )
@@ -165,7 +168,7 @@ private fun AddStoryRing(
                     } else {
                         Icon(
                             Icons.Filled.Add,
-                            contentDescription = "Add story",
+                            contentDescription = strings.addStory,
                             tint = Color.White,
                             modifier = Modifier.size(16.dp),
                         )
@@ -174,7 +177,7 @@ private fun AddStoryRing(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (adding) "Uploading" else "Your story",
+                text = if (adding) strings.uploading else strings.yourStory,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -186,14 +189,14 @@ private fun AddStoryRing(
             onDismissRequest = { onMenuOpenChange(false) },
         ) {
             androidx.compose.material3.DropdownMenuItem(
-                text = { Text("Photo story") },
+                text = { Text(strings.photoStory) },
                 onClick = {
                     onMenuOpenChange(false)
                     onPickPhoto()
                 },
             )
             androidx.compose.material3.DropdownMenuItem(
-                text = { Text("Video story") },
+                text = { Text(strings.videoStory) },
                 onClick = {
                     onMenuOpenChange(false)
                     onPickVideo()
@@ -210,6 +213,7 @@ private fun StoryRing(
     onNeedAvatar: (Long) -> Unit,
     onClick: () -> Unit,
 ) {
+    val strings = LocalUiStrings.current
     LaunchedEffect(peer.peerId, avatarPath) {
         if (avatarPath == null) onNeedAvatar(peer.peerId)
     }
@@ -250,7 +254,7 @@ private fun StoryRing(
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            text = peer.title.ifBlank { "Stories" },
+            text = peer.title.ifBlank { strings.stories },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,

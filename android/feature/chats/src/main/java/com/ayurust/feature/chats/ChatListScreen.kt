@@ -89,6 +89,7 @@ import com.ayurust.ui.components.InitialsAvatar
 import com.ayurust.ui.components.SectionHeader
 import com.ayurust.ui.components.UiFolder
 import com.ayurust.ui.components.formatListTimestamp
+import com.ayurust.ui.strings.LocalUiStrings
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
@@ -143,6 +144,7 @@ fun ChatListScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val motionEnabled = LocalAyuMotionEnabled.current
+    val strings = LocalUiStrings.current
 
     // Page 0 is "All chats"; the rest follow the server folder order.
     val pages = remember(folders) { listOf<Long?>(null) + folders.map { it.id } }
@@ -200,8 +202,8 @@ fun ChatListScreen(
         floatingActionButton = {
             androidx.compose.material3.ExtendedFloatingActionButton(
                 onClick = { newChatOpen = true },
-                icon = { Icon(Icons.Filled.Add, contentDescription = "New message") },
-                text = { Text("New message") },
+                icon = { Icon(Icons.Filled.Add, contentDescription = strings.newMessage) },
+                text = { Text(strings.newMessage) },
             )
         },
         topBar = {
@@ -233,11 +235,11 @@ fun ChatListScreen(
                 .padding(padding),
         ) {
             if (bridgeStatus is BridgeStatus.Unavailable) {
-                MessageBanner("Rust core unavailable: ${bridgeStatus.reason}")
+                MessageBanner(String.format(strings.rustCoreUnavailableReason, bridgeStatus.reason))
             }
             state.error?.let { error ->
                 if (state.chats.isNotEmpty()) {
-                    MessageBanner("Sync error: $error")
+                    MessageBanner(String.format(strings.syncError, error))
                 }
             }
             if (query.isNotBlank()) {
@@ -284,11 +286,11 @@ fun ChatListScreen(
     if (newChatOpen) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { newChatOpen = false },
-            title = { Text("New message") },
+            title = { Text(strings.newMessage) },
             text = {
                 Column {
                     Text(
-                        text = "Enter a public username or a t.me link. Telegram resolves it and opens the chat.",
+                        text = strings.newMessageHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -296,7 +298,7 @@ fun ChatListScreen(
                     androidx.compose.material3.OutlinedTextField(
                         value = newChatName,
                         onValueChange = { newChatName = it },
-                        label = { Text("Username") },
+                        label = { Text(strings.username) },
                         placeholder = { Text("@durov") },
                         singleLine = true,
                     )
@@ -310,7 +312,7 @@ fun ChatListScreen(
                         newChatName = ""
                         newChatOpen = false
                     },
-                ) { Text("Open") }
+                ) { Text(strings.openChat) }
             },
             dismissButton = {
                 Row {
@@ -320,15 +322,15 @@ fun ChatListScreen(
                             newChatName = ""
                             onOpenGroupCreate()
                         },
-                    ) { Text("New group") }
+                    ) { Text(strings.newGroup) }
                     androidx.compose.material3.TextButton(
                         onClick = {
                             newChatOpen = false
                             onOpenContacts()
                         },
-                    ) { Text("Contacts") }
+                    ) { Text(strings.contacts) }
                     androidx.compose.material3.TextButton(onClick = { newChatOpen = false }) {
-                        Text("Cancel")
+                        Text(strings.cancel)
                     }
                 }
             },
@@ -354,7 +356,7 @@ fun ChatListScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(if (target.pinned) "Unpin" else "Pin")
+                        Text(if (target.pinned) strings.unpin else strings.pin)
                     }
                     if (target.muted) {
                         androidx.compose.material3.TextButton(
@@ -364,14 +366,14 @@ fun ChatListScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Unmute")
+                            Text(strings.unmuteChat)
                         }
                     } else {
                         listOf(
-                            "Mute for 1 hour" to 3_600L,
-                            "Mute for 8 hours" to 28_800L,
-                            "Mute for 2 days" to 172_800L,
-                            "Mute forever" to null,
+                            strings.muteForHour to 3_600L,
+                            strings.muteForEightHours to 28_800L,
+                            strings.muteForTwoDays to 172_800L,
+                            strings.muteForever to null,
                         ).forEach { (label, seconds) ->
                             androidx.compose.material3.TextButton(
                                 onClick = {
@@ -391,7 +393,7 @@ fun ChatListScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Mark as read")
+                        Text(strings.markAsRead)
                     }
                     androidx.compose.material3.TextButton(
                         onClick = {
@@ -400,13 +402,13 @@ fun ChatListScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Delete chat", color = MaterialTheme.colorScheme.error)
+                        Text(strings.deleteChat, color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = { actionChat = null }) {
-                    Text("Cancel")
+                    Text(strings.cancel)
                 }
             },
         )
@@ -432,6 +434,7 @@ private fun ChatPage(
 ) {
     val listState = rememberLazyListState()
     val motionEnabled = LocalAyuMotionEnabled.current
+    val strings = LocalUiStrings.current
     val filtered = remember(state.chats, query, pageFolderId) {
         val inFolder = if (pageFolderId == null) {
             state.chats
@@ -501,7 +504,7 @@ private fun ChatPage(
                     if (rest.isNotEmpty()) {
                         item(key = "header-all-chats", contentType = "header") {
                             SectionHeader(
-                                title = "All chats",
+                                title = strings.allChats,
                                 modifier = chatItemMotion(motionEnabled),
                             )
                         }
@@ -557,6 +560,7 @@ private fun ChatListAppBar(
     onOpenSettings: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val strings = LocalUiStrings.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -577,7 +581,7 @@ private fun ChatListAppBar(
                     IconButton(onClick = onCloseSearch) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Close search",
+                            contentDescription = strings.closeSearch,
                         )
                     }
                     BasicTextField(
@@ -596,7 +600,7 @@ private fun ChatListAppBar(
                             Box(contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
                                     Text(
-                                        text = "Search local chats",
+                                        text = strings.searchLocalChats,
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -611,7 +615,7 @@ private fun ChatListAppBar(
                         IconButton(onClick = { onQueryChange("") }) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear search",
+                                contentDescription = strings.clearSearch,
                             )
                         }
                     }
@@ -623,14 +627,14 @@ private fun ChatListAppBar(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            text = if (archived) "Chats" else "AyuRust",
+                            text = if (archived) strings.chats else "AyuRust",
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (archived) {
                             Text(
-                                text = "Archived",
+                                text = strings.archived,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -640,14 +644,14 @@ private fun ChatListAppBar(
                     IconButton(onClick = onOpenSearch) {
                         Icon(
                             imageVector = Icons.Filled.Search,
-                            contentDescription = "Search chats",
+                            contentDescription = strings.searchChats,
                         )
                     }
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(
                                 imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "More options",
+                                contentDescription = strings.moreOptions,
                             )
                         }
                         DropdownMenu(
@@ -655,7 +659,9 @@ private fun ChatListAppBar(
                             onDismissRequest = { menuOpen = false },
                         ) {
                             DropdownMenuItem(
-                                text = { Text(if (archived) "Leave archive" else "Archive") },
+                                text = {
+                                    Text(if (archived) strings.leaveArchive else strings.archiveAction)
+                                },
                                 onClick = {
                                     menuOpen = false
                                     onToggleArchived()
@@ -673,7 +679,7 @@ private fun ChatListAppBar(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             DropdownMenuItem(
-                                text = { Text("Settings") },
+                                text = { Text(strings.settings) },
                                 onClick = {
                                     menuOpen = false
                                     onOpenSettings()
@@ -709,6 +715,7 @@ private fun ChatListAppBar(
  */
 @Composable
 private fun SearchMessagesRow(query: String, onClick: () -> Unit) {
+    val strings = LocalUiStrings.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -725,7 +732,7 @@ private fun SearchMessagesRow(query: String, onClick: () -> Unit) {
         )
         Spacer(Modifier.width(14.dp))
         Text(
-            text = "Search messages for \u201c$query\u201d",
+            text = String.format(strings.searchMessagesFor, query),
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.primary,
@@ -777,6 +784,7 @@ private fun ChatRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
 ) {
+    val strings = LocalUiStrings.current
     val unread = chat.unreadCount > 0
     Row(
         modifier = Modifier
@@ -814,7 +822,7 @@ private fun ChatRow(
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Filled.PushPin,
-                        contentDescription = "Pinned",
+                        contentDescription = strings.pinned,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(13.dp),
                     )
@@ -823,7 +831,7 @@ private fun ChatRow(
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = chat.lastMessagePreview.ifBlank { "No messages yet" },
+                    text = chat.lastMessagePreview.ifBlank { strings.noMessagesYet },
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (unread && !chat.muted) {
                         MaterialTheme.colorScheme.onSurface
@@ -838,7 +846,7 @@ private fun ChatRow(
                     Spacer(Modifier.width(6.dp))
                     Icon(
                         imageVector = Icons.Filled.NotificationsOff,
-                        contentDescription = "Muted",
+                        contentDescription = strings.muted,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
@@ -955,6 +963,7 @@ private fun EmptyChats(
     syncDeferred: Boolean,
     unavailableReason: String?,
 ) {
+    val strings = LocalUiStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -966,9 +975,9 @@ private fun EmptyChats(
         Spacer(Modifier.height(20.dp))
         Text(
             text = when {
-                unavailableReason != null -> "Rust core unavailable"
-                archived -> "Archive is empty"
-                else -> "No local chats yet"
+                unavailableReason != null -> strings.rustCoreUnavailable
+                archived -> strings.archiveEmpty
+                else -> strings.noLocalChatsYet
             },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
@@ -978,11 +987,9 @@ private fun EmptyChats(
         Text(
             text = when {
                 unavailableReason != null ->
-                    "$unavailableReason\n\nThe UI stays usable, but local history cannot be read."
-                syncDeferred ->
-                    "The Rust core and local database are ready. Dialog sync is not implemented yet: " +
-                        "MTProto integration is the next milestone."
-                else -> "Waiting for the local database…"
+                    "$unavailableReason\n\n${strings.historyUnavailableNote}"
+                syncDeferred -> strings.syncNotImplemented
+                else -> strings.waitingForDatabase
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -994,6 +1001,7 @@ private fun EmptyChats(
 
 @Composable
 private fun NoMatches(query: String) {
+    val strings = LocalUiStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1004,14 +1012,14 @@ private fun NoMatches(query: String) {
         StatusGlyph(icon = Icons.Filled.Search)
         Spacer(Modifier.height(20.dp))
         Text(
-            text = "No matches",
+            text = strings.noMatches,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "No local chat matches \"$query\".",
+            text = String.format(strings.noLocalChatMatches, query),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -1022,6 +1030,7 @@ private fun NoMatches(query: String) {
 
 @Composable
 private fun ErrorState(message: String) {
+    val strings = LocalUiStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1036,7 +1045,7 @@ private fun ErrorState(message: String) {
         )
         Spacer(Modifier.height(20.dp))
         Text(
-            text = "Could not read local chats",
+            text = strings.couldNotReadLocalChats,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,

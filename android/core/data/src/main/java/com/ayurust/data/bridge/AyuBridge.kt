@@ -107,6 +107,7 @@ interface AyuBridge {
     suspend fun telegramSetMuted(chatId: Long, muted: Boolean): Boolean
     suspend fun telegramSetMuteUntil(chatId: Long, untilUnixSeconds: Long?): Boolean
     suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile
+    suspend fun telegramUserProfile(chatId: Long): com.ayurust.data.model.UserProfile
     suspend fun telegramUpdateProfile(firstName: String, lastName: String, about: String)
     suspend fun telegramSearchMessages(chatId: Long, query: String, limit: Int = 50): List<Message>
     suspend fun telegramSearchGlobal(query: String, limit: Int = 50): List<Message>

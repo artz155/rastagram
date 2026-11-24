@@ -44,6 +44,7 @@ class AppContainer(context: Context) {
     val secrets = SecretStore(appContext)
     val appLock = com.ayurust.app.security.AppLock(appContext)
     val appearance = com.ayurust.app.security.Appearance(appContext)
+    val notifications = NotificationSettings(appContext)
     val telegramRepository = TelegramRepository(
         provider = bridgeProvider,
         sessionFile = File(appContext.filesDir, "telegram.session"),

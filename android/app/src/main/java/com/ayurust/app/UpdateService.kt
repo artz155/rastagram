@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.ayurust.data.model.Chat
@@ -34,6 +35,7 @@ class UpdateService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
     private lateinit var container: AppContainer
+    private lateinit var notifications: NotificationSettings
     private lateinit var prefs: SharedPreferences
     private val lastUnread = mutableMapOf<Long, Int>()
     private var baselineReady = false
@@ -44,6 +46,7 @@ class UpdateService : Service() {
     override fun onCreate() {
         super.onCreate()
         container = (application as AyuApplication).container
+        notifications = container.notifications
         prefs = getSharedPreferences(PREFS_NOTIFICATIONS, MODE_PRIVATE)
         prefs.all.forEach { (key, value) ->
             if (key.startsWith(KEY_UNREAD) && value is Int) {
@@ -140,14 +143,24 @@ class UpdateService : Service() {
         lastUnread.keys.retainAll(currentIds)
         val visible = ProcessLifecycleOwner.get().lifecycle.currentState
             .isAtLeast(Lifecycle.State.STARTED)
+        // The baseline advances even while alerts are suppressed, so enabling
+        // them again does not replay messages that arrived in the meantime.
+        val alertsAllowed = notifications.enabled && screenAllowsAlerts()
         chats.forEach { chat ->
             val previous = lastUnread[chat.id] ?: 0
-            if (!visible && chat.unreadCount > previous && !chat.muted) {
+            if (alertsAllowed && !visible && chat.unreadCount > previous && !chat.muted) {
                 notifyChat(chat)
             }
             lastUnread[chat.id] = chat.unreadCount
         }
         persistUnread()
+    }
+
+    /** True unless the user restricted alerts to the time the screen is off. */
+    private fun screenAllowsAlerts(): Boolean {
+        if (!notifications.alertsOnlyWhenScreenOff) return true
+        val power = getSystemService(PowerManager::class.java) ?: return true
+        return !power.isInteractive
     }
 
     private fun persistUnread() {
@@ -170,19 +183,22 @@ class UpdateService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val text = chat.lastMessagePreview.ifBlank { "New message" }
-        val notification = Notification.Builder(this, CHANNEL_MESSAGES)
+        val preview = chat.lastMessagePreview.trim()
+        val showPreview = notifications.previewText && preview.isNotEmpty()
+        val text = if (showPreview) preview else "New message"
+        val builder = Notification.Builder(this, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(chat.displayTitle)
             .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
             .setWhen(chat.lastMessageTs * 1_000)
             .setShowWhen(true)
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(GROUP_MESSAGES)
-            .build()
-        manager.notify(chat.id.hashCode(), notification)
+        if (showPreview) {
+            builder.setStyle(Notification.BigTextStyle().bigText(preview))
+        }
+        manager.notify(chat.id.hashCode(), builder.build())
     }
 
     private fun serviceNotification(): Notification {

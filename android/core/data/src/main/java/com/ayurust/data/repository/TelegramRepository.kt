@@ -181,6 +181,11 @@ class TelegramRepository(
         it.telegramSelfProfile()
     }
 
+    /** Name, username, phone, bio and premium flag of another user. */
+    suspend fun userProfile(chatId: Long): Result<com.ayurust.data.model.UserProfile> = callResult {
+        it.telegramUserProfile(chatId)
+    }
+
     suspend fun searchInChat(chatId: Long, query: String, limit: Int = 50): Result<List<Message>> =
         callResult {
             it.telegramSearchMessages(chatId, query, limit)

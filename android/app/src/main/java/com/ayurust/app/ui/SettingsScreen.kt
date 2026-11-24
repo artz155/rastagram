@@ -228,6 +228,39 @@ fun SettingsScreen(
                 )
             }
 
+            item(key = "notifications-header") {
+                Spacer(Modifier.height(8.dp))
+                Text("Notifications", style = MaterialTheme.typography.titleMedium)
+            }
+            item(key = "notifications-enabled") {
+                SettingSwitch(
+                    title = "Allow notifications",
+                    description = "Post a notification for each new message. Sync keeps " +
+                        "running while alerts are off.",
+                    checked = container.notifications.enabled,
+                    onCheckedChange = { container.notifications.updateEnabled(it) },
+                )
+            }
+            item(key = "notifications-preview") {
+                SettingSwitch(
+                    title = "Message preview",
+                    description = "Show the message text in notifications. When off they " +
+                        "only say \"New message\".",
+                    checked = container.notifications.previewText,
+                    onCheckedChange = { container.notifications.updatePreviewText(it) },
+                )
+            }
+            item(key = "notifications-screen-off") {
+                SettingSwitch(
+                    title = "Only when screen is off",
+                    description = "Alert only while the device screen is off.",
+                    checked = container.notifications.alertsOnlyWhenScreenOff,
+                    onCheckedChange = {
+                        container.notifications.updateAlertsOnlyWhenScreenOff(it)
+                    },
+                )
+            }
+
             item(key = "ayugram-header") {
                 Spacer(Modifier.height(8.dp))
                 Text(strings.ayugram, style = MaterialTheme.typography.titleMedium)

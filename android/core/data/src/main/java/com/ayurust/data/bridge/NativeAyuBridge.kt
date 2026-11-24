@@ -558,6 +558,20 @@ class NativeAyuBridge private constructor(
         }
     }
 
+    override suspend fun telegramUserProfile(chatId: Long): com.ayurust.data.model.UserProfile =
+        call {
+            core.telegramUserProfile(chatId).let { profile ->
+                com.ayurust.data.model.UserProfile(
+                    userId = profile.userId,
+                    name = profile.name,
+                    username = profile.username,
+                    phone = profile.phone,
+                    bio = profile.bio,
+                    premium = profile.premium,
+                )
+            }
+        }
+
     override suspend fun telegramSendReaction(        chatId: Long,
         messageId: Long,
         emoticon: String?,

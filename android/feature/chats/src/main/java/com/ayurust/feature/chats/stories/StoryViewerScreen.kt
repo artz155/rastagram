@@ -57,6 +57,8 @@ import coil.compose.AsyncImage
 import com.ayurust.data.model.Story
 import com.ayurust.data.model.StoryPeer
 import com.ayurust.ui.components.InitialsAvatar
+import com.ayurust.ui.strings.LocalUiStrings
+import com.ayurust.ui.strings.UiStrings
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -76,6 +78,7 @@ fun StoryViewerScreen(
     onRetry: () -> Unit,
     onReact: (String) -> Unit,
 ) {
+    val strings = LocalUiStrings.current
     val peer = state.activePeerId?.let { id -> state.peers.firstOrNull { it.peerId == id } }
         ?: return
     val story = peer.stories.getOrNull(state.index) ?: return
@@ -197,7 +200,7 @@ fun StoryViewerScreen(
                 Spacer(Modifier.size(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = peer.title.ifBlank { "Stories" },
+                        text = peer.title.ifBlank { strings.stories },
                         style = MaterialTheme.typography.titleSmall,
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
@@ -205,19 +208,23 @@ fun StoryViewerScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = storyTime(story.date),
+                        text = storyTime(story.date, strings),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.7f),
                     )
                 }
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close stories", tint = Color.White)
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = strings.closeStories,
+                        tint = Color.White,
+                    )
                 }
             }
             if (state.ghostSuppressed) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Ghost Mode: view not sent",
+                    text = strings.ghostViewNotSent,
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.8f),
                     modifier = Modifier
@@ -324,6 +331,7 @@ private fun StoryProgress(count: Int, index: Int, currentProgress: Float) {
 
 @Composable
 private fun StoryPhoto(media: StoryMedia, story: Story, onFinished: () -> Unit) {
+    val strings = LocalUiStrings.current
     val ratio = story.media?.let { ref ->
         val width = ref.width ?: 0
         val height = ref.height ?: 0
@@ -336,7 +344,7 @@ private fun StoryPhoto(media: StoryMedia, story: Story, onFinished: () -> Unit) 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         AsyncImage(
             model = File(media.path),
-            contentDescription = "Story photo",
+            contentDescription = strings.storyPhoto,
             contentScale = ContentScale.Fit,
             modifier = if (ratio != null) {
                 Modifier
@@ -363,6 +371,7 @@ private fun StoryVideo(
     onError: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalUiStrings.current
     val player = remember(media.path, attempt) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(Uri.fromFile(File(media.path))))
@@ -384,7 +393,7 @@ private fun StoryVideo(
                 }
 
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    onError(error.message ?: "could not play this video")
+                    onError(error.message ?: strings.couldNotPlayVideo)
                 }
             },
         )
@@ -410,6 +419,7 @@ private fun StoryVideo(
 
 @Composable
 private fun StoryError(message: String, onRetry: () -> Unit) {
+    val strings = LocalUiStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -418,7 +428,7 @@ private fun StoryError(message: String, onRetry: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Could not load this story",
+            text = strings.couldNotLoadStory,
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
         )
@@ -432,17 +442,17 @@ private fun StoryError(message: String, onRetry: () -> Unit) {
         TextButton(onClick = onRetry) {
             Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
             Spacer(Modifier.size(6.dp))
-            Text("Retry", color = Color.White)
+            Text(strings.retry, color = Color.White)
         }
     }
 }
 
-private fun storyTime(unixSeconds: Long): String {
+private fun storyTime(unixSeconds: Long, strings: UiStrings): String {
     val minutes = ((System.currentTimeMillis() / 1_000L - unixSeconds).coerceAtLeast(0L)) / 60L
     return when {
-        minutes < 1 -> "just now"
-        minutes < 60 -> "${minutes}m ago"
-        minutes < 24 * 60 -> "${minutes / 60}h ago"
-        else -> "${minutes / (24 * 60)}d ago"
+        minutes < 1 -> strings.justNow
+        minutes < 60 -> String.format(strings.minutesAgo, minutes)
+        minutes < 24 * 60 -> String.format(strings.hoursAgo, minutes / 60)
+        else -> String.format(strings.daysAgo, minutes / (24 * 60))
     }
 }

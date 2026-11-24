@@ -165,6 +165,8 @@ class ChatRepositoryTest {
         override suspend fun telegramUpdateProfile(firstName: String, lastName: String, about: String) = Unit
         override suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile =
             com.ayurust.data.model.SelfProfile(0L, "", null, null)
+        override suspend fun telegramUserProfile(chatId: Long): com.ayurust.data.model.UserProfile =
+            com.ayurust.data.model.UserProfile(chatId, "", null, null, "")
         override suspend fun telegramSetOnline(online: Boolean): Boolean = false
         override suspend fun telegramFetchHistory(
             chatId: Long,

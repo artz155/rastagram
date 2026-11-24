@@ -859,6 +859,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_update_profile(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_user_profile(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_tick(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_trust_signer(
@@ -1083,6 +1085,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_update_profile(`ptr`: Long,`firstName`: RustBuffer.ByValue,`lastName`: RustBuffer.ByValue,`about`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_user_profile(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_tick(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_trust_signer(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1488,6 +1492,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_update_profile() and 0xFFFF) != 56747) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_user_profile() and 0xFFFF) != 37803) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_tick() and 0xFFFF) != 48559) {
@@ -2315,6 +2322,12 @@ public interface AyuCoreInterface {
      * Updates the signed-in account's name and bio.
      */
     fun `telegramUpdateProfile`(`firstName`: kotlin.String, `lastName`: kotlin.String, `about`: kotlin.String)
+    
+    /**
+     * Public profile (name, username, phone, bio, premium) of another user.
+     * Fails for groups and channels; callers keep the generic chat info there.
+     */
+    fun `telegramUserProfile`(`chatId`: kotlin.Long): FfiUserProfile
     
     fun `tick`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
     
@@ -4032,6 +4045,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
     
 
+    
+    /**
+     * Public profile (name, username, phone, bio, premium) of another user.
+     * Fails for groups and channels; callers keep the generic chat info there.
+     */
+    @Throws(AyuException::class)override fun `telegramUserProfile`(`chatId`: kotlin.Long): FfiUserProfile {
+            return FfiConverterTypeFfiUserProfile.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_user_profile(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),_status)
+}
+    }
+    )
+    }
+    
+
     override fun `tick`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect> {
             return FfiConverterSequenceTypeFfiLifecycleEffect.lift(
     callWithHandle {
@@ -5487,6 +5519,67 @@ public object FfiConverterTypeFfiTelegramState: FfiConverterRustBuffer<FfiTelegr
             FfiConverterOptionalString.write(value.`me`, buf)
             FfiConverterOptionalString.write(value.`phone`, buf)
             FfiConverterOptionalString.write(value.`passwordHint`, buf)
+    }
+}
+
+
+
+data class FfiUserProfile (
+    var `userId`: kotlin.Long
+    , 
+    var `name`: kotlin.String
+    , 
+    var `username`: kotlin.String?
+    , 
+    var `phone`: kotlin.String?
+    , 
+    /**
+     * Empty when the account has no bio.
+     */
+    var `bio`: kotlin.String
+    , 
+    var `premium`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiUserProfile: FfiConverterRustBuffer<FfiUserProfile> {
+    override fun read(buf: ByteBuffer): FfiUserProfile {
+        return FfiUserProfile(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiUserProfile) = (
+            FfiConverterLong.allocationSize(value.`userId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`username`) +
+            FfiConverterOptionalString.allocationSize(value.`phone`) +
+            FfiConverterString.allocationSize(value.`bio`) +
+            FfiConverterBoolean.allocationSize(value.`premium`)
+    )
+
+    override fun write(value: FfiUserProfile, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`userId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`username`, buf)
+            FfiConverterOptionalString.write(value.`phone`, buf)
+            FfiConverterString.write(value.`bio`, buf)
+            FfiConverterBoolean.write(value.`premium`, buf)
     }
 }
 

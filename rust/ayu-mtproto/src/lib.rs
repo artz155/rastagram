@@ -136,6 +136,18 @@ pub struct RemoteSelfProfile {
     pub premium: bool,
 }
 
+/// Public profile of another account, shown when a private chat title is
+/// tapped. `bio` is empty when the account has no `about` text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteUserProfile {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+    pub bio: String,
+    pub premium: bool,
+}
+
 /// One story item, flattened for the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteStory {
@@ -1294,6 +1306,87 @@ impl TelegramSession {
                 grammers_client::tl::enums::User::User(raw) => raw.premium,
                 grammers_client::tl::enums::User::Empty(_) => false,
             },
+        })
+    }
+
+    /// Full profile of another account. Only user peers have one: asking for a
+    /// group or channel returns `MtError::Config` so the caller can keep the
+    /// generic chat-info screen.
+    pub fn fetch_user_profile(&mut self, chat_id: i64) -> Result<RemoteUserProfile, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        if peer.id.kind() != PeerKind::User {
+            return Err(MtError::Config("not a user profile".into()));
+        }
+        let user_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Config("not a user profile".into()))?;
+        // `InputUser` needs the user's own access hash; `PeerRef` carries the
+        // one resolved for this chat, including contacts (ambient authority).
+        let input = tl::enums::InputUser::User(tl::types::InputUser {
+            user_id,
+            access_hash: peer.auth.hash(),
+        });
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::users::GetFullUser { id: input.clone() }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::users::UserFull::Full(full) = response;
+        let tl::enums::UserFull::Full(full_user) = &full.full_user;
+        let about = full_user.about.clone().unwrap_or_default();
+        let mut user = full.users.iter().find_map(|user| match user {
+            tl::enums::User::User(user) if user.id == user_id => Some(user.clone()),
+            _ => None,
+        });
+        // `users.getFullUser` usually carries the user object, but min/empty
+        // entries have no name or flags, and an account without a bio has no
+        // `about`. A cheap `users.getUsers` fills in whichever part is missing.
+        if user.is_none() || about.is_empty() {
+            let users = self
+                .runtime
+                .block_on(
+                    self.client
+                        .invoke(&tl::functions::users::GetUsers { id: vec![input] }),
+                )
+                .map_err(|error| MtError::Network(error.to_string()))?;
+            if let Some(found) = users.into_iter().find_map(|user| match user {
+                tl::enums::User::User(user) if user.id == user_id => Some(user),
+                _ => None,
+            }) {
+                user = Some(found);
+            }
+        }
+        let user =
+            user.ok_or_else(|| MtError::Session(format!("user {user_id} has no profile")))?;
+        // Keep the resolved peer object so `download_chat_avatar` can fetch the
+        // photo without another resolve round-trip.
+        self.peer_objects.insert(
+            chat_id,
+            Peer::User(grammers_client::peer::User::from_raw(
+                &self.client,
+                tl::enums::User::User(user.clone()),
+            )),
+        );
+        let first = user.first_name.clone().unwrap_or_default();
+        let last = user.last_name.clone().unwrap_or_default();
+        let name = format!("{first} {last}").trim().to_string();
+        Ok(RemoteUserProfile {
+            user_id,
+            name: if name.is_empty() {
+                format!("User {user_id}")
+            } else {
+                name
+            },
+            username: user.username.clone(),
+            phone: user.phone.clone(),
+            bio: about,
+            premium: user.premium,
         })
     }
 

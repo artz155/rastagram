@@ -69,6 +69,7 @@ fun GroupCreateScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val strings = LocalUiStrings.current
 
     LaunchedEffect(reloadKey) {
         loading = true
@@ -82,7 +83,7 @@ fun GroupCreateScreen(
             .onFailure { error ->
                 contacts = emptyList()
                 selectedIds = emptySet()
-                loadError = error.message ?: "Could not load contacts"
+                loadError = error.message ?: strings.couldNotLoadContactList
             }
         loading = false
     }
@@ -100,10 +101,13 @@ fun GroupCreateScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("New group") },
+                title = { Text(strings.newGroup) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = strings.back,
+                        )
                     }
                 },
             )
@@ -113,8 +117,8 @@ fun GroupCreateScreen(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Group name") },
-                placeholder = { Text("Weekend plans") },
+                label = { Text(strings.groupName) },
+                placeholder = { Text(strings.groupNamePlaceholder) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -123,7 +127,7 @@ fun GroupCreateScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("Filter contacts") },
+                label = { Text(strings.filterContacts) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -137,12 +141,12 @@ fun GroupCreateScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "MEMBERS",
+                    text = strings.members,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "${selectedIds.size} selected",
+                    text = String.format(strings.selectedCount, selectedIds.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -160,7 +164,7 @@ fun GroupCreateScreen(
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onDismissError) { Text("Dismiss") }
+                    TextButton(onClick = onDismissError) { Text(strings.dismiss) }
                 }
             }
             Box(Modifier.weight(1f)) {
@@ -180,17 +184,17 @@ fun GroupCreateScreen(
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        TextButton(onClick = { reloadKey += 1 }) { Text("Retry") }
+                        TextButton(onClick = { reloadKey += 1 }) { Text(strings.retry) }
                     }
 
                     contacts.isEmpty() -> Text(
-                        text = "No saved contacts on this account. Add contacts in Telegram first.",
+                        text = strings.noContactsToAdd,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
                     )
 
                     filtered.isEmpty() -> Text(
-                        text = "No contacts match the filter.",
+                        text = strings.noContactsMatchFilter,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
                     )
@@ -267,7 +271,7 @@ fun GroupCreateScreen(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                     } else {
-                        Text("Create group")
+                        Text(strings.createGroup)
                     }
                 }
             }

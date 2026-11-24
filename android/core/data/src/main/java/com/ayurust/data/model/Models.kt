@@ -202,6 +202,17 @@ data class SelfProfile(
     val premium: Boolean = false,
 )
 
+/** Public profile of another account, opened from a private chat title. */
+data class UserProfile(
+    val userId: Long,
+    val name: String,
+    val username: String?,
+    val phone: String?,
+    /** Empty when the account has no bio. */
+    val bio: String,
+    val premium: Boolean = false,
+)
+
 data class Contact(
     val userId: Long,
     val name: String,

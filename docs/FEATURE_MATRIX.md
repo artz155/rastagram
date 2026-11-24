@@ -44,7 +44,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Read receipts with Ghost Mode | ✅ |
 | Typing indicators (sending) | 🟡 (receiving not surfaced) |
 | Text formatting (bold/italic/strike/code/links/mentions) | ✅ |
-| Copy message link | ❌ |
+| Copy message link | ✅ |
 | Polls, location, contact cards | ❌ |
 | Inline bots, buttons, web pages preview | ❌ |
 
@@ -77,7 +77,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 |---|---|
 | Own profile, premium badge | ✅ |
 | Edit own name/bio | ✅ |
-| Other users' profile (username, phone, bio) | ❌ |
+| Other users' profile (name, @username, phone, bio, premium) | ✅ |
 | Chat info screen (local data, mute/pin/delete) | ✅ |
 | Avatars (profile photos), initials fallback | ✅ |
 
@@ -91,7 +91,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Theme: system/light/dark | ✅ |
 | Custom themes, fonts, icon packs | ❌ |
 | Notifications with per-chat alerts, muted skip | ✅ |
-| Notification settings UI (sound, previews, exceptions) | ❌ |
+| Notification settings (master, preview, screen-off only) | ✅ |
 | Localisation | EN + RU (173-key table, auto by system locale) |
 
 ## Calls and live features

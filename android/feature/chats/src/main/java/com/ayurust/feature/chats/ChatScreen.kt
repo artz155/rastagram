@@ -692,6 +692,14 @@ fun ChatScreen(
                                 actionTarget = null
                             },
                         ) { Text("Copy") }
+                        if (target.id > 0) {
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(messageLink(target.chatId, target.id)))
+                                    actionTarget = null
+                                },
+                            ) { Text("Copy link") }
+                        }
                         TextButton(
                             onClick = {
                                 onRepeat(target)
@@ -1359,6 +1367,16 @@ private fun EmptyMessages(error: String?, onRetry: () -> Unit) {
                 Text("Retry")
             }
         }
+    }
+}
+
+/** Shareable link for a message: t.me/c for channels, tg:// for the rest. */
+private fun messageLink(chatId: Long, messageId: Long): String {
+    return if (chatId < -1_000_000_000_000L) {
+        val internal = -chatId - 1_000_000_000_000L
+        "https://t.me/c/$internal/$messageId"
+    } else {
+        "tg://openmessage?chat_id=$chatId&message_id=$messageId"
     }
 }
 

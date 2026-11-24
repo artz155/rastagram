@@ -61,6 +61,7 @@ import com.ayurust.app.ui.PluginsScreen
 import com.ayurust.app.ui.ProfileScreen
 import com.ayurust.app.ui.SearchMessagesScreen
 import com.ayurust.app.ui.SettingsScreen
+import com.ayurust.app.ui.UserProfileScreen
 import com.ayurust.feature.chats.ChatListScreen
 import com.ayurust.feature.chats.ChatListViewModel
 import com.ayurust.feature.chats.ChatScreen
@@ -80,6 +81,7 @@ private sealed interface Screen {
     data object Deleted : Screen
     data object Stories : Screen
     data class ChatInfo(val chatId: Long, val title: String) : Screen
+    data class UserProfile(val chatId: Long) : Screen
     data object Contacts : Screen
     data object GroupCreate : Screen
 }
@@ -187,6 +189,7 @@ fun AyuApp(
     var storiesPeerId by rememberSaveable { mutableLongStateOf(0L) }
     var infoChatId by rememberSaveable { mutableLongStateOf(0L) }
     var infoChatTitle by rememberSaveable { mutableStateOf("") }
+    var profileChatId by rememberSaveable { mutableLongStateOf(0L) }
     var showContacts by rememberSaveable { mutableStateOf(false) }
     var showGroupCreate by rememberSaveable { mutableStateOf(false) }
 
@@ -236,6 +239,7 @@ fun AyuApp(
         showGroupCreate -> Screen.GroupCreate
         showContacts -> Screen.Contacts
         infoChatId != 0L -> Screen.ChatInfo(infoChatId, infoChatTitle)
+        profileChatId != 0L -> Screen.UserProfile(profileChatId)
         storiesPeerId != 0L -> Screen.Stories
         showSearch -> Screen.Search
         showPlugins -> Screen.Plugins
@@ -259,6 +263,7 @@ fun AyuApp(
                 storiesPeerId = 0L
             }
             is Screen.ChatInfo -> infoChatId = 0L
+            is Screen.UserProfile -> profileChatId = 0L
             Screen.Contacts -> showContacts = false
             Screen.GroupCreate -> {
                 showGroupCreate = false
@@ -276,6 +281,7 @@ fun AyuApp(
             storiesViewModel.close()
             storiesPeerId = 0L
             showProfile = false
+            profileChatId = 0L
             showGroupCreate = false
             chatTitle = initialChatTitle.ifBlank { "Chat" }
             chatId = initialChatId
@@ -378,14 +384,34 @@ fun AyuApp(
                 onOpenSearch = { infoChatId = 0L },
             )
 
+            is Screen.UserProfile -> UserProfileScreen(
+                container = container,
+                chatId = current.chatId,
+                onBack = { profileChatId = 0L },
+                onSendMessage = { profileChatId = 0L },
+            )
+
             is Screen.Conversation -> ConversationRoute(
                 container = container,
                 route = current,
                 active = current == screen,
                 onBack = { chatId = 0L },
                 onOpenInfo = {
-                    infoChatTitle = current.title
-                    infoChatId = current.chatId
+                    // Only accounts have a rich profile; groups, channels and
+                    // saved messages keep the generic chat-info screen. A
+                    // positive dialog id is a user even when the chat list has
+                    // not paged this row in yet (deep link, fresh @username).
+                    val kind = container.chatRepository.state.value.chats
+                        .firstOrNull { it.id == current.chatId }
+                        ?.kind
+                    val isPrivate = kind == com.ayurust.data.model.ChatKind.PRIVATE ||
+                        (kind == null && current.chatId > 0L)
+                    if (isPrivate) {
+                        profileChatId = current.chatId
+                    } else {
+                        infoChatTitle = current.title
+                        infoChatId = current.chatId
+                    }
                 },
             )
 
