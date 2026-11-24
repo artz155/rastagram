@@ -1,8 +1,9 @@
 ﻿# Performance plan
 
-> **No performance numbers are claimed yet.** The benchmark classes exist, the
-> architecture is designed for the budgets below, but no device run has been
-> recorded. This file is the measurement contract, not a results page.
+> **Device performance numbers are not claimed yet.** Host-side storage numbers
+> are recorded below; Android startup/frame/battery budgets still need a named
+> reference device and a benchmark build. This file is the measurement
+> contract, not a marketing page.
 
 ## Budgets (targets, not guarantees)
 
@@ -32,6 +33,24 @@ build type). Without that a number is not comparable.
 * Ghost Mode decisions are O(1), no timers/threads.
 * No per-message coroutine; sync queue is bounded and deduplicating.
 * Compose list uses stable keys/content types; no per-row image decode.
+
+## Host storage benchmark
+
+`cargo run --release -p ayu-storage --example bench` seeds 500 dialogs and
+10,000 messages in an in-memory SQLite database, then measures the hot paths.
+Latest run (Windows host, Rust release, `ayu-storage` example, single run):
+
+| Operation | Time |
+|---|---|
+| Seed 500 chats + 10,000 messages | 129 ms |
+| 10 dialog pages (50 rows each) | 0.53 ms |
+| 10 message pages (50 rows each) | 0.26 ms |
+| 1,000 message inserts | 13.2 ms |
+| Search `needle` (10 hits) | 0.96 ms |
+| 100 × `quick_check` | 138 ms |
+
+These numbers validate the SQLite access shape, not Android UI latency. The
+fixture is generated inside the example; no committed database file is needed.
 
 ## Measurement stack
 

@@ -19,7 +19,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 
 ## P1 — Finish Stage 3 safety
 
-- [x] WASM runtime using wasmi: no imports, memory cap, fuel cap, JSON ABI, example plugin, tests.
+- [x] WASM runtime using wasmi: sandbox, memory/fuel caps, JSON ABI, example plugin, tests.
 - [x] ABI v2: permission-gated storage key/value host functions with per-call authorization.
 - [ ] Python runtime: Chaquopy 16 / CPython 3.11 in a dedicated process; JSON-RPC over a limited channel; kill on timeout; Safe Mode on repeated crashes.
 - [x] Plugin installer UI: inspect `.ayup`/`.py`, show permissions + risk, grant/revoke, uninstall; update keeps grants narrowed.
@@ -29,7 +29,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 
 ## P1 — Performance foundation completion
 
-- [ ] Seed a repeatable 10k-message/500-dialog database fixture and add `ChatLoad`/`MessageBurst` benchmarks.
+- [x] Repeatable 500-dialog/10k-message host fixture and storage benchmark (`cargo run --release -p ayu-storage --example bench`). Android `ChatLoad`/`MessageBurst` benchmarks still pending.
 - [ ] Baseline Profile generation module + startup profile (`androidx.baselineprofile`).
 - [ ] Perfetto trace capture script for startup and background idle; document wakeup counts.
 - [ ] Memory-pressure handling for image/media caches once media exists.
