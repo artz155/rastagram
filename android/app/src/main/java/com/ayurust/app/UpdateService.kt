@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -33,6 +34,7 @@ class UpdateService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
     private lateinit var container: AppContainer
+    private lateinit var prefs: SharedPreferences
     private val lastUnread = mutableMapOf<Long, Int>()
     private var baselineReady = false
     private var sessionFailures = 0
@@ -42,6 +44,13 @@ class UpdateService : Service() {
     override fun onCreate() {
         super.onCreate()
         container = (application as AyuApplication).container
+        prefs = getSharedPreferences(PREFS_NOTIFICATIONS, MODE_PRIVATE)
+        prefs.all.forEach { (key, value) ->
+            if (key.startsWith(KEY_UNREAD) && value is Int) {
+                key.removePrefix(KEY_UNREAD).toLongOrNull()?.let { lastUnread[it] = value }
+            }
+        }
+        baselineReady = prefs.getBoolean(KEY_BASELINE, false)
         createChannels()
         startForegroundCompat(serviceNotification())
         loop = scope.launch { runLoop() }
@@ -123,6 +132,7 @@ class UpdateService : Service() {
         if (!baselineReady) {
             chats.forEach { lastUnread[it.id] = it.unreadCount }
             baselineReady = true
+            persistUnread()
             return
         }
 
@@ -137,6 +147,15 @@ class UpdateService : Service() {
             }
             lastUnread[chat.id] = chat.unreadCount
         }
+        persistUnread()
+    }
+
+    private fun persistUnread() {
+        val editor = prefs.edit().putBoolean(KEY_BASELINE, baselineReady)
+        for ((id, count) in lastUnread) {
+            editor.putInt(KEY_UNREAD + id, count)
+        }
+        editor.apply()
     }
 
     private fun notifyChat(chat: Chat) {
@@ -230,6 +249,9 @@ class UpdateService : Service() {
         private const val SERVICE_NOTIFICATION_ID = 1
         private const val POLL_MILLIS = 10_000L
         private const val ACTION_STOP = "com.ayurust.app.STOP_SYNC"
+        private const val PREFS_NOTIFICATIONS = "notifications"
+        private const val KEY_UNREAD = "unread_"
+        private const val KEY_BASELINE = "baseline_ready"
 
         fun start(context: Context) {
             val intent = Intent(context, UpdateService::class.java)
