@@ -694,14 +694,14 @@ mod tests {
 
     fn memory_core() -> Arc<AyuCore> {
         // `open` requires a path; tests use a unique temp file so storage code
-        // paths are identical to production.
+        // paths are identical to production. An atomic counter is used instead
+        // of a timestamp because Windows clock granularity can collide.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let path = std::env::temp_dir().join(format!(
             "ayurust-ffi-test-{}-{}.sqlite",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         AyuCore::open(path.to_string_lossy().to_string()).unwrap()
     }

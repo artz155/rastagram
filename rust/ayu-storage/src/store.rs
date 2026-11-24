@@ -45,6 +45,28 @@ impl Store {
 
     fn from_connection(mut conn: Connection) -> StorageResult<Self> {
         conn.busy_timeout(Duration::from_secs(5))?;
+        // `PRAGMA journal_mode = WAL` needs an exclusive moment. Two processes
+        // (e.g. activity + worker) or threads can open the same file at once;
+        // SQLite reports BUSY immediately for this pragma on some platforms even
+        // with a busy timeout. Retry briefly instead of failing startup.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match Self::prepare(&mut conn) {
+                Ok(schema_version) => {
+                    return Ok(Self {
+                        conn,
+                        schema_version,
+                    })
+                }
+                Err(error) if is_busy(&error) && std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn prepare(conn: &mut Connection) -> StorageResult<i64> {
         // `execute_batch` also accepts pragmas that return a row.
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -53,11 +75,7 @@ impl Store {
              PRAGMA foreign_keys = ON;
              PRAGMA cache_size = -8192;",
         )?;
-        let schema_version = migrations::migrate(&mut conn)?;
-        Ok(Self {
-            conn,
-            schema_version,
-        })
+        migrations::migrate(conn)
     }
 
     pub fn schema_version(&self) -> i64 {
@@ -406,6 +424,17 @@ impl Store {
     }
 }
 
+fn is_busy(error: &StorageError) -> bool {
+    matches!(
+        error,
+        StorageError::Sqlite(rusqlite::Error::SqliteFailure(code, _))
+            if matches!(
+                code.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            )
+    )
+}
+
 fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> StorageResult<bool> {
     let media = message.media.as_ref();
     let inserted = tx.execute(
@@ -724,11 +753,16 @@ mod tests {
     fn v1_database_is_migrated_to_v2() {
         let db = TempDb::path();
         {
-            let store = Store::open(&db.0).unwrap();
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+            store
+                .insert_message(&message(10, 5, "hello", 100, false))
+                .unwrap();
             store
                 .conn
                 .execute_batch(
-                    "ALTER TABLE chats DROP COLUMN last_message_id;
+                    "DROP INDEX IF EXISTS idx_chats_dialog_order;
+                     ALTER TABLE chats DROP COLUMN last_message_id;
                      PRAGMA user_version = 1;",
                 )
                 .unwrap();
@@ -736,6 +770,29 @@ mod tests {
         let store = Store::open(&db.0).unwrap();
         assert_eq!(store.schema_version(), 2);
         assert!(store.quick_check().unwrap());
+        // Backfilled from the existing message, not left at 0.
+        let migrated = store.chat(10).unwrap().unwrap();
+        assert_eq!(migrated.last_message_id, 5);
+        assert_eq!(migrated.last_message_preview, "hello");
+    }
+
+    #[test]
+    fn concurrent_open_migrates_exactly_once() {
+        let db = TempDb::path();
+        let path = db.0.clone();
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || Store::open(&path).map(|store| store.schema_version()))
+            })
+            .collect();
+        for handle in handles {
+            let version = handle
+                .join()
+                .expect("thread panicked")
+                .expect("open failed");
+            assert_eq!(version, 2);
+        }
     }
 
     #[test]

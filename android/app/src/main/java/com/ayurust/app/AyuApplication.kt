@@ -28,11 +28,6 @@ class AyuApplication : Application() {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             container.onTrimMemory()
         }
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
-            // Best-effort process-death hook: Android does not call onTerminate
-            // on real devices, but this callback is delivered before reclaim.
-            container.lifecycleCoordinator.onProcessTerminating()
-        }
     }
 
     override fun onTerminate() {

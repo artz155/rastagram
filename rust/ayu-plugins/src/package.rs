@@ -82,10 +82,10 @@ pub fn inspect_ayup(bytes: &[u8]) -> PluginResult<Package> {
             .name()
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?
             .to_string();
+        validate_relative_path(name.trim_end_matches('/'))?;
         if file.is_dir() {
             continue;
         }
-        validate_relative_path(&name)?;
         if !seen.insert(name.clone()) {
             return Err(PluginError::InvalidPackage(format!(
                 "duplicate archive entry: {name}"

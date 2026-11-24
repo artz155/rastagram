@@ -1,10 +1,10 @@
-# Project status
+﻿# Project status
 
 Last updated: 2026-11-24
 
 ## Current stage
 
-**Stage 0 (research) and Stage 1–2 (foundation + performance foundation) are
+**Stage 0 (research) and Stage 1вЂ“2 (foundation + performance foundation) are
 complete. Stage 3 is partially complete. Stage 4 has not started.**
 
 ## Done and verified
@@ -17,7 +17,7 @@ complete. Stage 3 is partially complete. Stage 4 has not started.**
   * SQLite schema v1 with WAL, keyset pagination, denormalised dialog rows,
     settings, plugin KV, additive migrations;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 83 tests pass; clippy `-D warnings` clean.
+  * 85 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`, `:benchmark`;
   * Compose chat list (search, archive switch, skeleton, empty state), chat
@@ -48,7 +48,7 @@ Start **Stage 4 vertical slice** with `grammers-client 0.12` behind
 `rust/ayu-mtproto`:
 
 1. Create the crate with a `TelegramSession` actor (single Tokio runtime, no
-   per-message tasks), login state machine (phone → code → 2FA), encrypted
+   per-message tasks), login state machine (phone в†’ code в†’ 2FA), encrypted
    session storage via Android Keystore bridge (never SQLite plaintext).
 2. Map dialogs/messages into `ayu-core` models and persist through `ayu-storage`.
 3. Wire update sequencing (`SequenceGate`) into the session loop and apply

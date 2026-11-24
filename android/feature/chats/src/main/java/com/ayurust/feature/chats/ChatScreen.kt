@@ -87,7 +87,29 @@ fun ChatScreen(
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            val error = state.error
+            if (error != null && state.messages.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Could not load older messages: $error",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        androidx.compose.material3.TextButton(onClick = onRetry) {
+                            Text("Retry")
+                        }
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state.loading && state.messages.isEmpty() -> Box(
                     Modifier.fillMaxSize(),
@@ -140,6 +162,7 @@ fun ChatScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

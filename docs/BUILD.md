@@ -61,6 +61,8 @@ cd android
 
 # Debug APK with arm64-v8a + x86_64 Rust core
 ./gradlew :app:assembleDebug -Payu.buildRust=true
+# PowerShell: quote the property
+#   ./gradlew :app:assembleDebug "-Payu.buildRust=true"
 ```
 
 Without `-Payu.buildRust=true` the APK builds without `libayu_ffi.so`; the app

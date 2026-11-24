@@ -77,29 +77,41 @@ CREATE TABLE IF NOT EXISTS accounts (
 "#;
 
 pub fn migrate(conn: &mut Connection) -> StorageResult<i64> {
-    let mut version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    // BEGIN IMMEDIATE serialises the version check with the writers, so two
+    // connections cannot both apply the same ALTER (v2 is not idempotent).
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version > SCHEMA_VERSION {
         return Err(crate::StorageError::InvalidData(format!(
             "database schema {version} is newer than supported {SCHEMA_VERSION}"
         )));
     }
     if version < 1 {
-        let tx = conn.transaction()?;
         tx.execute_batch(MIGRATION_1)?;
         tx.pragma_update(None, "user_version", 1)?;
-        tx.commit()?;
         version = 1;
     }
     if version < 2 {
         // Needed to order same-second messages by server id instead of
         // overwriting the dialog preview with an older backfilled message.
-        let tx = conn.transaction()?;
         tx.execute_batch(
-            "ALTER TABLE chats ADD COLUMN last_message_id INTEGER NOT NULL DEFAULT 0;",
+            "ALTER TABLE chats ADD COLUMN last_message_id INTEGER NOT NULL DEFAULT 0;
+
+             UPDATE chats
+             SET last_message_id = COALESCE(
+                 (SELECT MAX(m.id) FROM messages m
+                  WHERE m.chat_id = chats.id AND m.sent_at = chats.last_message_ts),
+                 0)
+             WHERE last_message_id = 0 AND last_message_ts > 0;
+
+             DROP INDEX IF EXISTS idx_chats_dialog_order;
+             CREATE INDEX idx_chats_dialog_order
+                 ON chats (archived, pinned DESC, last_message_ts DESC,
+                           last_message_id DESC, id DESC);",
         )?;
         tx.pragma_update(None, "user_version", 2)?;
-        tx.commit()?;
         version = 2;
     }
+    tx.commit()?;
     Ok(version)
 }

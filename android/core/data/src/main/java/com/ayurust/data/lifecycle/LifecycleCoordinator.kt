@@ -32,15 +32,23 @@ class LifecycleCoordinator(
     private var idleJob: Job? = null
     @Volatile
     private var visiblePending = false
+    @Volatile
+    private var hiddenPending = false
 
     init {
-        // The first onStart can arrive before the native core finishes opening
-        // the database. Replay it once the bridge is ready instead of losing the
-        // Foreground state for the whole session.
+        // The first lifecycle event can arrive before the native core finishes
+        // opening the database. Replay the latest visibility once the bridge is
+        // ready instead of losing it for the whole session.
         scope.launch {
             provider.status.collect { status ->
-                if (status is BridgeStatus.Ready && visiblePending) {
-                    dispatch("visible-replay") { bridge -> bridge.onVisible(clock()) }
+                if (status is BridgeStatus.Ready) {
+                    when {
+                        visiblePending -> dispatch("visible-replay") { bridge -> bridge.onVisible(clock()) }
+                        hiddenPending -> {
+                            hiddenPending = false
+                            dispatch("hidden-replay") { bridge -> bridge.onHidden(clock()) }
+                        }
+                    }
                 }
             }
         }
@@ -48,6 +56,7 @@ class LifecycleCoordinator(
 
     override fun onStart(owner: LifecycleOwner) {
         visiblePending = true
+        hiddenPending = false
         idleJob?.cancel()
         idleJob = null
         dispatch("visible") { bridge -> bridge.onVisible(clock()) }
@@ -55,6 +64,7 @@ class LifecycleCoordinator(
 
     override fun onStop(owner: LifecycleOwner) {
         visiblePending = false
+        hiddenPending = true
         dispatch("hidden") { bridge -> bridge.onHidden(clock()) }
         idleJob?.cancel()
         idleJob = scope.launch {

@@ -73,7 +73,12 @@ class ChatViewModel(
     }
 
     fun retry() {
-        if (_state.value.messages.isEmpty()) loadInitial()
+        if (_state.value.messages.isEmpty()) {
+            loadInitial()
+        } else {
+            _state.update { it.copy(error = null) }
+            loadOlder()
+        }
     }
 
     fun loadOlder() {

@@ -173,6 +173,11 @@ impl PluginRegistry {
             }
         }
         self.plugins.get_mut(id).expect("checked").enabled = true;
+        let plugin = self.plugins.get_mut(id).expect("checked");
+        // Explicit re-enable after an auto-disable gives the plugin a fresh
+        // crash budget; otherwise one more crash would disable it instantly.
+        plugin.crash_count = 0;
+        plugin.last_failure = None;
         Ok(())
     }
 
@@ -451,6 +456,25 @@ mod tests {
         registry.record_crash("demo", "second").unwrap();
         assert!(registry.get("demo").unwrap().enabled);
         assert_eq!(registry.get("demo").unwrap().crash_count, 1);
+    }
+
+    #[test]
+    fn re_enabling_after_auto_disable_resets_the_crash_budget() {
+        let mut registry = PluginRegistry::with_max_crashes(1);
+        registry
+            .install(
+                manifest("demo", vec![]),
+                TrustLevel::Approved,
+                PermissionSet::empty(),
+            )
+            .unwrap();
+        registry.enable("demo").unwrap();
+        registry.record_crash("demo", "boom").unwrap();
+        assert!(!registry.get("demo").unwrap().enabled);
+        registry.enable("demo").unwrap();
+        assert_eq!(registry.get("demo").unwrap().crash_count, 0);
+        registry.record_crash("demo", "boom again").unwrap();
+        assert!(!registry.get("demo").unwrap().enabled);
     }
 
     #[test]

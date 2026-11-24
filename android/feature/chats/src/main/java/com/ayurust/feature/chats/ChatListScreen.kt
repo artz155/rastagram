@@ -160,6 +160,19 @@ fun ChatListScreen(
 
             when {
                 state.loading && state.chats.isEmpty() -> ChatListSkeleton()
+                filtered.isEmpty() && state.chats.isNotEmpty() -> Column(
+                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("No matches", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "No local chat matches \"$query\".",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 filtered.isEmpty() && state.error != null -> ErrorState(state.error.orEmpty())
                 filtered.isEmpty() -> EmptyChats(
                     archived = state.archived,

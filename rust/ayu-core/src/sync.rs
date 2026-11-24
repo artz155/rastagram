@@ -67,14 +67,8 @@ impl SequenceGate {
             // gate and are applied directly by their handlers.
             return ApplyResult::Apply;
         }
-        if pts_count == 0 {
-            // State-neutral update (read/mention deltas): applies, but must not
-            // advance or compare `pts`, otherwise it is mistaken for a duplicate.
-            return ApplyResult::Apply;
-        }
         let last_pts = self.state.pts;
         let last_seq = self.state.seq;
-        let new_pts = pts.saturating_add(pts_count).saturating_sub(1);
 
         if seq != 0 {
             if seq == last_seq {
@@ -87,6 +81,17 @@ impl SequenceGate {
                 };
             }
         }
+
+        if pts_count == 0 {
+            // State-neutral update (read/mention deltas): applies, but must not
+            // advance or compare `pts`, otherwise it is mistaken for a duplicate.
+            // Sequence/date still advance so the next container is contiguous.
+            self.state.seq = if seq != 0 { seq } else { self.state.seq };
+            self.state.date = self.state.date.max(date);
+            return ApplyResult::Apply;
+        }
+
+        let new_pts = pts.saturating_add(pts_count).saturating_sub(1);
 
         if self.state.pts == 0 {
             // First update after login/difference: anchor without applying a

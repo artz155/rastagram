@@ -49,6 +49,8 @@ powershell -File scripts/generate-uniffi.ps1     # Windows
 # bash scripts/generate-uniffi.sh                # Linux/macOS (see docs/BUILD.md)
 
 # APK with the Rust core cross-compiled for arm64-v8a + x86_64
+# PowerShell: quote the property, otherwise the argument is split:
+#   ./gradlew :app:assembleDebug "-Payu.buildRust=true"
 ./gradlew :app:assembleDebug -Payu.buildRust=true
 ```
 
@@ -81,7 +83,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **83 tests passed** (core 33, storage 11, plugins 35, FFI 4).
+* `cargo test --workspace`: **85 tests passed** (core 35, storage 12, plugins 34, FFI 4).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 * `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ≈ 27 MB
   (two ABIs, unstripped debug Rust), release APK ≈ 6.5 MB unsigned. Both contain

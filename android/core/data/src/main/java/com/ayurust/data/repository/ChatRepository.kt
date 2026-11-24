@@ -84,6 +84,7 @@ class ChatRepository(
                 it.copy(
                     chats = merged,
                     loadingMore = false,
+                    error = null,
                     endReached = page.size < pageSize,
                 )
             }
@@ -95,8 +96,8 @@ class ChatRepository(
     }
 
     suspend fun showArchived(archived: Boolean) {
-        mutex.withLock {
-            if (_state.value.archived == archived) return@withLock
+        val changed = mutex.withLock {
+            if (_state.value.archived == archived) return@withLock false
             offset = 0
             loadedArchived = archived
             _state.update {
@@ -108,8 +109,9 @@ class ChatRepository(
                     error = null,
                 )
             }
+            true
         }
-        refresh()
+        if (changed) refresh()
     }
 
     suspend fun markRead(chatId: Long) {
@@ -140,6 +142,7 @@ class ChatRepository(
                             .sortedWith(
                                 compareByDescending<Chat> { it.pinned }
                                     .thenByDescending { it.lastMessageTs }
+                                    .thenByDescending { it.lastMessageId }
                                     .thenByDescending { it.id },
                             ),
                     )
