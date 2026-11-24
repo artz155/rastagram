@@ -16,7 +16,7 @@ search and background notifications.**
   * Ghost Mode policy with independent switches and bounded audit log;
   * update sequencing (`pts`/`seq` gap detection) and bounded sync queue;
   * byte-budgeted LRU and paged message window;
-  * SQLite schema v5 with WAL, keyset pagination, denormalised dialog rows,
+  * SQLite schema v6 with WAL, keyset pagination, denormalised dialog rows,
     dialog folders, server pin order, media metadata, anti-recall flags and edit
     history, settings, plugin KV, additive migrations, corruption checks;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
@@ -31,7 +31,7 @@ search and background notifications.**
   * bottom navigation `Чаты / Настройки / Профиль` with an account screen and
     logout;
   * conversation screen with day separators, media bubbles (photo, video,
-    round video, sticker, voice, audio, document), on-demand thumbnails,
+    round video, sticker, voice, audio, document), reaction chips, on-demand thumbnails,
     full-screen photo viewer with zoom, attachment picker for photo upload,
     voice recording with a timer, round-video recorder, anti-recall placeholders
     and "edited" markers, per-chat drafts, reply/delete actions and a foreground
@@ -93,8 +93,8 @@ search and background notifications.**
 
 ## Next step (single most important)
 
-Close the chat parity gap: reactions, forwarding, message editing UI,
-swipe-to-reply and multi-select, then inline voice/video playback with a cache
-quota. Stories/profiles, calls and multi-account follow as separate stages.
+Finish the media layer: inline playback for voice/video with a disk quota, then
+swipe-to-reply and multi-select. Stories/profiles, calls and multi-account are
+separate stages.
 
 See [TODO.md](TODO.md) for the concrete backlog.

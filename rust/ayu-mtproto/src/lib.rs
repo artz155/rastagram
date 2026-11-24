@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::session::FileSession;
-use ayu_core::model::{MediaKind, MediaRef};
+use ayu_core::model::{MediaKind, MediaRef, Reaction};
 use grammers_client::media::Media;
 use grammers_client::message::InputMessage;
 use grammers_client::peer::Peer;
@@ -103,6 +103,7 @@ pub struct RemoteMessage {
     pub outgoing: bool,
     pub reply_to: Option<i64>,
     pub media: Option<MediaRef>,
+    pub reactions: Vec<Reaction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,6 +442,7 @@ impl TelegramSession {
                         outgoing: message.out,
                         reply_to: None,
                         media: None,
+                        reactions: Vec::new(),
                     },
                 );
             }
@@ -635,6 +637,7 @@ impl TelegramSession {
                 outgoing: message.outgoing(),
                 reply_to: message.reply_to_message_id().map(i64::from),
                 media: remote_media(message),
+                reactions: remote_reactions(message),
             });
             result.push(RemoteDialog {
                 chat_id,
@@ -686,6 +689,7 @@ impl TelegramSession {
                 outgoing: message.outgoing(),
                 reply_to: message.reply_to_message_id().map(i64::from),
                 media: remote_media(&message),
+                reactions: remote_reactions(&message),
             });
         }
         Ok(result)
@@ -720,6 +724,7 @@ impl TelegramSession {
             outgoing: message.outgoing(),
             reply_to,
             media: None,
+            reactions: Vec::new(),
         })
     }
 
@@ -854,6 +859,45 @@ impl TelegramSession {
             .flatten()
             .filter_map(|message| remote_message(&message))
             .collect())
+    }
+
+    /// Sets or clears the account's reaction on a message. `None` removes it.
+    pub fn send_reaction(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        emoticon: Option<&str>,
+    ) -> Result<(), MtError> {
+        use grammers_client::message::InputReactions;
+        let peer = self.peer_ref(chat_id)?;
+        let id = message_id.clamp(1, i32::MAX as i64) as i32;
+        let reactions = match emoticon {
+            Some(emoticon) => InputReactions::emoticon(emoticon),
+            None => InputReactions::remove(),
+        };
+        self.runtime
+            .block_on(self.client.send_reactions(peer, id, reactions))
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Re-reads one message from the server (after a reaction or edit).
+    pub fn fetch_message(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> Result<RemoteMessage, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let id = message_id.clamp(1, i32::MAX as i64) as i32;
+        let messages = self
+            .runtime
+            .block_on(self.client.get_messages_by_id(peer, &[id]))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        messages
+            .into_iter()
+            .flatten()
+            .next()
+            .and_then(|message| remote_message(&message))
+            .ok_or_else(|| MtError::Session(format!("message {message_id} not found")))
     }
 
     fn upload(
@@ -1286,5 +1330,33 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
         outgoing: message.outgoing(),
         reply_to: message.reply_to_message_id().map(i64::from),
         media: remote_media(message),
+        reactions: remote_reactions(message),
     })
+}
+
+/// Aggregated reactions from the raw message. Custom and paid reactions are
+/// skipped: the UI can only render an emoticon chip.
+fn remote_reactions(message: &grammers_client::message::Message) -> Vec<Reaction> {
+    use grammers_client::tl;
+    let grammers_client::tl::enums::Message::Message(raw) = &message.raw else {
+        return Vec::new();
+    };
+    let Some(tl::enums::MessageReactions::Reactions(reactions)) = &raw.reactions else {
+        return Vec::new();
+    };
+    reactions
+        .results
+        .iter()
+        .filter_map(|count| {
+            let tl::enums::ReactionCount::Count(count) = count;
+            let tl::enums::Reaction::Emoji(emoji) = &count.reaction else {
+                return None;
+            };
+            Some(Reaction {
+                emoticon: emoji.emoticon.clone(),
+                count: count.count.max(0) as u32,
+                chosen: count.chosen_order.is_some(),
+            })
+        })
+        .collect()
 }

@@ -9,6 +9,7 @@ import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessageStatus
+import com.ayurust.data.model.Reaction
 import com.ayurust.data.repository.MessageRepository
 import com.ayurust.data.repository.TelegramRepository
 import com.ayurust.feature.chats.media.ThumbnailStore
@@ -233,8 +234,62 @@ class ChatViewModel(
         }
     }
 
-    fun forward(message: Message, toChatId: Long) {
+    /**
+     * Toggles a reaction. The bubble updates immediately and is replaced by the
+     * server aggregate when the request completes; a failure restores the
+     * previous row.
+     */
+    fun react(message: Message, emoticon: String) {
         if (message.id <= 0) return
+        val previous = message.reactions
+        val target = if (previous.any { it.chosen && it.emoticon == emoticon }) null else emoticon
+        val optimistic = message.copy(reactions = applyReaction(previous, target))
+        _state.update { current ->
+            current.copy(messages = current.messages.map { if (it.id == message.id) optimistic else it })
+        }
+        viewModelScope.launch {
+            try {
+                val updated = telegram.sendReaction(chatId, message.id, target).getOrThrow()
+                _state.update { current ->
+                    current.copy(messages = current.messages.map { if (it.id == updated.id) updated else it })
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.map {
+                            if (it.id == message.id) it.copy(reactions = previous) else it
+                        },
+                        sendError = error.message ?: "reaction was not sent",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyReaction(current: List<Reaction>, emoticon: String?): List<Reaction> {
+        val result = current.associateBy { it.emoticon }.toMutableMap<String, Reaction?>()
+        current.firstOrNull { it.chosen }?.let { old ->
+            val entry = result[old.emoticon] ?: return@let
+            result[old.emoticon] = if (entry.count > 1) {
+                entry.copy(count = entry.count - 1, chosen = false)
+            } else {
+                null
+            }
+        }
+        if (emoticon != null) {
+            val entry = result[emoticon]
+            result[emoticon] = if (entry == null) {
+                Reaction(emoticon = emoticon, count = 1, chosen = true)
+            } else {
+                entry.copy(count = entry.count + 1, chosen = true)
+            }
+        }
+        return result.values.filterNotNull().sortedByDescending { it.count }
+    }
+
+    fun forward(message: Message, toChatId: Long) {        if (message.id <= 0) return
         viewModelScope.launch {
             try {
                 val count = telegram

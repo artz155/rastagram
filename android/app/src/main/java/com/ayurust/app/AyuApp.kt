@@ -298,6 +298,7 @@ fun AyuApp(
                     onSaveEdit = viewModel::saveEdit,
                     onCancelEdit = viewModel::cancelEdit,
                     onForward = viewModel::forward,
+                    onReaction = viewModel::react,
                 )
             }
         }

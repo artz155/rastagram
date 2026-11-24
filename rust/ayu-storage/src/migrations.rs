@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::error::StorageResult;
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS chats (
@@ -168,6 +168,13 @@ pub fn migrate(conn: &mut Connection) -> StorageResult<i64> {
         )?;
         tx.pragma_update(None, "user_version", 5)?;
         version = 5;
+    }
+    if version < 6 {
+        // Aggregated reactions, encoded as `emoticon<US>count<US>chosen<RS>...`
+        // so the chat list and bubbles can render chips without a join table.
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN reactions TEXT NOT NULL DEFAULT '';")?;
+        tx.pragma_update(None, "user_version", 6)?;
+        version = 6;
     }
     tx.commit()?;
     Ok(version)

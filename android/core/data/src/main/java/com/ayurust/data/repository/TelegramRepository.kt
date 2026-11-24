@@ -139,6 +139,15 @@ class TelegramRepository(
             it.telegramEditMessage(chatId, messageId, text)
         }
 
+    /** Toggles a reaction: pass the emoticon to add it, `null` to remove it. */
+    suspend fun sendReaction(
+        chatId: Long,
+        messageId: Long,
+        emoticon: String?,
+    ): Result<Message> = callResult {
+        it.telegramSendReaction(chatId, messageId, emoticon)
+    }
+
     suspend fun forwardMessages(
         fromChatId: Long,
         toChatId: Long,

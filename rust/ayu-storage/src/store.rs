@@ -2,6 +2,7 @@ use std::path::Path;
 
 use ayu_core::model::{
     ChatKind, ChatSummary, FolderSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
+    Reaction,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::time::Duration;
@@ -437,7 +438,7 @@ impl Store {
              SET text = ?3, outgoing = ?4, status = ?5, reply_to = ?6,
                  media_id = ?7, media_kind = ?8, media_size = ?9, media_mime = ?10,
                  media_width = ?11, media_height = ?12, media_duration = ?13, media_name = ?14,
-                 edited = 1
+                 edited = 1, reactions = ?15
              WHERE chat_id = ?1 AND id = ?2",
             params![
                 message.chat_id,
@@ -454,6 +455,7 @@ impl Store {
                 media.and_then(|m| m.height).map(i64::from),
                 media.and_then(|m| m.duration_secs).map(i64::from),
                 media.and_then(|m| m.file_name.as_deref()),
+                encode_reactions(&message.reactions),
             ],
         )? > 0)
     }
@@ -493,7 +495,7 @@ impl Store {
             "SELECT id, chat_id, sender_id, sent_at, text, outgoing, status, reply_to,
                     media_id, media_kind, media_size, media_mime,
                     media_width, media_height, media_duration, media_name,
-                    deleted, edited
+                    deleted, edited, reactions
              FROM messages
              WHERE chat_id = ?1 AND (?2 IS NULL OR id < ?2)
              ORDER BY id DESC
@@ -537,7 +539,7 @@ impl Store {
             "SELECT m.id, m.chat_id, m.sender_id, m.sent_at, m.text, m.outgoing,
                     m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
                     m.media_mime, m.media_width, m.media_height, m.media_duration,
-                    m.media_name, m.deleted, m.edited, c.title
+                    m.media_name, m.deleted, m.edited, m.reactions, c.title
              FROM messages m
              JOIN chats c ON c.id = m.chat_id
              WHERE m.text <> '' AND m.text LIKE ?1 ESCAPE '!'
@@ -546,7 +548,7 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![pattern, limit], |row| {
             let message = map_message(row)?;
-            let chat_title: String = row.get(18)?;
+            let chat_title: String = row.get(19)?;
             Ok(message.map(|message| MessageSearchHit {
                 chat_title,
                 message,
@@ -706,9 +708,9 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
             (chat_id, id, sender_id, sent_at, text, outgoing, status, reply_to,
              media_id, media_kind, media_size, media_mime,
              media_width, media_height, media_duration, media_name,
-             deleted, edited)
+             deleted, edited, reactions)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18)",
+                 ?17, ?18, ?19)",
         params![
             message.chat_id,
             message.id,
@@ -728,6 +730,7 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
             media.and_then(|m| m.file_name.as_deref()),
             message.deleted as i64,
             message.edited as i64,
+            encode_reactions(&message.reactions),
         ],
     )? > 0;
     if inserted {
@@ -822,7 +825,42 @@ fn map_message(row: &Row<'_>) -> rusqlite::Result<Result<Message, StorageError>>
         media,
         deleted: row.get::<_, i64>(16)? != 0,
         edited: row.get::<_, i64>(17)? != 0,
+        reactions: decode_reactions(&row.get::<_, String>(18)?),
     }))
+}
+
+/// Reactions are stored in one text column: `emoticon<US>count<US>chosen<RS>...`.
+/// Control characters cannot appear in an emoticon, so no escaping is needed.
+fn encode_reactions(reactions: &[Reaction]) -> String {
+    reactions
+        .iter()
+        .map(|reaction| {
+            format!(
+                "{}\u{1f}{}\u{1f}{}",
+                reaction.emoticon,
+                reaction.count,
+                if reaction.chosen { 1 } else { 0 }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\u{1e}")
+}
+
+fn decode_reactions(raw: &str) -> Vec<Reaction> {
+    raw.split('\u{1e}')
+        .filter(|chunk| !chunk.is_empty())
+        .filter_map(|chunk| {
+            let mut parts = chunk.split('\u{1f}');
+            let emoticon = parts.next()?.to_string();
+            let count = parts.next()?.parse::<u32>().unwrap_or(0);
+            let chosen = parts.next().is_some_and(|value| value == "1");
+            Some(Reaction {
+                emoticon,
+                count,
+                chosen,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -884,6 +922,7 @@ mod tests {
             media: None,
             deleted: false,
             edited: false,
+            reactions: Vec::new(),
         }
     }
 
@@ -891,7 +930,7 @@ mod tests {
     fn opens_and_migrates() {
         let db = TempDb::path();
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 5);
+        assert_eq!(store.schema_version(), 6);
         assert!(store.quick_check().unwrap());
     }
 
@@ -1107,12 +1146,13 @@ mod tests {
                      ALTER TABLE messages DROP COLUMN deleted;
                      ALTER TABLE messages DROP COLUMN edited;
                      DROP TABLE IF EXISTS message_edits;
+                     ALTER TABLE messages DROP COLUMN reactions;
                      PRAGMA user_version = 1;",
                 )
                 .unwrap();
         }
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 5);
+        assert_eq!(store.schema_version(), 6);
         assert!(store.quick_check().unwrap());
         // Backfilled from the existing message, not left at 0.
         let migrated = store.chat(10).unwrap().unwrap();
@@ -1135,7 +1175,7 @@ mod tests {
                 .join()
                 .expect("thread panicked")
                 .expect("open failed");
-            assert_eq!(version, 5);
+            assert_eq!(version, 6);
         }
     }
 
@@ -1307,5 +1347,39 @@ mod tests {
         assert_eq!(stats.chats, 1);
         assert_eq!(stats.messages, 1);
         assert!(stats.database_bytes > 0);
+    }
+
+    #[test]
+    fn reactions_roundtrip_through_storage() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut msg = message(10, 1, "nice", 100, false);
+        msg.reactions = vec![
+            Reaction {
+                emoticon: "👍".into(),
+                count: 2,
+                chosen: true,
+            },
+            Reaction {
+                emoticon: "🔥".into(),
+                count: 1,
+                chosen: false,
+            },
+        ];
+        store.insert_message(&msg).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(stored.reactions, msg.reactions);
+
+        // Reacting again rewrites the aggregate without touching the text.
+        let mut updated = msg.clone();
+        updated.reactions = vec![Reaction {
+            emoticon: "🔥".into(),
+            count: 3,
+            chosen: true,
+        }];
+        store.apply_edit(&updated).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(stored.reactions.len(), 1);
+        assert_eq!(stored.reactions[0].count, 3);
     }
 }

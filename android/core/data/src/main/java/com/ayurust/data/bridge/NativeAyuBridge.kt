@@ -44,6 +44,7 @@ import uniffi.ayu_ffi.FfiMedia
 import uniffi.ayu_ffi.FfiMediaKind
 import uniffi.ayu_ffi.FfiMessage
 import uniffi.ayu_ffi.FfiMessageStatus
+import uniffi.ayu_ffi.FfiReaction
 
 /**
  * Production bridge over UniFFI-generated bindings.
@@ -341,6 +342,14 @@ class NativeAyuBridge private constructor(
         core.telegramEditMessage(chatId, messageId, text).toDomain()
     }
 
+    override suspend fun telegramSendReaction(
+        chatId: Long,
+        messageId: Long,
+        emoticon: String?,
+    ): com.ayurust.data.model.Message = call {
+        core.telegramSendReaction(chatId, messageId, emoticon).toDomain()
+    }
+
     override suspend fun telegramForwardMessages(
         fromChatId: Long,
         toChatId: Long,
@@ -508,6 +517,13 @@ private fun FfiMessage.toDomain(): Message = Message(
     media = media?.toDomain(),
     deleted = deleted,
     edited = edited,
+    reactions = reactions.map { reaction ->
+        com.ayurust.data.model.Reaction(
+            emoticon = reaction.emoticon,
+            count = reaction.count.toInt(),
+            chosen = reaction.chosen,
+        )
+    },
 )
 
 private fun Message.toFfi(): FfiMessage = FfiMessage(
@@ -547,6 +563,13 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
     },
     deleted = deleted,
     edited = edited,
+    reactions = reactions.map { reaction ->
+        FfiReaction(
+            emoticon = reaction.emoticon,
+            count = reaction.count.toUInt(),
+            chosen = reaction.chosen,
+        )
+    },
 )
 
 private fun FfiMedia.toDomain(): MediaRef = MediaRef(

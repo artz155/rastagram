@@ -193,6 +193,15 @@ pub struct MediaRef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One aggregated reaction on a message.
+pub struct Reaction {
+    pub emoticon: String,
+    pub count: u32,
+    /// The signed-in account reacted with this emoticon.
+    pub chosen: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub id: i64,
     pub chat_id: i64,
@@ -210,6 +219,8 @@ pub struct Message {
     /// Text was edited after sending; the previous versions are in
     /// `message_edits`.
     pub edited: bool,
+    /// Aggregated reactions, in server order.
+    pub reactions: Vec<Reaction>,
 }
 
 /// One page of history, ordered newest first (`messages[0]` is the newest).

@@ -186,6 +186,7 @@ mod tests {
             media: None,
             deleted: false,
             edited: false,
+            reactions: Vec::new(),
         }
     }
 

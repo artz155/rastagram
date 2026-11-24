@@ -44,6 +44,12 @@ data class MediaRef(
     val fileName: String? = null,
 )
 
+data class Reaction(
+    val emoticon: String,
+    val count: Int,
+    val chosen: Boolean,
+)
+
 data class Message(
     val id: Long,
     val chatId: Long,
@@ -58,6 +64,7 @@ data class Message(
     val deleted: Boolean = false,
     /** Edited after sending; the bubble shows an "edited" marker. */
     val edited: Boolean = false,
+    val reactions: List<Reaction> = emptyList(),
 )
 
 data class MessagePage(

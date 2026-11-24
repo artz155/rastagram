@@ -91,6 +91,7 @@ class AyuCoreIntegrationTest {
                 media = null,
                 deleted = false,
                 edited = false,
+                reactions = emptyList(),
             ),
         )
         val hits = core.searchMessages("needle", 10u)

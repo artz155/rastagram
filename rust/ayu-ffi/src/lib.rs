@@ -135,6 +135,13 @@ pub struct FfiMedia {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiReaction {
+    pub emoticon: String,
+    pub count: u32,
+    pub chosen: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiMessage {
     pub id: i64,
     pub chat_id: i64,
@@ -149,6 +156,7 @@ pub struct FfiMessage {
     pub deleted: bool,
     /// Edited after sending; previous texts are kept in the store.
     pub edited: bool,
+    pub reactions: Vec<FfiReaction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -408,6 +416,26 @@ impl From<FfiChat> for ChatSummary {
     }
 }
 
+impl From<ayu_core::model::Reaction> for FfiReaction {
+    fn from(value: ayu_core::model::Reaction) -> Self {
+        Self {
+            emoticon: value.emoticon,
+            count: value.count,
+            chosen: value.chosen,
+        }
+    }
+}
+
+impl From<FfiReaction> for ayu_core::model::Reaction {
+    fn from(value: FfiReaction) -> Self {
+        Self {
+            emoticon: value.emoticon,
+            count: value.count,
+            chosen: value.chosen,
+        }
+    }
+}
+
 impl From<Message> for FfiMessage {
     fn from(value: Message) -> Self {
         Self {
@@ -431,6 +459,7 @@ impl From<Message> for FfiMessage {
             }),
             deleted: value.deleted,
             edited: value.edited,
+            reactions: value.reactions.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -458,6 +487,7 @@ impl From<FfiMessage> for Message {
             }),
             deleted: value.deleted,
             edited: value.edited,
+            reactions: value.reactions.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -911,6 +941,7 @@ impl AyuCore {
                     media: message.media.clone(),
                     deleted: false,
                     edited: false,
+                    reactions: Vec::new(),
                 })?;
             }
         }
@@ -1046,6 +1077,7 @@ impl AyuCore {
                 media: message.media.map(media_to_ffi),
                 deleted: false,
                 edited: false,
+                reactions: message.reactions.into_iter().map(Into::into).collect(),
             };
             state.store.insert_message(&ffi.clone().into())?;
             result.push(ffi);
@@ -1132,6 +1164,28 @@ impl AyuCore {
         Ok(applied)
     }
 
+    /// Sets or clears the account's reaction and re-reads the message so the
+    /// cached aggregate matches the server.
+    pub fn telegram_send_reaction(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        emoticon: Option<String>,
+    ) -> AyuResult<FfiMessage> {
+        let refreshed = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_reaction(chat_id, message_id, emoticon.as_deref())?;
+            session.fetch_message(chat_id, message_id)?
+        };
+        let message = remote_to_message(refreshed, MessageStatus::Sent);
+        let mut state = self.lock();
+        state.store.apply_edit(&message)?;
+        Ok(message.into())
+    }
+
     pub fn telegram_delete_message(&self, chat_id: i64, message_id: i64) -> AyuResult<()> {
         {
             let mut guard = self.lock_telegram();
@@ -1173,6 +1227,7 @@ impl AyuCore {
             media: None,
             deleted: false,
             edited: false,
+            reactions: Vec::new(),
         };
         let now = now_unix_ms();
         let mut state = self.lock();
@@ -1703,6 +1758,7 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
         media: remote.media,
         deleted: false,
         edited: false,
+        reactions: Vec::new(),
     }
 }
 
@@ -2004,6 +2060,7 @@ mod tests {
             media: None,
             deleted: false,
             edited: false,
+            reactions: Vec::new(),
         };
         assert!(core.record_incoming(message.clone(), true).unwrap());
         let page = core.load_messages(1, None, 10).unwrap();

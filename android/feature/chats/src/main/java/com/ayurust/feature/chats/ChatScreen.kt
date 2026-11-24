@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -100,6 +102,7 @@ fun ChatScreen(
     onSaveEdit: (String) -> Unit = {},
     onCancelEdit: () -> Unit = {},
     onForward: (Message, Long) -> Unit = { _, _ -> },
+    onReaction: (Message, String) -> Unit = { _, _ -> },
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
@@ -248,6 +251,7 @@ fun ChatScreen(
                                             }
                                         },
                                         onLongPress = { actionTarget = message },
+                                        onReaction = onReaction,
                                     )
                                 }
                             }
@@ -314,6 +318,34 @@ fun ChatScreen(
                         target.text.take(200).ifBlank { "Media message" },
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(vertical = 6.dp),
+                    ) {
+                        listOf("👍", "❤️", "🔥", "😂", "😢", "🎉").forEach { emoticon ->
+                            val chosen = target.reactions.any {
+                                it.chosen && it.emoticon == emoticon
+                            }
+                            TextButton(
+                                onClick = {
+                                    onReaction(target, emoticon)
+                                    actionTarget = null
+                                },
+                            ) {
+                                Text(
+                                    text = emoticon,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (chosen) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
+                        }
+                    }
                     TextButton(
                         onClick = {
                             onReply(target)

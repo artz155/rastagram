@@ -137,6 +137,12 @@ class ChatRepositoryTest {
             text: String,
         ): Message = error("not used")
 
+        override suspend fun telegramSendReaction(
+            chatId: Long,
+            messageId: Long,
+            emoticon: String?,
+        ): Message = error("not used")
+
         override suspend fun telegramForwardMessages(
             fromChatId: Long,
             toChatId: Long,

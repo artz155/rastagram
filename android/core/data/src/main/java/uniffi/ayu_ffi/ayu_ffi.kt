@@ -781,6 +781,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_photo(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_reaction(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_video_note(
@@ -942,6 +944,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_photo(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_reaction(`ptr`: Long,`chatId`: Long,`messageId`: Long,`emoticon`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1247,6 +1251,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_photo() and 0xFFFF) != 19593) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_reaction() and 0xFFFF) != 20855) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text() and 0xFFFF) != 20673) {
@@ -1923,6 +1930,12 @@ public interface AyuCoreInterface {
      * Uploads a local image and sends it as a photo message.
      */
     fun `telegramSendPhoto`(`chatId`: kotlin.Long, `path`: kotlin.String, `caption`: kotlin.String): FfiMessage
+    
+    /**
+     * Sets or clears the account's reaction and re-reads the message so the
+     * cached aggregate matches the server.
+     */
+    fun `telegramSendReaction`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `emoticon`: kotlin.String?): FfiMessage
     
     fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage
     
@@ -2956,6 +2969,27 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    /**
+     * Sets or clears the account's reaction and re-reads the message so the
+     * cached aggregate matches the server.
+     */
+    @Throws(AyuException::class)override fun `telegramSendReaction`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `emoticon`: kotlin.String?): FfiMessage {
+            return FfiConverterTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_reaction(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`messageId`),
+        FfiConverterOptionalString.lower(`emoticon`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(AyuException::class)override fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage {
             return FfiConverterTypeFfiMessage.lift(
     callWithHandle {
@@ -3613,6 +3647,8 @@ data class FfiMessage (
      * Edited after sending; previous texts are kept in the store.
      */
     var `edited`: kotlin.Boolean
+    , 
+    var `reactions`: List<FfiReaction>
     
 ){
     
@@ -3640,6 +3676,7 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterOptionalTypeFfiMedia.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeFfiReaction.read(buf),
         )
     }
 
@@ -3654,7 +3691,8 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterOptionalLong.allocationSize(value.`replyTo`) +
             FfiConverterOptionalTypeFfiMedia.allocationSize(value.`media`) +
             FfiConverterBoolean.allocationSize(value.`deleted`) +
-            FfiConverterBoolean.allocationSize(value.`edited`)
+            FfiConverterBoolean.allocationSize(value.`edited`) +
+            FfiConverterSequenceTypeFfiReaction.allocationSize(value.`reactions`)
     )
 
     override fun write(value: FfiMessage, buf: ByteBuffer) {
@@ -3669,6 +3707,7 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterOptionalTypeFfiMedia.write(value.`media`, buf)
             FfiConverterBoolean.write(value.`deleted`, buf)
             FfiConverterBoolean.write(value.`edited`, buf)
+            FfiConverterSequenceTypeFfiReaction.write(value.`reactions`, buf)
     }
 }
 
@@ -3994,6 +4033,49 @@ public object FfiConverterTypeFfiPluginPermission: FfiConverterRustBuffer<FfiPlu
     override fun write(value: FfiPluginPermission, buf: ByteBuffer) {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`risk`, buf)
+    }
+}
+
+
+
+data class FfiReaction (
+    var `emoticon`: kotlin.String
+    , 
+    var `count`: kotlin.UInt
+    , 
+    var `chosen`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiReaction: FfiConverterRustBuffer<FfiReaction> {
+    override fun read(buf: ByteBuffer): FfiReaction {
+        return FfiReaction(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiReaction) = (
+            FfiConverterString.allocationSize(value.`emoticon`) +
+            FfiConverterUInt.allocationSize(value.`count`) +
+            FfiConverterBoolean.allocationSize(value.`chosen`)
+    )
+
+    override fun write(value: FfiReaction, buf: ByteBuffer) {
+            FfiConverterString.write(value.`emoticon`, buf)
+            FfiConverterUInt.write(value.`count`, buf)
+            FfiConverterBoolean.write(value.`chosen`, buf)
     }
 }
 
@@ -5178,6 +5260,34 @@ public object FfiConverterSequenceTypeFfiPluginPermission: FfiConverterRustBuffe
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiPluginPermission.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiReaction: FfiConverterRustBuffer<List<FfiReaction>> {
+    override fun read(buf: ByteBuffer): List<FfiReaction> {
+        val len = buf.getInt()
+        return List<FfiReaction>(len) {
+            FfiConverterTypeFfiReaction.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiReaction>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiReaction.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiReaction>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiReaction.write(it, buf)
         }
     }
 }

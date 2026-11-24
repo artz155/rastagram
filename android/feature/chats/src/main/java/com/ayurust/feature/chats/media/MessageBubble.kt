@@ -64,6 +64,7 @@ internal fun MessageBubble(
     thumbnailPath: String?,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
+    onReaction: (Message, String) -> Unit = { _, _ -> },
 ) {
     val media = message.media
     val outgoing = message.outgoing
@@ -115,6 +116,66 @@ internal fun MessageBubble(
                         MediaKind.AUDIO -> AudioContent(message, media)
                         MediaKind.DOCUMENT -> DocumentContent(message, media)
                         MediaKind.STICKER -> StickerContent(message, media, thumbnailPath)
+                    }
+                }
+            }
+        }
+    }
+    if (message.reactions.isNotEmpty()) {
+        ReactionRow(
+            message = message,
+            outgoing = outgoing,
+            onReaction = onReaction,
+        )
+    }
+}
+
+/** Telegram-style reaction chips under the bubble; tapping toggles the account's reaction. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun ReactionRow(
+    message: Message,
+    outgoing: Boolean,
+    onReaction: (Message, String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = if (outgoing) 0.dp else 8.dp,
+                end = if (outgoing) 8.dp else 0.dp,
+                top = 2.dp,
+            ),
+        horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
+    ) {
+        message.reactions.forEach { reaction ->
+            val background = if (reaction.chosen) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = background,
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .combinedClickable(
+                        onClick = { onReaction(message, reaction.emoticon) },
+                        onLongClick = {},
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(reaction.emoticon, style = MaterialTheme.typography.labelMedium)
+                    if (reaction.count > 1) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = reaction.count.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

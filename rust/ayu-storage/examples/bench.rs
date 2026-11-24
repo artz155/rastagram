@@ -45,6 +45,7 @@ fn message(chat_id: i64, id: i64, text: String) -> Message {
         media: None,
         deleted: false,
         edited: false,
+        reactions: Vec::new(),
     }
 }
 

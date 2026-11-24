@@ -25,7 +25,7 @@ and the law allow it.
 | Plugin system: `.ayup`/`.elyx`/`.py` inspection, Ed25519 signatures + trust store, manifests, permissions, registry, Safe Mode, installer UI | Implemented, unit-tested |
 | WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
-| MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders + archive, send text/replies/photos/round videos/voice notes, delete, live updates, media metadata + thumbnails + download, Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
+| MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders + archive, send text/replies/photos/round videos/voice notes, edit, forward, reactions, delete, live updates, media metadata + thumbnails + download, Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
 | AyuGram-style privacy: Ghost Mode, anti-recall (recalled messages keep their text locally), edit history | Implemented, unit-tested |
 | Notifications: foreground sync service, per-chat alerts, muted dialogs skipped | Implemented; Doze/on-device verification pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
@@ -107,7 +107,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **119 tests passed** (core 35, storage 19, plugins 41, FFI 4, WASM 10, MTProto 10).
+* `cargo test --workspace`: **120 tests passed** (core 35, storage 20, plugins 41, FFI 4, WASM 10, MTProto 10).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 * `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~42.5 MB
   (two ABIs, unstripped debug Rust), release APK ~22.4 MB unsigned. Both contain
@@ -124,8 +124,10 @@ numbers, Python plugin execution, and any Telegram network operation (login, syn
 * Background sync uses a `dataSync` foreground service while logged in; Android
   may stop it under Doze/Android 15 time limits, and notifications show message
   previews. Per-chat notification settings and content hiding are not implemented.
-* Media, reactions, folders, pins and forwarding are not implemented yet; only
-  text messages are synced.
+* Per-chat notification settings, stories, calls, multi-account, secret chats,
+  polls and inline voice/video playback are not implemented yet.
+* Anti-recall is always on and has no cache cap; forwarded copies are cached but
+  media is not re-uploaded.
 * Telegram integration requires your own `api_id`/`api_hash` from
   <https://my.telegram.org>; no credentials are shipped.
 * Ghost Mode cannot hide state that Telegram derives server-side: while the app
