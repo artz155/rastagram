@@ -90,6 +90,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] App lock: PBKDF2 PIN gate, auto-lock when the process goes to the background, PIN setup/disable in Settings.
 - [x] Stories: rings above the chat list, full-screen photo/video viewer with auto-advance, per-story tap navigation, download cache, retry states, and read receipts suppressed by Ghost Mode (`hide_story_views`).
 - [x] Story posting: "Your story" ring with photo/video pickers, cache copy, metadata probe for videos and `stories.sendStory` upload.
+- [x] Story reactions: server-side `stories.sendReaction`, optimistic toggle with rollback and a reaction bar in the viewer.
 - [x] Message menu extras: Repeat, Save to gallery (MediaStore), Delete for everyone vs Delete here.
 - [x] Multi-select: long-press → Select, tap to add, action bar with forward/copy/delete.
 - [x] Scheduled messages: Rust send_message with schedule_date, API surfaced through FFI/repository (composer menu pending).

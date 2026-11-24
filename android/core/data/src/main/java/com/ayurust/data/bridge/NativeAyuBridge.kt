@@ -363,6 +363,7 @@ class NativeAyuBridge private constructor(
                         expires = story.expires,
                         viewed = story.viewed,
                         caption = story.caption,
+                        sentReaction = story.sentReaction,
                         media = story.media?.toDomain(),
                     )
                 },
@@ -380,6 +381,14 @@ class NativeAyuBridge private constructor(
 
     override suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean = call {
         core.telegramReadStories(peerId, maxId)
+    }
+
+    override suspend fun telegramReactStory(
+        peerId: Long,
+        storyId: Long,
+        emoticon: String?,
+    ): Unit = call {
+        core.telegramReactStory(peerId, storyId, emoticon)
     }
 
     override suspend fun telegramSendStory(

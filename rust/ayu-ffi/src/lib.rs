@@ -130,6 +130,7 @@ pub struct FfiStory {
     pub expires: i64,
     pub viewed: bool,
     pub caption: String,
+    pub sent_reaction: Option<String>,
     pub media: Option<FfiMedia>,
 }
 
@@ -1393,6 +1394,21 @@ impl AyuCore {
         )
     }
 
+    /// Sets or clears the account's reaction to a story.
+    pub fn telegram_react_story(
+        &self,
+        peer_id: i64,
+        story_id: i64,
+        emoticon: Option<String>,
+    ) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.react_to_story(peer_id, story_id, emoticon.as_deref())?;
+        Ok(())
+    }
+
     /// Publishes a story on the signed-in account.
     pub fn telegram_send_story(
         &self,
@@ -1453,6 +1469,7 @@ impl AyuCore {
                         expires: story.expires,
                         viewed: story.viewed,
                         caption: story.caption,
+                        sent_reaction: story.sent_reaction,
                         media: story.media.map(media_to_ffi),
                     })
                     .collect(),

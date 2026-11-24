@@ -306,6 +306,7 @@ fun AyuApp(
                 onNext = storiesViewModel::next,
                 onPrevious = storiesViewModel::previous,
                 onRetry = storiesViewModel::retryCurrentStory,
+                onReact = storiesViewModel::reactToStory,
             )
 
             is Screen.Conversation -> ConversationRoute(

@@ -144,6 +144,8 @@ pub struct RemoteStory {
     pub expires: i64,
     pub caption: String,
     pub viewed: bool,
+    /// The account's own reaction, when it reacted to this story.
+    pub sent_reaction: Option<String>,
     pub media: Option<MediaRef>,
 }
 
@@ -1064,6 +1066,14 @@ impl TelegramSession {
                     expires: i64::from(item.expire_date),
                     caption: item.caption.clone().unwrap_or_default(),
                     viewed: i64::from(item.id) <= max_read_id,
+                    sent_reaction: item.sent_reaction.as_ref().and_then(
+                        |reaction| match reaction {
+                            grammers_client::tl::enums::Reaction::Emoji(emoji) => {
+                                Some(emoji.emoticon.clone())
+                            }
+                            _ => None,
+                        },
+                    ),
                     media,
                 });
             }
@@ -1115,6 +1125,33 @@ impl TelegramSession {
             .block_on(self.client.download_media(&media, destination))
             .map_err(|error| MtError::Network(error.to_string()))?;
         file_size(destination)
+    }
+
+    /// Sets or clears the account's reaction to a story.
+    pub fn react_to_story(
+        &mut self,
+        peer_id: i64,
+        story_id: i64,
+        emoticon: Option<&str>,
+    ) -> Result<(), MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(peer_id)?;
+        let input: tl::enums::InputPeer = peer.into();
+        let reaction = match emoticon {
+            Some(emoticon) => tl::enums::Reaction::Emoji(tl::types::ReactionEmoji {
+                emoticon: emoticon.to_string(),
+            }),
+            None => tl::enums::Reaction::Empty,
+        };
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::stories::SendReaction {
+                add_to_recent: true,
+                peer: input,
+                story_id: story_id.clamp(1, i32::MAX as i64) as i32,
+                reaction,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
     }
 
     /// Marks stories up to `max_id` as read on the server. The Ghost policy is

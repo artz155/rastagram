@@ -205,6 +205,11 @@ class TelegramRepository(
         it.telegramReadStories(peerId, maxId)
     }
 
+    suspend fun reactToStory(peerId: Long, storyId: Long, emoticon: String?): Result<Unit> =
+        callResult {
+            it.telegramReactStory(peerId, storyId, emoticon)
+        }
+
     /** Publishes a photo or video story on the signed-in account. */
     suspend fun sendStory(
         path: String,

@@ -74,6 +74,7 @@ fun StoryViewerScreen(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onRetry: () -> Unit,
+    onReact: (String) -> Unit,
 ) {
     val peer = state.activePeerId?.let { id -> state.peers.firstOrNull { it.peerId == id } }
         ?: return
@@ -246,6 +247,54 @@ fun StoryViewerScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+
+        StoryReactions(
+            chosen = story.sentReaction,
+            error = state.reactionError,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (story.caption.isBlank()) 26.dp else 104.dp),
+            onReact = onReact,
+        )
+    }
+}
+
+@Composable
+private fun StoryReactions(
+    chosen: String?,
+    error: String?,
+    onReact: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("❤️", "🔥", "😂", "😮", "😢").forEach { emoticon ->
+                val selected = chosen == emoticon
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+                    } else {
+                        Color.White.copy(alpha = 0.16f)
+                    },
+                    modifier = Modifier.clickable { onReact(emoticon) },
+                ) {
+                    Text(
+                        text = emoticon,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            }
+        }
+        error?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.8f),
+            )
         }
     }
 }

@@ -179,6 +179,7 @@ data class Story(
     val expires: Long,
     val viewed: Boolean,
     val caption: String,
+    val sentReaction: String? = null,
     val media: MediaRef?,
 )
 

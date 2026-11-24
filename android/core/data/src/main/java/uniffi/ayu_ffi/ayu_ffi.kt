@@ -791,6 +791,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_react_story(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_stories(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code(
@@ -989,6 +991,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_poll_updates(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_react_story(`ptr`: Long,`peerId`: Long,`storyId`: Long,`emoticon`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_read_stories(`ptr`: Long,`peerId`: Long,`maxId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1334,6 +1338,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates() and 0xFFFF) != 30590) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_react_story() and 0xFFFF) != 57882) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_stories() and 0xFFFF) != 13910) {
@@ -2073,6 +2080,11 @@ public interface AyuCoreInterface {
      * foreground loop; updates are bounded in Rust and never block the network.
      */
     fun `telegramPollUpdates`(): kotlin.UInt
+    
+    /**
+     * Sets or clears the account's reaction to a story.
+     */
+    fun `telegramReactStory`(`peerId`: kotlin.Long, `storyId`: kotlin.Long, `emoticon`: kotlin.String?)
     
     /**
      * Marks stories as viewed unless Ghost Mode hides story views.
@@ -3253,6 +3265,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Sets or clears the account's reaction to a story.
+     */
+    @Throws(AyuException::class)override fun `telegramReactStory`(`peerId`: kotlin.Long, `storyId`: kotlin.Long, `emoticon`: kotlin.String?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_react_story(
+        it,
+        
+        FfiConverterLong.lower(`peerId`),
+        FfiConverterLong.lower(`storyId`),
+        FfiConverterOptionalString.lower(`emoticon`),_status)
+}
+    }
+    
     
 
     
@@ -4845,6 +4876,8 @@ data class FfiStory (
     , 
     var `caption`: kotlin.String
     , 
+    var `sentReaction`: kotlin.String?
+    , 
     var `media`: FfiMedia?
     
 ){
@@ -4867,6 +4900,7 @@ public object FfiConverterTypeFfiStory: FfiConverterRustBuffer<FfiStory> {
             FfiConverterLong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterOptionalTypeFfiMedia.read(buf),
         )
     }
@@ -4877,6 +4911,7 @@ public object FfiConverterTypeFfiStory: FfiConverterRustBuffer<FfiStory> {
             FfiConverterLong.allocationSize(value.`expires`) +
             FfiConverterBoolean.allocationSize(value.`viewed`) +
             FfiConverterString.allocationSize(value.`caption`) +
+            FfiConverterOptionalString.allocationSize(value.`sentReaction`) +
             FfiConverterOptionalTypeFfiMedia.allocationSize(value.`media`)
     )
 
@@ -4886,6 +4921,7 @@ public object FfiConverterTypeFfiStory: FfiConverterRustBuffer<FfiStory> {
             FfiConverterLong.write(value.`expires`, buf)
             FfiConverterBoolean.write(value.`viewed`, buf)
             FfiConverterString.write(value.`caption`, buf)
+            FfiConverterOptionalString.write(value.`sentReaction`, buf)
             FfiConverterOptionalTypeFfiMedia.write(value.`media`, buf)
     }
 }

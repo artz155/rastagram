@@ -137,6 +137,7 @@ class ChatRepositoryTest {
             path: String,
         ): Long = 0L
         override suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean = false
+        override suspend fun telegramReactStory(peerId: Long, storyId: Long, emoticon: String?) = Unit
         override suspend fun telegramSendStory(
             path: String,
             isVideo: Boolean,

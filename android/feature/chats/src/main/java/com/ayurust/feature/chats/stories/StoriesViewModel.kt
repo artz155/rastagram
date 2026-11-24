@@ -44,6 +44,8 @@ data class StoriesUiState(
     /** A story is being uploaded right now. */
     val addingStory: Boolean = false,
     val addError: String? = null,
+    /** Failure of the last story reaction, shown inside the viewer. */
+    val reactionError: String? = null,
 )
 
 /**
@@ -223,6 +225,50 @@ class StoriesViewModel(
 
     fun clearAddError() {
         _state.update { it.copy(addError = null) }
+    }
+
+    /** Toggles the account's reaction to the open story. */
+    fun reactToStory(emoticon: String) {
+        val current = _state.value
+        val peer = activePeer(current) ?: return
+        val story = peer.stories.getOrNull(current.index) ?: return
+        val target = if (story.sentReaction == emoticon) null else emoticon
+        applyStoryReaction(peer.peerId, story.id, target)
+        viewModelScope.launch {
+            try {
+                telegram.reactToStory(peer.peerId, story.id, target).getOrThrow()
+                _state.update { it.copy(reactionError = null) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                applyStoryReaction(peer.peerId, story.id, story.sentReaction)
+                _state.update {
+                    it.copy(reactionError = error.message ?: "reaction was not sent")
+                }
+            }
+        }
+    }
+
+    private fun applyStoryReaction(peerId: Long, storyId: Long, emoticon: String?) {
+        _state.update { current ->
+            current.copy(
+                peers = current.peers.map { peer ->
+                    if (peer.peerId != peerId) {
+                        peer
+                    } else {
+                        peer.copy(
+                            stories = peer.stories.map { story ->
+                                if (story.id == storyId) {
+                                    story.copy(sentReaction = emoticon)
+                                } else {
+                                    story
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        }
     }
 
     fun retryCurrentStory() {        _state.value.activePeerId?.let { peerId ->

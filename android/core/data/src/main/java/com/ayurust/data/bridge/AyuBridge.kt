@@ -112,6 +112,7 @@ interface AyuBridge {
     suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer>
     suspend fun telegramDownloadStoryMedia(peerId: Long, storyId: Long, path: String): Long
     suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean
+    suspend fun telegramReactStory(peerId: Long, storyId: Long, emoticon: String?)
     suspend fun telegramSendStory(
         path: String,
         isVideo: Boolean,
