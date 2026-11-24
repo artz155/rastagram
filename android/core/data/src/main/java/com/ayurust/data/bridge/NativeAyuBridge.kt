@@ -209,8 +209,9 @@ class NativeAyuBridge private constructor(
         sessionPath: String,
         apiId: Int,
         apiHash: String,
+        sessionKey: ByteArray,
     ): TelegramAuthState = call {
-        core.telegramOpen(sessionPath, apiId.toUInt(), apiHash).toDomain()
+        core.telegramOpen(sessionPath, apiId.toUInt(), apiHash, sessionKey).toDomain()
     }
 
     override suspend fun telegramState(): TelegramAuthState = call {

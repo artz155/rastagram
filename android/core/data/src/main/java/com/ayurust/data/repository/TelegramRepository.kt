@@ -29,13 +29,21 @@ class TelegramRepository(
     private val _state = MutableStateFlow(TelegramAuthState())
     val state: StateFlow<TelegramAuthState> = _state.asStateFlow()
 
-    suspend fun open(apiId: Int, apiHash: String): Result<TelegramAuthState> = call {
+    suspend fun open(
+        apiId: Int,
+        apiHash: String,
+        sessionKey: ByteArray,
+    ): Result<TelegramAuthState> = call {
         sessionFile.parentFile?.mkdirs()
-        it.telegramOpen(sessionFile.absolutePath, apiId, apiHash)
+        it.telegramOpen(sessionFile.absolutePath, apiId, apiHash, sessionKey)
     }
 
-    suspend fun restore(apiId: Int, apiHash: String): Result<TelegramAuthState> {
-        val opened = open(apiId, apiHash)
+    suspend fun restore(
+        apiId: Int,
+        apiHash: String,
+        sessionKey: ByteArray,
+    ): Result<TelegramAuthState> {
+        val opened = open(apiId, apiHash, sessionKey)
         opened.getOrElse { return opened }
         return call { it.telegramIsAuthorized() }
     }

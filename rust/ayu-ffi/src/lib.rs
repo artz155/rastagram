@@ -574,11 +574,17 @@ impl AyuCore {
         session_path: String,
         api_id: u32,
         api_hash: String,
+        session_key: Vec<u8>,
     ) -> AyuResult<FfiTelegramState> {
         let api_id = i32::try_from(api_id)
             .map_err(|_| AyuError::InvalidArgument("api_id is out of range".into()))?;
-        let session =
-            TelegramSession::connect(TelegramConfig::new(api_id, api_hash, session_path))?;
+        let key: [u8; 32] = session_key
+            .try_into()
+            .map_err(|_| AyuError::InvalidArgument("session key must be 32 bytes".into()))?;
+        let session = TelegramSession::connect(
+            TelegramConfig::new(api_id, api_hash, session_path),
+            Some(key),
+        )?;
         let state = ffi_telegram_state(Some(&session));
         *self.lock_telegram() = Some(session);
         Ok(state)

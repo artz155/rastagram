@@ -128,7 +128,10 @@ pub struct TelegramSession {
 impl TelegramSession {
     /// Opens the session file and starts the sender pool. Network connections
     /// are opened lazily by grammers on the first request.
-    pub fn connect(config: TelegramConfig) -> Result<Self, MtError> {
+    pub fn connect(
+        config: TelegramConfig,
+        session_key: Option<crate::session::SessionKey>,
+    ) -> Result<Self, MtError> {
         config.validate()?;
         if let Some(parent) = config.session_path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| MtError::Session(error.to_string()))?;
@@ -140,7 +143,7 @@ impl TelegramSession {
             .build()
             .map_err(|error| MtError::Session(error.to_string()))?;
 
-        let session = Arc::new(FileSession::open(&config.session_path)?);
+        let session = Arc::new(FileSession::open(&config.session_path, session_key)?);
         let pool = grammers_client::SenderPool::new(Arc::clone(&session), config.api_id);
         let client = Client::new(pool.handle.clone());
         let runner = runtime.spawn(pool.runner.run());

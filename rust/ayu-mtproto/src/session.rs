@@ -15,9 +15,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Nonce};
 use grammers_session::types::{DcOption, PeerId, PeerInfo, UpdateState, UpdatesState};
 use grammers_session::{BoxFuture, Session, SessionData};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
+
+const MAGIC: &[u8; 5] = b"AYUS1";
+const NONCE_LEN: usize = 12;
+pub type SessionKey = [u8; 32];
 
 #[derive(Debug)]
 pub struct SessionError(String);
@@ -96,20 +103,34 @@ impl State {
 pub struct FileSession {
     path: PathBuf,
     state: Mutex<State>,
+    key: Option<SessionKey>,
 }
 
 impl FileSession {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, SessionError> {
+    pub fn open(path: impl AsRef<Path>, key: Option<SessionKey>) -> Result<Self, SessionError> {
         let path = path.as_ref().to_path_buf();
         let snapshot = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| SessionError(format!("corrupt session file: {error}")))?,
+            Ok(bytes) => {
+                let plaintext = match &key {
+                    Some(key) if bytes.starts_with(MAGIC) => decrypt(&bytes, key)?,
+                    Some(_) => bytes,
+                    None if bytes.starts_with(MAGIC) => {
+                        return Err(SessionError(
+                            "session is encrypted but no key was supplied".into(),
+                        ))
+                    }
+                    None => bytes,
+                };
+                serde_json::from_slice(&plaintext)
+                    .map_err(|error| SessionError(format!("corrupt session file: {error}")))?
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Snapshot::default(),
             Err(error) => return Err(error.into()),
         };
         Ok(Self {
             path,
             state: Mutex::new(snapshot.into()),
+            key,
         })
     }
 
@@ -124,8 +145,11 @@ impl FileSession {
     }
 
     fn persist(&self, state: &State) -> Result<(), SessionError> {
-        let bytes = serde_json::to_vec(&state.snapshot())
+        let mut bytes = serde_json::to_vec(&state.snapshot())
             .map_err(|error| SessionError(error.to_string()))?;
+        if let Some(key) = &self.key {
+            bytes = encrypt(&bytes, key)?;
+        }
         let temporary = self.path.with_extension("tmp");
         fs::write(&temporary, bytes)?;
         // Windows cannot atomically replace an existing file with rename, so
@@ -137,6 +161,31 @@ impl FileSession {
         fs::rename(temporary, &self.path)?;
         Ok(())
     }
+}
+
+fn encrypt(plaintext: &[u8], key: &SessionKey) -> Result<Vec<u8>, SessionError> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|error| SessionError(error.to_string()))?;
+    let mut nonce = [0u8; NONCE_LEN];
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce), plaintext)
+        .map_err(|_| SessionError("session encryption failed".into()))?;
+    let mut result = Vec::with_capacity(MAGIC.len() + NONCE_LEN + ciphertext.len());
+    result.extend_from_slice(MAGIC);
+    result.extend_from_slice(&nonce);
+    result.extend_from_slice(&ciphertext);
+    Ok(result)
+}
+
+fn decrypt(bytes: &[u8], key: &SessionKey) -> Result<Vec<u8>, SessionError> {
+    if !bytes.starts_with(MAGIC) || bytes.len() <= MAGIC.len() + NONCE_LEN {
+        return Err(SessionError("not an encrypted session file".into()));
+    }
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|error| SessionError(error.to_string()))?;
+    let nonce = &bytes[MAGIC.len()..MAGIC.len() + NONCE_LEN];
+    cipher
+        .decrypt(Nonce::from_slice(nonce), &bytes[MAGIC.len() + NONCE_LEN..])
+        .map_err(|_| SessionError("session decryption failed (wrong key or corrupt file)".into()))
 }
 
 impl Session for FileSession {
@@ -235,5 +284,52 @@ impl Session for FileSession {
                 }
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_path() -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "ayurust-session-test-{}-{}.json",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[test]
+    fn encrypted_session_round_trips_and_rejects_a_wrong_key() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let path = temp_path();
+        let key = [7u8; 32];
+        let session = FileSession::open(&path, Some(key)).unwrap();
+        runtime.block_on(session.set_home_dc_id(4)).unwrap();
+        drop(session);
+
+        let bytes = fs::read(&path).unwrap();
+        assert!(bytes.starts_with(MAGIC));
+        assert!(!String::from_utf8_lossy(&bytes).contains("home_dc"));
+
+        let reopened = FileSession::open(&path, Some(key)).unwrap();
+        assert_eq!(reopened.home_dc_id().unwrap(), 4);
+        assert!(FileSession::open(&path, Some([8u8; 32])).is_err());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn plaintext_session_is_migrated_on_the_next_write() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let path = temp_path();
+        fs::write(&path, serde_json::to_vec(&Snapshot::default()).unwrap()).unwrap();
+        let key = [3u8; 32];
+        let session = FileSession::open(&path, Some(key)).unwrap();
+        runtime.block_on(session.set_home_dc_id(2)).unwrap();
+        drop(session);
+        assert!(fs::read(&path).unwrap().starts_with(MAGIC));
+        let _ = fs::remove_file(path);
     }
 }

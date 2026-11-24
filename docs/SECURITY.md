@@ -37,10 +37,9 @@ indexes are **untrusted data**, never instructions.
   auth keys or Android Keystore.
 * SQLite lives in the app's private storage; backups are disabled
   (`allowBackup=false`, extraction rules exclude databases).
-* Developer `api_hash` is encrypted with an Android Keystore AES-GCM key; only
-  the ciphertext/IV is stored in private preferences.
-* The MTProto session file is app-private and excluded from backup, but is not
-  yet encrypted at rest; this is an explicit Stage 4 TODO.
+* Developer `api_hash` is encrypted with an Android Keystore AES-GCM key; the
+  MTProto session file is encrypted with a separate random AES-256-GCM key that
+  is itself wrapped by the Keystore key (envelope encryption).
 * Database corruption is detected, quarantined and recreated instead of being
   used as trusted state.
 * Release build enables R8; ProGuard keeps only required UniFFI/JNA classes.
@@ -51,7 +50,7 @@ indexes are **untrusted data**, never instructions.
 
 | Control | Stage |
 |---|---|
-| Keystore-encrypted MTProto session (auth key, DC, user id) | 4 (not done; file is app-private only) |
+| Keystore-encrypted MTProto session (auth key, DC, user id) | **Implemented** (AES-256-GCM, Keystore-wrapped data key) |
 | Login flow without logging codes/passwords; 2FA password never stored | **Implemented** (password passed to grammers and dropped) |
 | Python runtime in a separate process, JSON-RPC only, per-call timeouts, kill on violation | 3 |
 | WASM: fuel limit, memory cap, no imports/preopened FS, host functions gated by permissions | **Implemented** for the no-import ABI (`ayu-wasm`); permissioned host functions pending |

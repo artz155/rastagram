@@ -25,12 +25,12 @@ Disable `grammers-session/sqlite-storage` and implement `FileSession` in
 ## Consequences
 
 Positive: one SQLite implementation in the binary, no symbol collision, no
-libsql cross-compilation, easy to inspect and later encrypt.
+libsql cross-compilation, and the file is AES-256-GCM encrypted with a
+Keystore-wrapped data key.
 
 Negative: JSON is larger than SQLite and rewrites the whole state on each
-mutation; it also contains auth keys in plaintext until the encryption task is
-done. A custom binary format or SQLCipher can replace the file without changing
-the `Session` trait surface.
+mutation. A custom binary format can replace the file without changing the
+`Session` trait surface.
 
 ## Alternatives rejected
 

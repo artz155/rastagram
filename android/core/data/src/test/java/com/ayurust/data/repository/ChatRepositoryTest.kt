@@ -75,6 +75,7 @@ class ChatRepositoryTest {
             sessionPath: String,
             apiId: Int,
             apiHash: String,
+            sessionKey: ByteArray,
         ): TelegramAuthState = TelegramAuthState()
         override suspend fun telegramState(): TelegramAuthState = TelegramAuthState()
         override suspend fun telegramIsAuthorized(): TelegramAuthState = TelegramAuthState()

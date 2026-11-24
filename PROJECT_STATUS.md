@@ -18,7 +18,7 @@ history fetch and text send.**
   * SQLite schema v1 with WAL, keyset pagination, denormalised dialog rows,
     settings, plugin KV, additive migrations;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 97 tests pass; clippy `-D warnings` clean.
+  * 99 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`, `:benchmark`;
   * Compose chat list (search, archive switch, skeleton, empty state), chat
@@ -34,7 +34,8 @@ history fetch and text send.**
   * phone → code → 2FA login FSM, dialog + last-message sync, history fetch and
     text send through one UniFFI surface;
   * Compose login gate; API id/hash encrypted with an Android Keystore AES-GCM
-    key; session lives in app-private `filesDir`.
+    key; the MTProto session file is encrypted with a Keystore-wrapped
+    AES-256-GCM data key and lives in app-private `filesDir`.
   * Verified by host compilation, 4 FSM tests and APK build. **No live account
     has been exercised yet** (no credentials/device in this environment).
 * **Plugin engine foundation**: `.ayup` inspection with ZIP/path/size limits,

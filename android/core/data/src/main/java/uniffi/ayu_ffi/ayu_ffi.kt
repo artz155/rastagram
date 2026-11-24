@@ -344,7 +344,7 @@ internal inline fun<T, reified E: Throwable> uniffiTraitInterfaceCallWithError(
         }
     }
 }
-// Initial value and increment amount for handles.
+// Initial value and increment amount for handles. 
 // These ensure that Kotlin-generated handles always have the lowest bit set
 private const val UNIFFI_HANDLEMAP_INITIAL = 1.toLong()
 private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
@@ -354,7 +354,7 @@ private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
 // This is used pass an opaque 64-bit handle representing a foreign object to the Rust code.
 internal class UniffiHandleMap<T: Any> {
     private val map = ConcurrentHashMap<Long, T>()
-    // Start
+    // Start 
     private val counter = java.util.concurrent.atomic.AtomicLong(UNIFFI_HANDLEMAP_INITIAL)
 
     val size: Int
@@ -758,114 +758,114 @@ internal object IntegrityCheckingUniffiLib {
     external fun ffi_ayu_ffi_uniffi_contract_version(
     ): Int
 
-
+        
 }
 
 internal object UniffiLib {
-
+    
     // The Cleaner for the whole library
     internal val CLEANER: UniffiCleaner by lazy {
         UniffiCleaner.create()
     }
-
+    
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "ayu_ffi"))
-
+        
     }
 
     internal fun ensureInitialized() = Unit
-    external fun uniffi_ayu_ffi_fn_clone_ayucore(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_clone_ayucore(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
-    external fun uniffi_ayu_ffi_fn_free_ayucore(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_free_ayucore(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_ayu_ffi_fn_constructor_ayucore_open(`dbPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_constructor_ayucore_open(`dbPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
-    external fun uniffi_ayu_ffi_fn_method_ayucore_chat(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_chat(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_clear_ghost_audit(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_clear_ghost_audit(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_ayu_ffi_fn_method_ayucore_core_version(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_core_version(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_delete_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_delete_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_ayu_ffi_fn_method_ayucore_get_setting(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_get_setting(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_ghost_audit(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_ghost_audit(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_ghost_decide(`ptr`: Long,`action`: RustBuffer.ByValue,`nowUnixMs`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_ghost_decide(`ptr`: Long,`action`: RustBuffer.ByValue,`nowUnixMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_ghost_settings(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_ghost_settings(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_insert_message(`ptr`: Long,`message`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_insert_message(`ptr`: Long,`message`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_ayu_ffi_fn_method_ayucore_lifecycle_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_lifecycle_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_list_dialogs(`ptr`: Long,`archived`: Byte,`offset`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_list_dialogs(`ptr`: Long,`archived`: Byte,`offset`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_load_messages(`ptr`: Long,`chatId`: Long,`beforeId`: RustBuffer.ByValue,`limit`: Short,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_load_messages(`ptr`: Long,`chatId`: Long,`beforeId`: RustBuffer.ByValue,`limit`: Short,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_maintenance(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_maintenance(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_ayu_ffi_fn_method_ayucore_mark_locally_read(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_mark_locally_read(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_ayu_ffi_fn_method_ayucore_message_count(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_message_count(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
-    external fun uniffi_ayu_ffi_fn_method_ayucore_on_hidden(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_on_hidden(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_on_network_lost(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_on_network_lost(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_on_network_restored(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_on_network_restored(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_on_terminate(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_on_terminate(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_on_visible(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_on_visible(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_quick_check(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_quick_check(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_ayu_ffi_fn_method_ayucore_record_incoming(`ptr`: Long,`message`: RustBuffer.ByValue,`incrementUnread`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_record_incoming(`ptr`: Long,`message`: RustBuffer.ByValue,`incrementUnread`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_ayu_ffi_fn_method_ayucore_set_pinned(`ptr`: Long,`chatId`: Long,`pinned`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_set_pinned(`ptr`: Long,`chatId`: Long,`pinned`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_ayu_ffi_fn_method_ayucore_set_setting(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`nowUnixMs`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_set_setting(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`nowUnixMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_ayu_ffi_fn_method_ayucore_set_unread(`ptr`: Long,`chatId`: Long,`unread`: Int,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_set_unread(`ptr`: Long,`chatId`: Long,`unread`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_ayu_ffi_fn_method_ayucore_stats(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_stats(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_history(`ptr`: Long,`chatId`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_history(`ptr`: Long,`chatId`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_is_authorized(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_is_authorized(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_logout(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_logout(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_open(`ptr`: Long,`sessionPath`: RustBuffer.ByValue,`apiId`: Int,`apiHash`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_open(`ptr`: Long,`sessionPath`: RustBuffer.ByValue,`apiId`: Int,`apiHash`: RustBuffer.ByValue,`sessionKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_code(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_code(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_password(`ptr`: Long,`password`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_password(`ptr`: Long,`password`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_sync_dialogs(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_sync_dialogs(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
-    external fun uniffi_ayu_ffi_fn_method_ayucore_tick(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_tick(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_update_ghost_settings(`ptr`: Long,`patch`: RustBuffer.ByValue,`nowUnixMs`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_update_ghost_settings(`ptr`: Long,`patch`: RustBuffer.ByValue,`nowUnixMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_upsert_chat(`ptr`: Long,`chat`: RustBuffer.ByValue,`updatedAt`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_ayu_ffi_fn_method_ayucore_upsert_chat(`ptr`: Long,`chat`: RustBuffer.ByValue,`updatedAt`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun ffi_ayu_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun ffi_ayu_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun ffi_ayu_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun ffi_ayu_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_ayu_ffi_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -873,7 +873,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_u8(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun ffi_ayu_ffi_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -881,7 +881,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_i8(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun ffi_ayu_ffi_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -889,7 +889,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_u16(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun ffi_ayu_ffi_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -897,7 +897,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_i16(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Short
     external fun ffi_ayu_ffi_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -905,7 +905,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_u32(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun ffi_ayu_ffi_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -913,7 +913,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_i32(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun ffi_ayu_ffi_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -921,7 +921,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_u64(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun ffi_ayu_ffi_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -929,7 +929,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_i64(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun ffi_ayu_ffi_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -937,7 +937,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_f32(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Float
     external fun ffi_ayu_ffi_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -945,7 +945,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_f64(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Double
     external fun ffi_ayu_ffi_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -953,7 +953,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_rust_buffer(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_ayu_ffi_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -961,10 +961,10 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_ayu_ffi_rust_future_free_void(`handle`: Long,
     ): Unit
-    external fun ffi_ayu_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_ayu_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
 
-
+        
 }
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
@@ -1065,7 +1065,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_logout() and 0xFFFF) != 60295) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_open() and 0xFFFF) != 47174) {
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_open() and 0xFFFF) != 42874) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code() and 0xFFFF) != 5881) {
@@ -1173,7 +1173,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
         }
     }
 
-/**
+/** 
  * Placeholder object used to signal that we're constructing an interface with a FFI handle.
  *
  * This is the first argument for interface constructors that input a raw handle. It exists is that
@@ -1184,7 +1184,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
  * */
 object UniffiWithHandle
 
-/**
+/** 
  * Used to instantiate an interface without an actual pointer, for fakes in tests, mostly.
  *
  * @suppress
@@ -1431,6 +1431,25 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
     }
 }
 
+/**
+ * @suppress
+ */
+public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
+    override fun read(buf: ByteBuffer): ByteArray {
+        val len = buf.getInt()
+        val byteArr = ByteArray(len)
+        buf.get(byteArr)
+        return byteArr
+    }
+    override fun allocationSize(value: ByteArray): ULong {
+        return 4UL + value.size.toULong()
+    }
+    override fun write(value: ByteArray, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        buf.put(value)
+    }
+}
+
 
 // This template implements a class for working with a Rust struct via a handle
 // to the live Rust struct on the other side of the FFI.
@@ -1533,120 +1552,120 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
  * I/O in this crate).
  */
 public interface AyuCoreInterface {
-
+    
     fun `chat`(`chatId`: kotlin.Long): FfiChat?
-
+    
     fun `clearGhostAudit`()
-
+    
     fun `coreVersion`(): kotlin.String
-
+    
     fun `deleteMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long): kotlin.Boolean
-
+    
     fun `getSetting`(`key`: kotlin.String): kotlin.String?
-
+    
     fun `ghostAudit`(`limit`: kotlin.UInt): List<FfiGhostAuditEntry>
-
+    
     /**
      * Called by the network layer before sending a status-bearing request.
      * Returns the decision and records it in the bounded audit ring.
      */
     fun `ghostDecide`(`action`: FfiGhostAction, `nowUnixMs`: kotlin.Long): FfiGhostDecision
-
+    
     fun `ghostSettings`(): FfiGhostSettings
-
+    
     fun `insertMessage`(`message`: FfiMessage): kotlin.Boolean
-
+    
     /**
      * All lifecycle methods take monotonic elapsed milliseconds from Kotlin
      * (`SystemClock.elapsedRealtime()`), so the core needs no clock.
      */
     fun `lifecycleState`(): FfiLifecycleState
-
+    
     fun `listDialogs`(`archived`: kotlin.Boolean, `offset`: kotlin.UInt, `limit`: kotlin.UInt): List<FfiChat>
-
+    
     fun `loadMessages`(`chatId`: kotlin.Long, `beforeId`: kotlin.Long?, `limit`: kotlin.UShort): FfiMessagePage
-
+    
     /**
      * Called only when the app is idle; never from the startup path.
      */
     fun `maintenance`()
-
+    
     fun `markLocallyRead`(`chatId`: kotlin.Long): kotlin.Boolean
-
+    
     fun `messageCount`(`chatId`: kotlin.Long): kotlin.Long
-
+    
     fun `onHidden`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
-
+    
     fun `onNetworkLost`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
-
+    
     fun `onNetworkRestored`(): List<FfiLifecycleEffect>
-
+    
     fun `onTerminate`(): List<FfiLifecycleEffect>
-
+    
     fun `onVisible`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
-
+    
     fun `quickCheck`(): kotlin.Boolean
-
+    
     fun `recordIncoming`(`message`: FfiMessage, `incrementUnread`: kotlin.Boolean): kotlin.Boolean
-
+    
     fun `setPinned`(`chatId`: kotlin.Long, `pinned`: kotlin.Boolean): kotlin.Boolean
-
+    
     fun `setSetting`(`key`: kotlin.String, `value`: kotlin.String, `nowUnixMs`: kotlin.Long)
-
+    
     fun `setUnread`(`chatId`: kotlin.Long, `unread`: kotlin.UInt): kotlin.Boolean
-
+    
     fun `stats`(): FfiStoreStats
-
+    
     /**
      * Loads one page of server history into the local cache and returns it.
      * The next page is requested with the same keyset rule as the UI.
      */
     fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt): List<FfiMessage>
-
+    
     /**
      * Verifies the stored session against Telegram. This is the first network
      * request; call it from IO, never from composition.
      */
     fun `telegramIsAuthorized`(): FfiTelegramState
-
+    
     fun `telegramLogout`(): FfiTelegramState
-
+    
     /**
      * Opens the MTProto session file without touching the network. The first
      * network call happens when the UI asks whether the session is authorized
      * or requests a login code. Safe to call again with new credentials: the
      * previous session is dropped and the new one takes over.
      */
-    fun `telegramOpen`(`sessionPath`: kotlin.String, `apiId`: kotlin.UInt, `apiHash`: kotlin.String): FfiTelegramState
-
+    fun `telegramOpen`(`sessionPath`: kotlin.String, `apiId`: kotlin.UInt, `apiHash`: kotlin.String, `sessionKey`: kotlin.ByteArray): FfiTelegramState
+    
     fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState
-
+    
     fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String): FfiMessage
-
+    
     fun `telegramState`(): FfiTelegramState
-
+    
     fun `telegramSubmitCode`(`code`: kotlin.String): FfiTelegramState
-
+    
     fun `telegramSubmitPassword`(`password`: kotlin.String): FfiTelegramState
-
+    
     /**
      * Pulls dialogs and their last messages into SQLite. Returns the number of
      * dialogs applied. Unread counts come from the server; local optimistic
      * state is overwritten on purpose during a full sync.
      */
     fun `telegramSyncDialogs`(`limit`: kotlin.UInt): kotlin.UInt
-
+    
     fun `tick`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
-
+    
     /**
      * Persists only the fields present in the patch and updates the policy in
      * one transaction. Disabling a feature never leaves a background job
      * running: handlers are registered from the policy at call sites.
      */
     fun `updateGhostSettings`(`patch`: FfiGhostSettingsPatch, `nowUnixMs`: kotlin.Long): FfiGhostSettings
-
+    
     fun `upsertChat`(`chat`: FfiChat, `updatedAt`: kotlin.Long)
-
+    
     companion object
 }
 
@@ -1756,23 +1775,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         }
     }
 
-
+    
     @Throws(AyuException::class)override fun `chat`(`chatId`: kotlin.Long): FfiChat? {
             return FfiConverterOptionalTypeFfiChat.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_chat(
         it,
-
+        
         FfiConverterLong.lower(`chatId`),_status)
 }
     }
     )
     }
-
+    
 
     override fun `clearGhostAudit`()
-        =
+        = 
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_clear_ghost_audit(
@@ -1780,8 +1799,8 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         _status)
 }
     }
-
-
+    
+    
 
     override fun `coreVersion`(): kotlin.String {
             return FfiConverterString.lift(
@@ -1794,38 +1813,38 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `deleteMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_delete_message(
         it,
-
+        
         FfiConverterLong.lower(`chatId`),
         FfiConverterLong.lower(`messageId`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `getSetting`(`key`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_get_setting(
         it,
-
+        
         FfiConverterString.lower(`key`),_status)
 }
     }
     )
     }
-
+    
 
     override fun `ghostAudit`(`limit`: kotlin.UInt): List<FfiGhostAuditEntry> {
             return FfiConverterSequenceTypeFfiGhostAuditEntry.lift(
@@ -1833,15 +1852,15 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_ghost_audit(
         it,
-
+        
         FfiConverterUInt.lower(`limit`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     /**
      * Called by the network layer before sending a status-bearing request.
      * Returns the decision and records it in the bounded audit ring.
@@ -1851,14 +1870,14 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_ghost_decide(
         it,
-
+        
         FfiConverterTypeFfiGhostAction.lower(`action`),
         FfiConverterLong.lower(`nowUnixMs`),_status)
 }
     }
     )
     }
-
+    
 
     override fun `ghostSettings`(): FfiGhostSettings {
             return FfiConverterTypeFfiGhostSettings.lift(
@@ -1871,24 +1890,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `insertMessage`(`message`: FfiMessage): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_insert_message(
         it,
-
+        
         FfiConverterTypeFfiMessage.lower(`message`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     /**
      * All lifecycle methods take monotonic elapsed milliseconds from Kotlin
      * (`SystemClock.elapsedRealtime()`), so the core needs no clock.
@@ -1903,16 +1922,16 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `listDialogs`(`archived`: kotlin.Boolean, `offset`: kotlin.UInt, `limit`: kotlin.UInt): List<FfiChat> {
             return FfiConverterSequenceTypeFfiChat.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_list_dialogs(
         it,
-
+        
         FfiConverterBoolean.lower(`archived`),
         FfiConverterUInt.lower(`offset`),
         FfiConverterUInt.lower(`limit`),_status)
@@ -1920,16 +1939,16 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `loadMessages`(`chatId`: kotlin.Long, `beforeId`: kotlin.Long?, `limit`: kotlin.UShort): FfiMessagePage {
             return FfiConverterTypeFfiMessagePage.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_load_messages(
         it,
-
+        
         FfiConverterLong.lower(`chatId`),
         FfiConverterOptionalLong.lower(`beforeId`),
         FfiConverterUShort.lower(`limit`),_status)
@@ -1937,14 +1956,14 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     /**
      * Called only when the app is idle; never from the startup path.
      */
     @Throws(AyuException::class)override fun `maintenance`()
-        =
+        = 
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_maintenance(
@@ -1952,38 +1971,38 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         _status)
 }
     }
+    
+    
 
-
-
-
+    
     @Throws(AyuException::class)override fun `markLocallyRead`(`chatId`: kotlin.Long): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_mark_locally_read(
         it,
-
+        
         FfiConverterLong.lower(`chatId`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `messageCount`(`chatId`: kotlin.Long): kotlin.Long {
             return FfiConverterLong.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_message_count(
         it,
-
+        
         FfiConverterLong.lower(`chatId`),_status)
 }
     }
     )
     }
-
+    
 
     override fun `onHidden`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect> {
             return FfiConverterSequenceTypeFfiLifecycleEffect.lift(
@@ -1991,13 +2010,13 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_on_hidden(
         it,
-
+        
         FfiConverterULong.lower(`nowMs`),_status)
 }
     }
     )
     }
-
+    
 
     override fun `onNetworkLost`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect> {
             return FfiConverterSequenceTypeFfiLifecycleEffect.lift(
@@ -2005,13 +2024,13 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_on_network_lost(
         it,
-
+        
         FfiConverterULong.lower(`nowMs`),_status)
 }
     }
     )
     }
-
+    
 
     override fun `onNetworkRestored`(): List<FfiLifecycleEffect> {
             return FfiConverterSequenceTypeFfiLifecycleEffect.lift(
@@ -2024,7 +2043,7 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
-
+    
 
     override fun `onTerminate`(): List<FfiLifecycleEffect> {
             return FfiConverterSequenceTypeFfiLifecycleEffect.lift(
@@ -2037,7 +2056,7 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
-
+    
 
     override fun `onVisible`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect> {
             return FfiConverterSequenceTypeFfiLifecycleEffect.lift(
@@ -2045,15 +2064,15 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_on_visible(
         it,
-
+        
         FfiConverterULong.lower(`nowMs`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `quickCheck`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -2065,73 +2084,73 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `recordIncoming`(`message`: FfiMessage, `incrementUnread`: kotlin.Boolean): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_record_incoming(
         it,
-
+        
         FfiConverterTypeFfiMessage.lower(`message`),
         FfiConverterBoolean.lower(`incrementUnread`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `setPinned`(`chatId`: kotlin.Long, `pinned`: kotlin.Boolean): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_set_pinned(
         it,
-
+        
         FfiConverterLong.lower(`chatId`),
         FfiConverterBoolean.lower(`pinned`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `setSetting`(`key`: kotlin.String, `value`: kotlin.String, `nowUnixMs`: kotlin.Long)
-        =
+        = 
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_set_setting(
         it,
-
+        
         FfiConverterString.lower(`key`),
         FfiConverterString.lower(`value`),
         FfiConverterLong.lower(`nowUnixMs`),_status)
 }
     }
+    
+    
 
-
-
-
+    
     @Throws(AyuException::class)override fun `setUnread`(`chatId`: kotlin.Long, `unread`: kotlin.UInt): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_set_unread(
         it,
-
+        
         FfiConverterLong.lower(`chatId`),
         FfiConverterUInt.lower(`unread`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `stats`(): FfiStoreStats {
             return FfiConverterTypeFfiStoreStats.lift(
     callWithHandle {
@@ -2143,9 +2162,9 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     /**
      * Loads one page of server history into the local cache and returns it.
      * The next page is requested with the same keyset rule as the UI.
@@ -2156,16 +2175,16 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_history(
         it,
-
+        
         FfiConverterLong.lower(`chatId`),
         FfiConverterUInt.lower(`limit`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     /**
      * Verifies the stored session against Telegram. This is the first network
      * request; call it from IO, never from composition.
@@ -2181,9 +2200,9 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `telegramLogout`(): FfiTelegramState {
             return FfiConverterTypeFfiTelegramState.lift(
     callWithHandle {
@@ -2195,61 +2214,62 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     /**
      * Opens the MTProto session file without touching the network. The first
      * network call happens when the UI asks whether the session is authorized
      * or requests a login code. Safe to call again with new credentials: the
      * previous session is dropped and the new one takes over.
      */
-    @Throws(AyuException::class)override fun `telegramOpen`(`sessionPath`: kotlin.String, `apiId`: kotlin.UInt, `apiHash`: kotlin.String): FfiTelegramState {
+    @Throws(AyuException::class)override fun `telegramOpen`(`sessionPath`: kotlin.String, `apiId`: kotlin.UInt, `apiHash`: kotlin.String, `sessionKey`: kotlin.ByteArray): FfiTelegramState {
             return FfiConverterTypeFfiTelegramState.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_open(
         it,
-
+        
         FfiConverterString.lower(`sessionPath`),
         FfiConverterUInt.lower(`apiId`),
-        FfiConverterString.lower(`apiHash`),_status)
+        FfiConverterString.lower(`apiHash`),
+        FfiConverterByteArray.lower(`sessionKey`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState {
             return FfiConverterTypeFfiTelegramState.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(
         it,
-
+        
         FfiConverterString.lower(`phone`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String): FfiMessage {
             return FfiConverterTypeFfiMessage.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(
         it,
-
+        
         FfiConverterLong.lower(`chatId`),
         FfiConverterString.lower(`text`),_status)
 }
     }
     )
     }
-
+    
 
     override fun `telegramState`(): FfiTelegramState {
             return FfiConverterTypeFfiTelegramState.lift(
@@ -2262,39 +2282,39 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `telegramSubmitCode`(`code`: kotlin.String): FfiTelegramState {
             return FfiConverterTypeFfiTelegramState.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_code(
         it,
-
+        
         FfiConverterString.lower(`code`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `telegramSubmitPassword`(`password`: kotlin.String): FfiTelegramState {
             return FfiConverterTypeFfiTelegramState.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_password(
         it,
-
+        
         FfiConverterString.lower(`password`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     /**
      * Pulls dialogs and their last messages into SQLite. Returns the number of
      * dialogs applied. Unread counts come from the server; local optimistic
@@ -2306,13 +2326,13 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_sync_dialogs(
         it,
-
+        
         FfiConverterUInt.lower(`limit`),_status)
 }
     }
     )
     }
-
+    
 
     override fun `tick`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect> {
             return FfiConverterSequenceTypeFfiLifecycleEffect.lift(
@@ -2320,15 +2340,15 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_tick(
         it,
-
+        
         FfiConverterULong.lower(`nowMs`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     /**
      * Persists only the fields present in the patch and updates the policy in
      * one transaction. Disabling a feature never leaves a background job
@@ -2340,38 +2360,38 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_update_ghost_settings(
         it,
-
+        
         FfiConverterTypeFfiGhostSettingsPatch.lower(`patch`),
         FfiConverterLong.lower(`nowUnixMs`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(AyuException::class)override fun `upsertChat`(`chat`: FfiChat, `updatedAt`: kotlin.Long)
-        =
+        = 
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_upsert_chat(
         it,
-
+        
         FfiConverterTypeFfiChat.lower(`chat`),
         FfiConverterLong.lower(`updatedAt`),_status)
 }
     }
+    
+    
+
+    
+
+    
 
 
-
-
-
-
-
-
-
+    
     companion object {
-
+        
     /**
      * Opens (or creates) the local database. Runs a schema migration when
      * needed. Must be called off the main thread.
@@ -2380,17 +2400,17 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
             return FfiConverterTypeAyuCore.lift(
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_constructor_ayucore_open(
-
-
+    
+        
         FfiConverterString.lower(`dbPath`),_status)
 }
     )
     }
+    
 
-
-
+        
     }
-
+    
 }
 
 
@@ -2421,33 +2441,33 @@ public object FfiConverterTypeAyuCore: FfiConverter<AyuCore, Long> {
 
 data class FfiChat (
     var `id`: kotlin.Long
-    ,
+    , 
     var `kind`: FfiChatKind
-    ,
+    , 
     var `title`: kotlin.String
-    ,
+    , 
     var `lastMessagePreview`: kotlin.String
-    ,
+    , 
     var `lastMessageTs`: kotlin.Long
-    ,
+    , 
     var `lastMessageId`: kotlin.Long
-    ,
+    , 
     var `unreadCount`: kotlin.UInt
-    ,
+    , 
     var `pinned`: kotlin.Boolean
-    ,
+    , 
     var `muted`: kotlin.Boolean
-    ,
+    , 
     var `archived`: kotlin.Boolean
-    ,
+    , 
     var `avatarColor`: kotlin.UInt
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -2504,19 +2524,19 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
 
 data class FfiGhostAuditEntry (
     var `atUnixMs`: kotlin.Long
-    ,
+    , 
     var `method`: kotlin.String
-    ,
+    , 
     var `suppressed`: kotlin.Boolean
-    ,
+    , 
     var `reason`: kotlin.String?
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -2552,19 +2572,19 @@ public object FfiConverterTypeFfiGhostAuditEntry: FfiConverterRustBuffer<FfiGhos
 
 data class FfiGhostSettings (
     var `hideOnlineStatus`: kotlin.Boolean
-    ,
+    , 
     var `hideTyping`: kotlin.Boolean
-    ,
+    , 
     var `hideReadReceipts`: kotlin.Boolean
-    ,
+    , 
     var `hideStoryViews`: kotlin.Boolean
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -2600,19 +2620,19 @@ public object FfiConverterTypeFfiGhostSettings: FfiConverterRustBuffer<FfiGhostS
 
 data class FfiGhostSettingsPatch (
     var `hideOnlineStatus`: kotlin.Boolean?
-    ,
+    , 
     var `hideTyping`: kotlin.Boolean?
-    ,
+    , 
     var `hideReadReceipts`: kotlin.Boolean?
-    ,
+    , 
     var `hideStoryViews`: kotlin.Boolean?
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -2648,19 +2668,19 @@ public object FfiConverterTypeFfiGhostSettingsPatch: FfiConverterRustBuffer<FfiG
 
 data class FfiMedia (
     var `id`: kotlin.String
-    ,
+    , 
     var `kind`: FfiMediaKind
-    ,
+    , 
     var `sizeBytes`: kotlin.ULong
-    ,
+    , 
     var `mimeType`: kotlin.String
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -2696,29 +2716,29 @@ public object FfiConverterTypeFfiMedia: FfiConverterRustBuffer<FfiMedia> {
 
 data class FfiMessage (
     var `id`: kotlin.Long
-    ,
+    , 
     var `chatId`: kotlin.Long
-    ,
+    , 
     var `senderId`: kotlin.Long?
-    ,
+    , 
     var `sentAt`: kotlin.Long
-    ,
+    , 
     var `text`: kotlin.String
-    ,
+    , 
     var `outgoing`: kotlin.Boolean
-    ,
+    , 
     var `status`: FfiMessageStatus
-    ,
+    , 
     var `replyTo`: kotlin.Long?
-    ,
+    , 
     var `media`: FfiMedia?
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -2769,17 +2789,17 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
 
 data class FfiMessagePage (
     var `messages`: List<FfiMessage>
-    ,
+    , 
     var `nextBeforeId`: kotlin.Long?
-    ,
+    , 
     var `reachedStart`: kotlin.Boolean
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -2812,21 +2832,21 @@ public object FfiConverterTypeFfiMessagePage: FfiConverterRustBuffer<FfiMessageP
 
 data class FfiStoreStats (
     var `schemaVersion`: kotlin.Long
-    ,
+    , 
     var `chats`: kotlin.Long
-    ,
+    , 
     var `messages`: kotlin.Long
-    ,
+    , 
     var `databaseBytes`: kotlin.Long
-    ,
+    , 
     var `settings`: kotlin.Long
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -2865,21 +2885,21 @@ public object FfiConverterTypeFfiStoreStats: FfiConverterRustBuffer<FfiStoreStat
 
 data class FfiTelegramState (
     var `step`: FfiLoginStep
-    ,
+    , 
     var `authorized`: kotlin.Boolean
-    ,
+    , 
     var `me`: kotlin.String?
-    ,
+    , 
     var `phone`: kotlin.String?
-    ,
+    , 
     var `passwordHint`: kotlin.String?
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -2919,40 +2939,40 @@ public object FfiConverterTypeFfiTelegramState: FfiConverterRustBuffer<FfiTelegr
 
 
 sealed class AyuException: kotlin.Exception() {
-
+    
     class Storage(
-
+        
         val v1: kotlin.String
         ) : AyuException() {
         override val message
             get() = "v1=${ v1 }"
     }
-
+    
     class InvalidArgument(
-
+        
         val v1: kotlin.String
         ) : AyuException() {
         override val message
             get() = "v1=${ v1 }"
     }
-
+    
     class Network(
-
+        
         val v1: kotlin.String
         ) : AyuException() {
         override val message
             get() = "v1=${ v1 }"
     }
+    
 
-
-
+    
 
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<AyuException> {
         override fun lift(error_buf: RustBuffer.ByValue): AyuException = FfiConverterTypeAyuError.lift(error_buf)
     }
 
-
+    
 }
 
 /**
@@ -2960,7 +2980,7 @@ sealed class AyuException: kotlin.Exception() {
  */
 public object FfiConverterTypeAyuError : FfiConverterRustBuffer<AyuException> {
     override fun read(buf: ByteBuffer): AyuException {
-
+        
 
         return when(buf.getInt()) {
             1 -> AyuException.Storage(
@@ -3022,14 +3042,14 @@ public object FfiConverterTypeAyuError : FfiConverterRustBuffer<AyuException> {
 
 
 enum class FfiChatKind {
-
+    
     PRIVATE,
     GROUP,
     CHANNEL,
     SAVED_MESSAGES,
     SECRET;
 
-
+    
 
 
     companion object
@@ -3058,33 +3078,33 @@ public object FfiConverterTypeFfiChatKind: FfiConverterRustBuffer<FfiChatKind> {
 
 
 sealed class FfiGhostAction {
-
+    
     object ReadHistory : FfiGhostAction()
-
-
+    
+    
     object ReadMentions : FfiGhostAction()
-
-
+    
+    
     object SetTyping : FfiGhostAction()
-
-
+    
+    
     data class UpdateOnline(
         val `online`: kotlin.Boolean) : FfiGhostAction()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     object ReadStories : FfiGhostAction()
+    
+    
 
+    
 
-
-
-
-
-
+    
+    
 
 
     companion object
@@ -3173,24 +3193,24 @@ public object FfiConverterTypeFfiGhostAction : FfiConverterRustBuffer<FfiGhostAc
 
 
 sealed class FfiGhostDecision {
-
+    
     object Allow : FfiGhostDecision()
-
-
+    
+    
     data class Suppress(
         val `reason`: kotlin.String) : FfiGhostDecision()
-
+        
     {
-
+        
 
         companion object
     }
+    
 
+    
 
-
-
-
-
+    
+    
 
 
     companion object
@@ -3246,42 +3266,42 @@ public object FfiConverterTypeFfiGhostDecision : FfiConverterRustBuffer<FfiGhost
 
 
 sealed class FfiLifecycleEffect {
-
+    
     object ResumeSync : FfiLifecycleEffect()
-
-
+    
+    
     object PauseSync : FfiLifecycleEffect()
-
-
+    
+    
     object CancelBackgroundWork : FfiLifecycleEffect()
-
-
+    
+    
     object ReleaseCaches : FfiLifecycleEffect()
-
-
+    
+    
     object FlushPendingWrites : FfiLifecycleEffect()
-
-
+    
+    
     data class ScheduleReconnect(
         val `delayMs`: kotlin.ULong) : FfiLifecycleEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     object CancelReconnect : FfiLifecycleEffect()
-
-
+    
+    
     object CloseNetwork : FfiLifecycleEffect()
+    
+    
 
+    
 
-
-
-
-
-
+    
+    
 
 
     companion object
@@ -3404,14 +3424,14 @@ public object FfiConverterTypeFfiLifecycleEffect : FfiConverterRustBuffer<FfiLif
 
 
 enum class FfiLifecycleState {
-
+    
     FOREGROUND,
     BACKGROUND,
     IDLE,
     RECONNECTING,
     TERMINATED;
 
-
+    
 
 
     companion object
@@ -3441,13 +3461,13 @@ public object FfiConverterTypeFfiLifecycleState: FfiConverterRustBuffer<FfiLifec
 
 
 enum class FfiLoginStep {
-
+    
     IDLE,
     AWAITING_CODE,
     AWAITING_PASSWORD,
     AUTHORIZED;
 
-
+    
 
 
     companion object
@@ -3477,7 +3497,7 @@ public object FfiConverterTypeFfiLoginStep: FfiConverterRustBuffer<FfiLoginStep>
 
 
 enum class FfiMediaKind {
-
+    
     PHOTO,
     VIDEO,
     ANIMATION,
@@ -3486,7 +3506,7 @@ enum class FfiMediaKind {
     DOCUMENT,
     STICKER;
 
-
+    
 
 
     companion object
@@ -3516,13 +3536,13 @@ public object FfiConverterTypeFfiMediaKind: FfiConverterRustBuffer<FfiMediaKind>
 
 
 enum class FfiMessageStatus {
-
+    
     SENDING,
     SENT,
     READ,
     FAILED;
 
-
+    
 
 
     companion object
@@ -3819,3 +3839,4 @@ public object FfiConverterSequenceTypeFfiLifecycleEffect: FfiConverterRustBuffer
         }
     }
 }
+

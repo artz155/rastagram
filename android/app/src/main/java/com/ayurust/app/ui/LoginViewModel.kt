@@ -94,7 +94,7 @@ class LoginViewModel(
     }
 
     private fun restore(apiId: Int, apiHash: String) = launch {
-        repository.restore(apiId, apiHash).getOrThrow()
+        repository.restore(apiId, apiHash, secrets.sessionKey()).getOrThrow()
     }
 
     private fun launch(block: suspend () -> Unit) {

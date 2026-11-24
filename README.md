@@ -37,7 +37,7 @@ data path in production code.
    `api_hash`.
 2. Install the debug APK, enter both values on the login screen (the hash is
    encrypted with Android Keystore), then sign in with phone, code and the 2FA
-   password if enabled.
+   password if enabled. The session file is also encrypted at rest.
 3. Dialogs and their last messages are pulled into SQLite after login. The chat
    list and history screens then read only from the local core.
 
@@ -98,7 +98,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **97 tests passed** (core 35, storage 12, plugins 34, FFI 4, WASM 8, MTProto login 4).
+* `cargo test --workspace`: **99 tests passed** (core 35, storage 12, plugins 34, FFI 4, WASM 8, MTProto 6).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 * `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK в‰€ 27 MB
   (two ABIs, unstripped debug Rust), release APK в‰€ 6.5 MB unsigned. Both contain

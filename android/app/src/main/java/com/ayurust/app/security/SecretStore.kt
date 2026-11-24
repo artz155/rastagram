@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -47,19 +48,41 @@ class SecretStore(context: Context) {
     val hasCredentials: Boolean
         get() = apiId != null && apiHash != null
 
+    /**
+     * Returns the 32-byte key used by Rust to encrypt the MTProto session file.
+     * The key itself is wrapped by the Keystore key; the session file never
+     * contains it. Generated once and reused across launches.
+     */
+    fun sessionKey(): ByteArray {
+        preferences.getString(KEY_SESSION_KEY, null)?.let { stored ->
+            decryptBytes(stored)?.takeIf { it.size == SESSION_KEY_BYTES }?.let { return it }
+        }
+        val generated = ByteArray(SESSION_KEY_BYTES).also(SecureRandom()::nextBytes)
+        preferences.edit()
+            .putString(KEY_SESSION_KEY, encryptBytes(generated))
+            .apply()
+        return generated
+    }
+
     fun clear() {
         preferences.edit().clear().apply()
     }
 
-    private fun encrypt(value: String): String {
+    private fun encrypt(value: String): String =
+        encryptBytes(value.toByteArray(Charsets.UTF_8))
+
+    private fun encryptBytes(value: ByteArray): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val encrypted = cipher.doFinal(value)
         val packed = cipher.iv + encrypted
         return Base64.encodeToString(packed, Base64.NO_WRAP)
     }
 
-    private fun decrypt(value: String): String? {
+    private fun decrypt(value: String): String? =
+        decryptBytes(value)?.toString(Charsets.UTF_8)
+
+    private fun decryptBytes(value: String): ByteArray? {
         return try {
             val packed = Base64.decode(value, Base64.NO_WRAP)
             if (packed.size <= IV_BYTES) return null
@@ -67,10 +90,10 @@ class SecretStore(context: Context) {
             val ciphertext = packed.copyOfRange(IV_BYTES, packed.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, iv))
-            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+            cipher.doFinal(ciphertext)
         } catch (error: Throwable) {
-            Log.w(TAG, "Cannot decrypt api_hash; clearing credentials", error)
-            preferences.edit().remove(KEY_API_HASH).apply()
+            Log.w(TAG, "Cannot decrypt secret; clearing it", error)
+            preferences.edit().remove(KEY_API_HASH).remove(KEY_SESSION_KEY).apply()
             null
         }
     }
@@ -104,5 +127,7 @@ class SecretStore(context: Context) {
         const val PREFS = "ayu_secrets"
         const val KEY_API_ID = "api_id"
         const val KEY_API_HASH = "api_hash"
+        const val KEY_SESSION_KEY = "session_key"
+        const val SESSION_KEY_BYTES = 32
     }
 }

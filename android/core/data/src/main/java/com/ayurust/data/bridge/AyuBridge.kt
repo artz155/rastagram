@@ -56,7 +56,12 @@ interface AyuBridge {
     suspend fun onNetworkRestored(): List<LifecycleEffect>
     suspend fun onTerminate(): List<LifecycleEffect>
 
-    suspend fun telegramOpen(sessionPath: String, apiId: Int, apiHash: String): TelegramAuthState
+    suspend fun telegramOpen(
+        sessionPath: String,
+        apiId: Int,
+        apiHash: String,
+        sessionKey: ByteArray,
+    ): TelegramAuthState
     suspend fun telegramState(): TelegramAuthState
     suspend fun telegramIsAuthorized(): TelegramAuthState
     suspend fun telegramRequestCode(phone: String): TelegramAuthState
