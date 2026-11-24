@@ -130,6 +130,7 @@ fun ChatListScreen(
     onMarkRead: (Chat) -> Unit = {},
     onDeleteChat: (Chat) -> Unit = {},
     onStartChat: (String) -> Unit = {},
+    onOpenContacts: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -311,8 +312,16 @@ fun ChatListScreen(
                 ) { Text("Open") }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { newChatOpen = false }) {
-                    Text("Cancel")
+                Row {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            newChatOpen = false
+                            onOpenContacts()
+                        },
+                    ) { Text("Contacts") }
+                    androidx.compose.material3.TextButton(onClick = { newChatOpen = false }) {
+                        Text("Cancel")
+                    }
                 }
             },
         )

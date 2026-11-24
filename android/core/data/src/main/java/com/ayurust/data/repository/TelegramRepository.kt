@@ -209,6 +209,10 @@ class TelegramRepository(
             it.telegramUpdateProfile(firstName, lastName, about)
         }
 
+    suspend fun contacts(): Result<List<com.ayurust.data.model.Contact>> = callResult {
+        it.telegramContacts()
+    }
+
     suspend fun startChat(username: String): Result<com.ayurust.data.model.Chat> = callResult {
         it.telegramStartChat(username)
     }

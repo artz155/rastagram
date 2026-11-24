@@ -202,6 +202,13 @@ data class SelfProfile(
     val premium: Boolean = false,
 )
 
+data class Contact(
+    val userId: Long,
+    val name: String,
+    val username: String?,
+    val phone: String?,
+)
+
 data class Sticker(
     val id: Long,
     val emoji: String,

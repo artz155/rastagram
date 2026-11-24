@@ -124,6 +124,14 @@ pub struct FfiDeletedMessage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiContact {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSticker {
     pub id: i64,
     pub emoji: String,
@@ -1594,6 +1602,26 @@ impl AyuCore {
         let mut state = self.lock();
         state.store.insert_message(&message)?;
         Ok(message.into())
+    }
+
+    /// Saved contacts for the contacts screen.
+    pub fn telegram_contacts(&self) -> AyuResult<Vec<FfiContact>> {
+        let contacts = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.fetch_contacts()?
+        };
+        Ok(contacts
+            .into_iter()
+            .map(|contact| FfiContact {
+                user_id: contact.user_id,
+                name: contact.name,
+                username: contact.username,
+                phone: contact.phone,
+            })
+            .collect())
     }
 
     /// Resolves a username and registers a local chat row for it.

@@ -30,6 +30,8 @@ and the law allow it.
 | Notifications: foreground sync service, per-chat alerts, muted dialogs skipped | Implemented; Doze/on-device verification pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
 
+The full Telegram surface (what exists, what is partial, what is deliberately out of scope) is tracked in [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md).
+
 The UI deliberately shows an empty state instead of fake chats: there is no mock
 data path in production code.
 

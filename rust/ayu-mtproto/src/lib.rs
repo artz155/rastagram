@@ -187,6 +187,15 @@ struct StickerEntry {
     thumbs: Vec<grammers_client::media::PhotoSize>,
 }
 
+/// One saved contact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteContact {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+}
+
 /// A peer resolved from a public username.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedChat {
@@ -1013,6 +1022,53 @@ impl TelegramSession {
             .next()
             .and_then(|message| remote_message(&message))
             .ok_or_else(|| MtError::Session(format!("message {message_id} not found")))
+    }
+
+    /// Saved contacts with names, usernames and phone numbers.
+    pub fn fetch_contacts(&mut self) -> Result<Vec<RemoteContact>, MtError> {
+        use grammers_client::tl;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::contacts::GetContacts { hash: 0 }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let contacts = match response {
+            tl::enums::contacts::Contacts::Contacts(contacts) => contacts,
+            _ => return Ok(Vec::new()),
+        };
+        let saved: std::collections::HashSet<i64> = contacts
+            .contacts
+            .iter()
+            .map(|contact| match contact {
+                tl::enums::Contact::Contact(contact) => contact.user_id,
+            })
+            .collect();
+        let mut result = Vec::new();
+        for user in contacts.users {
+            let tl::enums::User::User(user) = user else {
+                continue;
+            };
+            if !saved.contains(&user.id) {
+                continue;
+            }
+            let first = user.first_name.clone().unwrap_or_default();
+            let last = user.last_name.clone().unwrap_or_default();
+            let name = format!("{first} {last}").trim().to_string();
+            result.push(RemoteContact {
+                user_id: user.id,
+                name: if name.is_empty() {
+                    format!("User {}", user.id)
+                } else {
+                    name
+                },
+                username: user.username.clone(),
+                phone: user.phone.clone(),
+            });
+        }
+        result.sort_by_key(|contact| contact.name.to_lowercase());
+        Ok(result)
     }
 
     /// Resolves `@username` to a peer that can be opened and written to.

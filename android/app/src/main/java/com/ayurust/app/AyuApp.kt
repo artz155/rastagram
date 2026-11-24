@@ -51,6 +51,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ayurust.app.ui.ContactsScreen
 import com.ayurust.app.ui.DeletedMessagesScreen
 import com.ayurust.app.ui.ChatInfoScreen
 import com.ayurust.app.ui.LoginScreen
@@ -78,6 +79,7 @@ private sealed interface Screen {
     data object Deleted : Screen
     data object Stories : Screen
     data class ChatInfo(val chatId: Long, val title: String) : Screen
+    data object Contacts : Screen
 }
 
 /**
@@ -183,6 +185,7 @@ fun AyuApp(
     var storiesPeerId by rememberSaveable { mutableLongStateOf(0L) }
     var infoChatId by rememberSaveable { mutableLongStateOf(0L) }
     var infoChatTitle by rememberSaveable { mutableStateOf("") }
+    var showContacts by rememberSaveable { mutableStateOf(false) }
 
     // Shared between the chat-list strip and the full-screen viewer so both see
     // the same downloaded media and read state.
@@ -225,6 +228,7 @@ fun AyuApp(
     }
 
     val screen: Screen = when {
+        showContacts -> Screen.Contacts
         infoChatId != 0L -> Screen.ChatInfo(infoChatId, infoChatTitle)
         storiesPeerId != 0L -> Screen.Stories
         showSearch -> Screen.Search
@@ -249,6 +253,7 @@ fun AyuApp(
                 storiesPeerId = 0L
             }
             is Screen.ChatInfo -> infoChatId = 0L
+            Screen.Contacts -> showContacts = false
             Screen.Chats -> Unit
         }
     }
@@ -314,6 +319,7 @@ fun AyuApp(
                     onMarkRead = chatListViewModel::markRead,
                     onDeleteChat = chatListViewModel::deleteChat,
                     onStartChat = chatListViewModel::startChat,
+                    onOpenContacts = { showContacts = true },
                 )
             }
 
@@ -328,6 +334,16 @@ fun AyuApp(
                 onPrevious = storiesViewModel::previous,
                 onRetry = storiesViewModel::retryCurrentStory,
                 onReact = storiesViewModel::reactToStory,
+            )
+
+            Screen.Contacts -> ContactsScreen(
+                container = container,
+                onBack = { showContacts = false },
+                onOpenChat = { chat ->
+                    chatTitle = chat.displayTitle
+                    chatId = chat.id
+                    showContacts = false
+                },
             )
 
             is Screen.ChatInfo -> ChatInfoScreen(

@@ -1,0 +1,115 @@
+# Telegram feature matrix
+
+Status of the standard Telegram Android surface in AyuRust. This is the working
+checklist for "everything Telegram has", kept honest: ✅ implemented and built,
+🟡 partially implemented, ❌ not yet, ⛔ not feasible without a different engine
+(native VoIP / secret-chat crypto / Telegram-internal hooks).
+
+## Accounts and onboarding
+| Feature | Status |
+|---|---|
+| API id/hash setup and encrypted storage | ✅ |
+| Phone + code + 2FA login, resend, flood wait | ✅ |
+| Session persistence and logout | ✅ |
+| Registration of a brand-new number | ❌ (`auth.signUp` not wired) |
+| Multi-account switching | ❌ (single account per install) |
+| Passcode / app lock | ✅ |
+| Proxy (MTProto/SOCKS) | ❌ |
+
+## Chats
+| Feature | Status |
+|---|---|
+| Dialog list, unread counts, muted state | ✅ |
+| Pinned chats, server pin order | ✅ |
+| Folders with tab strip and unread badges | ✅ |
+| Archive folder | ✅ |
+| Pinned section + long-press actions (pin, mute, read, delete) | ✅ |
+| Mute timers (1h/8h/2d/forever) | ✅ |
+| New chat by @username | ✅ |
+| Contact list and opening a contact | ✅ |
+| Create group / channel | ❌ |
+| Group members, admin actions, invite links | ❌ |
+| Secret chats | ⛔ (needs end-to-end crypto implementation) |
+
+## Messages
+| Feature | Status |
+|---|---|
+| Send text, replies, edit, delete, forward, copy | ✅ |
+| Multi-select with bulk forward/delete | ✅ |
+| Scheduled send (1 hour / tomorrow) | ✅ (scheduled list/cancel ❌) |
+| Pin/unpin message and pinned bar | ✅ |
+| Reactions, chosen state | ✅ |
+| In-chat search with jump to message | ✅ |
+| Global server search merged with local | ✅ |
+| Read receipts with Ghost Mode | ✅ |
+| Typing indicators (sending) | 🟡 (receiving not surfaced) |
+| Message links / copy link | ❌ |
+| Polls, location, contact cards | ❌ |
+| Inline bots, buttons, web pages preview | ❌ |
+
+## Media
+| Feature | Status |
+|---|---|
+| Photos: inline previews, viewer, send | ✅ |
+| Videos: previews, player, send | ✅ |
+| Round video notes: record, zoom, lens switch, send | ✅ |
+| Voice messages: record, inline playback, send | ✅ |
+| Files/documents: download, open, send | ✅ |
+| Stickers: recent picker, previews, send | ✅ |
+| Animated stickers (TGS/WebM playback) | ❌ (emoji fallback) |
+| GIFs/animations | 🟡 (metadata + play as video) |
+| Albums (multi-photo) | ❌ |
+| Custom emoji in text | ❌ |
+| Download manager / disk quota | ❌ (cache clear exists) |
+
+## Stories
+| Feature | Status |
+|---|---|
+| Rings, viewer, photo/video, auto-advance | ✅ |
+| Ghost-aware read receipts | ✅ |
+| Posting photo/video stories | ✅ |
+| Reactions | ✅ |
+| Viewers list, replies, comments | ❌ |
+
+## People and profiles
+| Feature | Status |
+|---|---|
+| Own profile, premium badge | ✅ |
+| Edit own name/bio | ✅ |
+| Other users' profile (username, phone, bio) | ❌ |
+| Chat info screen (local data, mute/pin/delete) | ✅ |
+| Avatars (profile photos), initials fallback | ✅ |
+
+## Safety and appearance
+| Feature | Status |
+|---|---|
+| Ghost Mode: read receipts, typing, online, story views | ✅ |
+| Anti-recall archive + deleted messages viewer | ✅ |
+| Edited-message history | ✅ |
+| Regex message filters | ✅ |
+| Theme: system/light/dark | ✅ |
+| Custom themes, fonts, icon packs | ❌ |
+| Notifications with per-chat alerts, muted skip | ✅ |
+| Notification settings UI (sound, previews, exceptions) | ❌ |
+| Language selection/localisation | ❌ |
+
+## Calls and live features
+| Feature | Status |
+|---|---|
+| Audio/video calls, group calls | ⛔ (needs the native WebRTC/voip engine) |
+| Live location | ❌ |
+| Voice chats | ⛔ |
+
+## Plugins
+| Feature | Status |
+|---|---|
+| `.ayup` WASM sandbox, permissions, signatures | ✅ |
+| Python `.py` plugins (Chaquopy, log/KV) | ✅ |
+| exteraGram `.elyx` metadata import | ✅ |
+| Java/Xposed plugin API | ⛔ (Telegram Android classes do not exist here) |
+
+## Deliberate non-goals
+* Copying `TMessagesProj` wholesale would replace the Compose + Rust
+  architecture; the matrix is closed feature by feature instead.
+* Secret chats and calls require their own crypto/voip stacks and are not a UI
+  task.

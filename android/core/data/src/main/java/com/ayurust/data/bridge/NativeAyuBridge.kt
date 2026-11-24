@@ -368,6 +368,17 @@ class NativeAyuBridge private constructor(
         core.telegramStartChat(username).toDomain()
     }
 
+    override suspend fun telegramContacts(): List<com.ayurust.data.model.Contact> = call {
+        core.telegramContacts().map { contact ->
+            com.ayurust.data.model.Contact(
+                userId = contact.userId,
+                name = contact.name,
+                username = contact.username,
+                phone = contact.phone,
+            )
+        }
+    }
+
     override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> = call {
         core.telegramStories().map { peer ->
             com.ayurust.data.model.StoryPeer(

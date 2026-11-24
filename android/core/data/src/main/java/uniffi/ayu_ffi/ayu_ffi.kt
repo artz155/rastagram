@@ -763,6 +763,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_stats(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_contacts(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_message(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_avatar(
@@ -980,6 +982,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_set_unread(`ptr`: Long,`chatId`: Long,`unread`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_stats(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_contacts(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_delete_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1332,6 +1336,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_stats() and 0xFFFF) != 21579) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_contacts() and 0xFFFF) != 31840) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_message() and 0xFFFF) != 52769) {
@@ -2076,6 +2083,11 @@ public interface AyuCoreInterface {
     fun `setUnread`(`chatId`: kotlin.Long, `unread`: kotlin.UInt): kotlin.Boolean
     
     fun `stats`(): FfiStoreStats
+    
+    /**
+     * Saved contacts for the contacts screen.
+     */
+    fun `telegramContacts`(): List<FfiContact>
     
     fun `telegramDeleteMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long)
     
@@ -3098,6 +3110,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_stats(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Saved contacts for the contacts screen.
+     */
+    @Throws(AyuException::class)override fun `telegramContacts`(): List<FfiContact> {
+            return FfiConverterSequenceTypeFfiContact.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_contacts(
         it,
         _status)
 }
@@ -4175,6 +4204,54 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
             FfiConverterBoolean.write(value.`archived`, buf)
             FfiConverterUInt.write(value.`avatarColor`, buf)
             FfiConverterSequenceLong.write(value.`folderIds`, buf)
+    }
+}
+
+
+
+data class FfiContact (
+    var `userId`: kotlin.Long
+    , 
+    var `name`: kotlin.String
+    , 
+    var `username`: kotlin.String?
+    , 
+    var `phone`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiContact: FfiConverterRustBuffer<FfiContact> {
+    override fun read(buf: ByteBuffer): FfiContact {
+        return FfiContact(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiContact) = (
+            FfiConverterLong.allocationSize(value.`userId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`username`) +
+            FfiConverterOptionalString.allocationSize(value.`phone`)
+    )
+
+    override fun write(value: FfiContact, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`userId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`username`, buf)
+            FfiConverterOptionalString.write(value.`phone`, buf)
     }
 }
 
@@ -6322,6 +6399,34 @@ public object FfiConverterSequenceTypeFfiChat: FfiConverterRustBuffer<List<FfiCh
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiChat.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiContact: FfiConverterRustBuffer<List<FfiContact>> {
+    override fun read(buf: ByteBuffer): List<FfiContact> {
+        val len = buf.getInt()
+        return List<FfiContact>(len) {
+            FfiConverterTypeFfiContact.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiContact>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiContact.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiContact>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiContact.write(it, buf)
         }
     }
 }
