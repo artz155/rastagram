@@ -41,6 +41,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Per-chat drafts persisted locally and restored in the composer.
 - [x] Local message search across synced history, with chat titles and jump-to-chat.
 - [x] Text replies with reply context in the composer and bubble.
+- [x] Delete a message from the long-press menu (server + local cache).
 - [ ] Folders/archive UI, read state, reactions, pins, forwarding.
 - [ ] Media pipeline (thumbnails, lazy download queue, disk quota).
 - [ ] Theme parity, tablet/landscape layouts, keyboard insets polish.

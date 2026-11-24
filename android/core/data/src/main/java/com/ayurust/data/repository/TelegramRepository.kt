@@ -101,6 +101,10 @@ class TelegramRepository(
         it.telegramSendText(chatId, text, replyTo)
     }
 
+    suspend fun deleteMessage(chatId: Long, messageId: Long): Result<Unit> = callResult {
+        it.telegramDeleteMessage(chatId, messageId)
+    }
+
     private suspend fun call(
         block: suspend (com.ayurust.data.bridge.AyuBridge) -> TelegramAuthState,
     ): Result<TelegramAuthState> {

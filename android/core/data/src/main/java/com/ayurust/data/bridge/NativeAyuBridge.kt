@@ -266,6 +266,10 @@ class NativeAyuBridge private constructor(
         core.telegramFetchHistory(chatId, limit.toUInt(), beforeId).map(FfiMessage::toDomain)
     }
 
+    override suspend fun telegramDeleteMessage(chatId: Long, messageId: Long): Unit = call {
+        core.telegramDeleteMessage(chatId, messageId)
+    }
+
     override suspend fun telegramSendText(
         chatId: Long,
         text: String,

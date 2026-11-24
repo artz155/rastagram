@@ -101,6 +101,7 @@ class ChatRepositoryTest {
             text: String,
             replyTo: Long?,
         ): Message = error("not used")
+        override suspend fun telegramDeleteMessage(chatId: Long, messageId: Long) = Unit
         override suspend fun plugins(): List<PluginInfo> = emptyList()
         override suspend fun inspectPlugin(path: String): PluginInspection =
             error("not used")

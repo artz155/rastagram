@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +31,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -58,12 +60,14 @@ fun ChatScreen(
     onSend: (String) -> Unit,
     onDraftChange: (String) -> Unit,
     onReply: (Message) -> Unit,
+    onDelete: (Message) -> Unit,
     onCancelReply: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
+    var actionTarget by remember { mutableStateOf<Message?>(null) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
 
     androidx.compose.runtime.LaunchedEffect(lifecycleOwner) {
@@ -165,7 +169,7 @@ fun ChatScreen(
                                 repliedTo = message.replyTo?.let { id ->
                                     state.messages.firstOrNull { it.id == id }
                                 },
-                                onReply = { onReply(message) },
+                                onReply = { actionTarget = message },
                             )
                         }
                     }
@@ -199,6 +203,38 @@ fun ChatScreen(
                 onSend = onSend,
             )
         }
+    }
+
+    actionTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { actionTarget = null },
+            title = { Text("Message") },
+            text = {
+                Column {
+                    Text(
+                        target.text.take(200).ifBlank { "Media message" },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onReply(target)
+                            actionTarget = null
+                        },
+                    ) { Text("Reply") }
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onDelete(target)
+                            actionTarget = null
+                        },
+                    ) { Text("Delete") }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { actionTarget = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

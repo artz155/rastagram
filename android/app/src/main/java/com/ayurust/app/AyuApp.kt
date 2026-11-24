@@ -198,6 +198,7 @@ fun AyuApp(
                 onSend = viewModel::send,
                 onDraftChange = viewModel::updateDraft,
                 onReply = viewModel::startReply,
+                onDelete = viewModel::delete,
                 onCancelReply = viewModel::cancelReply,
                 onRefresh = viewModel::refreshLocal,
             )

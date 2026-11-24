@@ -900,6 +900,19 @@ impl AyuCore {
         Ok(result)
     }
 
+    pub fn telegram_delete_message(&self, chat_id: i64, message_id: i64) -> AyuResult<()> {
+        {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.delete_message(chat_id, message_id)?;
+        }
+        let mut state = self.lock();
+        state.store.delete_message(chat_id, message_id)?;
+        Ok(())
+    }
+
     pub fn telegram_send_text(
         &self,
         chat_id: i64,

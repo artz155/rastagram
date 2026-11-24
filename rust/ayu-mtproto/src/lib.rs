@@ -457,6 +457,17 @@ impl TelegramSession {
         })
     }
 
+    /// Deletes one message for the current account. Chat history is local-only
+    /// for participants who did not request deletion.
+    pub fn delete_message(&mut self, chat_id: i64, message_id: i64) -> Result<(), MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let id = message_id.min(i32::MAX as i64).max(1) as i32;
+        self.runtime
+            .block_on(self.client.delete_messages(peer, &[id]))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
     /// Marks the dialog as read on the server. The caller must already have
     /// checked the Ghost policy; this method performs no policy decisions.
     pub fn mark_read(&mut self, chat_id: i64) -> Result<(), MtError> {

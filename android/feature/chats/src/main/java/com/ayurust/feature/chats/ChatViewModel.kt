@@ -131,6 +131,24 @@ class ChatViewModel(
         _state.update { it.copy(replyingTo = null) }
     }
 
+    fun delete(message: Message) {
+        if (message.id <= 0) return
+        viewModelScope.launch {
+            try {
+                telegram.deleteMessage(chatId, message.id).getOrThrow()
+                _state.update { current ->
+                    current.copy(messages = current.messages.filterNot { it.id == message.id })
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(error = error.message ?: "failed to delete message")
+                }
+            }
+        }
+    }
+
     fun send(text: String) {
         val body = text.trim()
         if (body.isEmpty() || _state.value.sending) return
