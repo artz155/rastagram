@@ -36,7 +36,12 @@ private sealed interface Screen {
 }
 
 @Composable
-fun AyuApp(container: AppContainer) {
+fun AyuApp(
+    container: AppContainer,
+    initialChatId: Long = 0L,
+    initialChatTitle: String = "",
+    openNonce: Int = 0,
+) {
     val startup by container.startup.state.collectAsState()
     val bridgeStatus by container.bridgeProvider.status.collectAsState()
     val telegram by container.telegramRepository.state.collectAsState()
@@ -122,6 +127,16 @@ fun AyuApp(container: AppContainer) {
             Screen.Plugins -> showPlugins = false
             Screen.Search -> showSearch = false
             Screen.Chats -> Unit
+        }
+    }
+
+    LaunchedEffect(openNonce) {
+        if (initialChatId != 0L) {
+            showSettings = false
+            showPlugins = false
+            showSearch = false
+            chatTitle = initialChatTitle.ifBlank { "Chat" }
+            chatId = initialChatId
         }
     }
 

@@ -165,6 +165,8 @@ class UpdateService : Service() {
             chat.id.hashCode(),
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_CHAT_ID, chat.id)
+                putExtra(EXTRA_CHAT_TITLE, chat.displayTitle)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -252,6 +254,8 @@ class UpdateService : Service() {
         private const val PREFS_NOTIFICATIONS = "notifications"
         private const val KEY_UNREAD = "unread_"
         private const val KEY_BASELINE = "baseline_ready"
+        const val EXTRA_CHAT_ID = "com.ayurust.app.CHAT_ID"
+        const val EXTRA_CHAT_TITLE = "com.ayurust.app.CHAT_TITLE"
 
         fun start(context: Context) {
             val intent = Intent(context, UpdateService::class.java)
