@@ -106,7 +106,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **104 tests passed** (core 35, storage 13, plugins 36, FFI 4, WASM 10, MTProto 6).
+* `cargo test --workspace`: **106 tests passed** (core 35, storage 15, plugins 36, FFI 4, WASM 10, MTProto 6).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 * `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~44.0 MB
   (two ABIs, unstripped debug Rust), release APK ~19.4 MB unsigned. Both contain

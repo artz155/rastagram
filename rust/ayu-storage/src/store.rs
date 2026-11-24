@@ -685,6 +685,29 @@ mod tests {
     }
 
     #[test]
+    fn opens_and_migrates_handles_garbage() {
+        let db = TempDb::path();
+        std::fs::write(&db.0, b"this is not a sqlite database").unwrap();
+        let result = Store::open(&db.0);
+        assert!(result.is_err(), "garbage must not open as a database");
+    }
+
+    #[test]
+    fn truncated_database_never_reports_healthy() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "one"), 100).unwrap();
+        }
+        let bytes = std::fs::read(&db.0).unwrap();
+        std::fs::write(&db.0, &bytes[..bytes.len().min(128)]).unwrap();
+        match Store::open(&db.0) {
+            Ok(store) => assert!(!store.quick_check().unwrap_or(false)),
+            Err(_) => {}
+        }
+    }
+
+    #[test]
     fn dialogs_are_ordered_and_paginated() {
         let mut store = Store::open_in_memory().unwrap();
         store.upsert_chat(&chat(1, "one"), 100).unwrap();

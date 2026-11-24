@@ -48,9 +48,9 @@ Only current, actionable work. Completed items are removed rather than archived.
 ## P2 — Quality gates
 
 - [ ] Instrumented UI tests for chat list, paging, Ghost switches.
-- [ ] Corruption/fault-injection tests (truncated DB, WAL damage, native OOM).
+- [x] Corruption tests: garbage and truncated databases never open/report healthy. WAL damage and native OOM fault injection still pending.
 - [ ] Threat model review for the Python IPC boundary.
-- [ ] Release signing config + reproducible build instructions.
+- [x] Release signing config from a gitignored `keystore.properties`; reproducible instructions in `docs/BUILD.md`.
 - [ ] Legal review of exteraGram compatibility claims and GPL-2.0/GPL-3.0 boundary.
 
 ## Known environment tasks

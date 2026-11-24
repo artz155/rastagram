@@ -19,7 +19,7 @@ search and background notifications.**
   * SQLite schema v2 with WAL, keyset pagination, denormalised dialog rows,
     settings, plugin KV, additive migrations, corruption checks;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 104 tests pass; clippy `-D warnings` clean.
+  * 106 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`, `:benchmark`;
   * Compose chat list (search, archive switch, skeleton, empty state), local
