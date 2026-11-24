@@ -305,6 +305,12 @@ fun AyuApp(
                     onDeleteLocally = viewModel::deleteLocally,
                     onShowEdits = viewModel::showEditHistory,
                     onCloseEdits = viewModel::closeEditHistory,
+                    onClearSelection = viewModel::clearSelection,
+                    onStartSelection = viewModel::startSelection,
+                    onToggleSelected = viewModel::toggleSelected,
+                    onDeleteSelected = viewModel::deleteSelected,
+                    onForwardSelected = viewModel::forwardSelected,
+                    selectedText = viewModel::selectedText,
                 )
             }
         }

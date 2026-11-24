@@ -25,6 +25,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
@@ -112,11 +115,18 @@ fun ChatScreen(
     onDeleteLocally: (Message) -> Unit = {},
     onShowEdits: (Message) -> Unit = {},
     onCloseEdits: () -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onStartSelection: (Message) -> Unit = {},
+    onToggleSelected: (Message) -> Unit = {},
+    onDeleteSelected: () -> Unit = {},
+    onForwardSelected: (Long) -> Unit = {},
+    selectedText: () -> String = { "" },
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
     var actionTarget by remember { mutableStateOf<Message?>(null) }
     var forwardTarget by remember { mutableStateOf<Message?>(null) }
+    var forwardSelection by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
@@ -174,27 +184,58 @@ fun ChatScreen(
     BackHandler(enabled = state.viewer != null || state.videoPlayback != null) {
         if (state.videoPlayback != null) onCloseVideo() else onDownloadHandled()
     }
+    BackHandler(enabled = state.selectedIds.isNotEmpty()) {
+        onClearSelection()
+    }
 
     Box(modifier.fillMaxSize().imePadding()) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "Local history · ${state.messages.size} loaded",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                )
+                if (state.selectedIds.isNotEmpty()) {
+                    TopAppBar(
+                        title = { Text("${state.selectedIds.size} selected") },
+                        navigationIcon = {
+                            IconButton(onClick = onClearSelection) {
+                                Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { forwardSelection = true }) {
+                                Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = "Forward")
+                            }
+                            IconButton(onClick = {
+                                val text = selectedText()
+                                if (text.isNotBlank()) {
+                                    clipboard.setText(AnnotatedString(text))
+                                    onClearSelection()
+                                }
+                            }) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy")
+                            }
+                            IconButton(onClick = onDeleteSelected) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Delete")
+                            }
+                        },
+                    )
+                } else {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "Local history · ${state.messages.size} loaded",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
+                        },
+                    )
+                }
             },
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
@@ -260,12 +301,23 @@ fun ChatScreen(
                                         },
                                         thumbnailPath = state.thumbnails[message.id],
                                         onTap = {
-                                            when (message.media?.kind) {
-                                                MediaKind.STICKER, null -> Unit
-                                                else -> onDownload(message)
+                                            if (state.selectedIds.isNotEmpty()) {
+                                                onToggleSelected(message)
+                                            } else {
+                                                when (message.media?.kind) {
+                                                    MediaKind.STICKER, null -> Unit
+                                                    else -> onDownload(message)
+                                                }
                                             }
                                         },
-                                        onLongPress = { actionTarget = message },
+                                        onLongPress = {
+                                            if (state.selectedIds.isNotEmpty()) {
+                                                onToggleSelected(message)
+                                            } else {
+                                                actionTarget = message
+                                            }
+                                        },
+                                        selected = message.id in state.selectedIds,
                                         onReaction = onReaction,
                                         voicePlayback = state.voicePlayback,
                                         onVoiceToggle = onToggleVoice,
@@ -426,6 +478,12 @@ fun ChatScreen(
                     ) { Text("Forward") }
                     TextButton(
                         onClick = {
+                            onStartSelection(target)
+                            actionTarget = null
+                        },
+                    ) { Text("Select") }
+                    TextButton(
+                        onClick = {
                             onDelete(target)
                             actionTarget = null
                         },
@@ -454,8 +512,7 @@ fun ChatScreen(
         )
     }
 
-    state.editHistoryMessageId?.let { _ ->
-        AlertDialog(
+    state.editHistoryMessageId?.let { _ ->        AlertDialog(
             onDismissRequest = onCloseEdits,
             title = { Text("Edit history") },
             text = {
@@ -484,6 +541,35 @@ fun ChatScreen(
             },
             confirmButton = {
                 TextButton(onClick = onCloseEdits) { Text("Close") }
+            },
+        )
+    }
+
+    if (forwardSelection) {
+        AlertDialog(
+            onDismissRequest = { forwardSelection = false },
+            title = { Text("Forward ${state.selectedIds.size} to") },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(forwardTargets, key = { chat -> chat.id }) { chat ->
+                        TextButton(
+                            onClick = {
+                                onForwardSelected(chat.id)
+                                forwardSelection = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                chat.displayTitle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { forwardSelection = false }) { Text("Cancel") }
             },
         )
     }

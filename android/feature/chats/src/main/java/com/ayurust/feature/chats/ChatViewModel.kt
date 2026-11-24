@@ -95,6 +95,8 @@ data class ChatUiState(
     val editHistory: List<com.ayurust.data.model.MessageEdit>? = null,
     /** Message id the history belongs to; `null` when the dialog is closed. */
     val editHistoryMessageId: Long? = null,
+    /** Multi-select mode; empty means normal browsing. */
+    val selectedIds: Set<Long> = emptySet(),
 )
 
 /**
@@ -729,6 +731,70 @@ class ChatViewModel(
                 _state.update { it.copy(error = error.message ?: "voice message failed") }
             }
         }
+    }
+
+    fun startSelection(message: Message) {
+        if (message.id <= 0) return
+        _state.update { it.copy(selectedIds = it.selectedIds + message.id) }
+    }
+
+    fun toggleSelected(message: Message) {
+        if (message.id <= 0) return
+        _state.update {
+            val next = if (message.id in it.selectedIds) {
+                it.selectedIds - message.id
+            } else {
+                it.selectedIds + message.id
+            }
+            it.copy(selectedIds = next)
+        }
+    }
+
+    fun clearSelection() {
+        _state.update { it.copy(selectedIds = emptySet()) }
+    }
+
+    fun deleteSelected() {
+        val ids = _state.value.selectedIds
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            var failed = 0
+            for (id in ids) {
+                val result = telegram.deleteMessage(chatId, id)
+                if (result.isFailure) failed += 1
+            }
+            _state.update { current ->
+                current.copy(
+                    messages = current.messages.filterNot { it.id in ids },
+                    selectedIds = emptySet(),
+                    sendError = if (failed > 0) "Some messages were not deleted ($failed)" else null,
+                )
+            }
+        }
+    }
+
+    fun forwardSelected(toChatId: Long) {
+        val ids = _state.value.selectedIds
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                telegram.forwardMessages(chatId, toChatId, ids.toList()).getOrThrow()
+                _state.update { it.copy(selectedIds = emptySet(), notice = "Переслано") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { it.copy(sendError = error.message ?: "forward failed") }
+            }
+        }
+    }
+
+    /** Text of the selected messages, oldest first, for clipboard copy. */
+    fun selectedText(): String {
+        val ids = _state.value.selectedIds
+        return _state.value.messages
+            .filter { it.id in ids && it.text.isNotBlank() }
+            .sortedBy { it.id }
+            .joinToString("\n") { it.text }
     }
 
     fun showEditHistory(message: Message) {

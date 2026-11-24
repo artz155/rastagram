@@ -1,6 +1,7 @@
 package com.ayurust.feature.chats.media
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +68,7 @@ internal fun MessageBubble(
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onReaction: (Message, String) -> Unit = { _, _ -> },
+    selected: Boolean = false,
     voicePlayback: com.ayurust.feature.chats.VoicePlayback? = null,
     onVoiceToggle: (Message) -> Unit = {},
 ) {
@@ -101,6 +103,17 @@ internal fun MessageBubble(
                 },
                 modifier = Modifier
                     .widthIn(max = 280.dp)
+                    .then(
+                        if (selected) {
+                            Modifier.border(
+                                2.dp,
+                                MaterialTheme.colorScheme.primary,
+                                RoundedCornerShape(16.dp),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
                     .combinedClickable(onClick = onTap, onLongClick = onLongPress),
             ) {
                 Column {
