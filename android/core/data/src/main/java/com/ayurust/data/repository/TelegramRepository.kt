@@ -85,8 +85,12 @@ class TelegramRepository(
         it.telegramMarkRead(chatId)
     }
 
-    suspend fun fetchHistory(chatId: Long, limit: Int = 50): Result<List<Message>> = callResult {
-        it.telegramFetchHistory(chatId, limit)
+    suspend fun fetchHistory(
+        chatId: Long,
+        limit: Int = 50,
+        beforeId: Long? = null,
+    ): Result<List<Message>> = callResult {
+        it.telegramFetchHistory(chatId, beforeId, limit)
     }
 
     suspend fun sendText(chatId: Long, text: String): Result<Message> = callResult {

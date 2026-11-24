@@ -395,9 +395,13 @@ impl TelegramSession {
         &mut self,
         chat_id: i64,
         limit: usize,
+        before_id: Option<i64>,
     ) -> Result<Vec<RemoteMessage>, MtError> {
         let peer = self.peer_ref(chat_id)?;
         let mut messages = self.client.iter_messages(peer).limit(limit);
+        if let Some(before_id) = before_id {
+            messages = messages.offset_id(before_id.min(i32::MAX as i64) as i32);
+        }
         let mut result = Vec::new();
         while let Some(message) = self
             .runtime

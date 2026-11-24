@@ -71,8 +71,8 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(listState, state.messages.size, state.reachedStart) {
-        if (state.reachedStart || state.messages.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(listState, state.messages.size, state.remoteExhausted) {
+        if (state.remoteExhausted || state.messages.isEmpty()) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .distinctUntilChanged()
             .collect { lastVisible ->

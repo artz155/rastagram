@@ -865,7 +865,7 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_stats(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_history(`ptr`: Long,`chatId`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_history(`ptr`: Long,`chatId`: Long,`limit`: Int,`beforeId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_is_authorized(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1113,7 +1113,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_stats() and 0xFFFF) != 21579) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history() and 0xFFFF) != 60352) {
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history() and 0xFFFF) != 16790) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_is_authorized() and 0xFFFF) != 27054) {
@@ -1706,7 +1706,7 @@ public interface AyuCoreInterface {
     
     fun `stats`(): FfiStoreStats
     
-    fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt): List<FfiMessage>
+    fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt, `beforeId`: kotlin.Long?): List<FfiMessage>
     
     /**
      * Verifies the stored session against Telegram. This is the first network
@@ -2387,7 +2387,7 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
-    @Throws(AyuException::class)override fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt): List<FfiMessage> {
+    @Throws(AyuException::class)override fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt, `beforeId`: kotlin.Long?): List<FfiMessage> {
             return FfiConverterSequenceTypeFfiMessage.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
@@ -2395,7 +2395,8 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         it,
         
         FfiConverterLong.lower(`chatId`),
-        FfiConverterUInt.lower(`limit`),_status)
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterOptionalLong.lower(`beforeId`),_status)
 }
     }
     )

@@ -18,6 +18,8 @@ data class ChatUiState(
     val loading: Boolean = true,
     val loadingOlder: Boolean = false,
     val reachedStart: Boolean = false,
+    /** Set when Telegram returned no older messages; stops server paging. */
+    val remoteExhausted: Boolean = false,
     /** The in-memory window cap was hit; older pages are intentionally not fetched. */
     val windowLimitReached: Boolean = false,
     val sending: Boolean = false,
@@ -56,14 +58,14 @@ class ChatViewModel(
             // simply falls back to the cache. Opening the chat is also the
             // point where a read receipt is sent, subject to Ghost Mode.
             telegram.markRead(chatId)
-            telegram.fetchHistory(chatId, pageSize)
-            loadInitial()
+            val fetched = telegram.fetchHistory(chatId, pageSize).getOrDefault(emptyList())
+            loadInitial(remoteExhausted = fetched.size < pageSize)
         }
     }
 
-    fun loadInitial() {
+    fun loadInitial(remoteExhausted: Boolean = _state.value.remoteExhausted) {
         initialLoaded = false
-        _state.value = ChatUiState(loading = true)
+        _state.value = ChatUiState(loading = true, remoteExhausted = remoteExhausted)
         viewModelScope.launch {
             try {
                 val page = repository.loadPage(chatId, null, pageSize)
@@ -73,6 +75,7 @@ class ChatViewModel(
                     messages = page.messages,
                     loading = false,
                     reachedStart = page.reachedStart,
+                    remoteExhausted = remoteExhausted,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -138,7 +141,7 @@ class ChatViewModel(
 
     fun loadOlder() {
         val current = _state.value
-        if (!initialLoaded || loadingOlder || current.reachedStart || current.windowLimitReached) return
+        if (!initialLoaded || loadingOlder || current.windowLimitReached || current.remoteExhausted) return
         if (current.messages.size >= maxInMemory) {
             _state.update { it.copy(windowLimitReached = true) }
             return
@@ -148,6 +151,9 @@ class ChatViewModel(
         _state.update { it.copy(loadingOlder = true) }
         viewModelScope.launch {
             try {
+                val fetched = telegram.fetchHistory(chatId, pageSize, before)
+                    .getOrDefault(emptyList())
+                val remoteEmpty = fetched.isEmpty()
                 val page = repository.loadPage(chatId, before, pageSize)
                 nextBeforeId = page.messages.lastOrNull()?.id ?: before
                 _state.update { current ->
@@ -157,7 +163,8 @@ class ChatViewModel(
                     current.copy(
                         messages = merged,
                         loadingOlder = false,
-                        reachedStart = page.reachedStart,
+                        reachedStart = page.reachedStart && remoteEmpty,
+                        remoteExhausted = remoteEmpty,
                         windowLimitReached = merged.size >= maxInMemory,
                     )
                 }

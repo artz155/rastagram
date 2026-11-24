@@ -830,13 +830,18 @@ impl AyuCore {
         Ok(true)
     }
 
-    pub fn telegram_fetch_history(&self, chat_id: i64, limit: u32) -> AyuResult<Vec<FfiMessage>> {
+    pub fn telegram_fetch_history(
+        &self,
+        chat_id: i64,
+        limit: u32,
+        before_id: Option<i64>,
+    ) -> AyuResult<Vec<FfiMessage>> {
         let messages = {
             let mut guard = self.lock_telegram();
             let session = guard
                 .as_mut()
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-            session.fetch_history(chat_id, limit.clamp(1, 200) as usize)?
+            session.fetch_history(chat_id, limit.clamp(1, 200) as usize, before_id)?
         };
         let mut state = self.lock();
         let mut result = Vec::with_capacity(messages.len());
