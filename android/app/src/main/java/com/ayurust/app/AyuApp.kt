@@ -260,6 +260,7 @@ fun AyuApp(
                 viewModelStoreOwner = storeOwner,
             )
             val state by viewModel.state.collectAsState()
+            val chatState by container.chatRepository.state.collectAsState()
             var showRecorder by rememberSaveable(current.chatId) { mutableStateOf(false) }
             if (showRecorder) {
                 com.ayurust.feature.recorder.VideoNoteRecorderScreen(
@@ -292,6 +293,11 @@ fun AyuApp(
                     onStartVoice = viewModel::startVoiceRecording,
                     onCancelVoice = viewModel::cancelVoiceRecording,
                     onSendVoice = viewModel::sendVoiceRecording,
+                    forwardTargets = chatState.chats,
+                    onEdit = viewModel::startEdit,
+                    onSaveEdit = viewModel::saveEdit,
+                    onCancelEdit = viewModel::cancelEdit,
+                    onForward = viewModel::forward,
                 )
             }
         }

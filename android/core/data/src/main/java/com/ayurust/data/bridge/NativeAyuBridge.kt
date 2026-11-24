@@ -333,6 +333,22 @@ class NativeAyuBridge private constructor(
         core.telegramSendVoice(chatId, path, durationSecs.toUInt()).toDomain()
     }
 
+    override suspend fun telegramEditMessage(
+        chatId: Long,
+        messageId: Long,
+        text: String,
+    ): com.ayurust.data.model.Message = call {
+        core.telegramEditMessage(chatId, messageId, text).toDomain()
+    }
+
+    override suspend fun telegramForwardMessages(
+        fromChatId: Long,
+        toChatId: Long,
+        messageIds: List<Long>,
+    ): Int = call {
+        core.telegramForwardMessages(fromChatId, toChatId, messageIds).toInt()
+    }
+
     override suspend fun telegramSendPhoto(
         chatId: Long,
         path: String,

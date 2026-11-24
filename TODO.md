@@ -81,7 +81,8 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Ghost Mode read receipts, anti-recall, edit history.
 - [ ] Setting to disable anti-recall and to cap the local history it keeps.
 - [ ] Ghost extras: hide typing, hide online while the app is open, story view suppression, "mark read on open" toggle.
-- [ ] Message actions: copy text, forward, multi-select, copy link, save media to gallery.
+- [x] Message actions: copy text, edit own messages (with history), forward through a chat picker.
+- [ ] Multi-select, copy link, save media to gallery, delete for everyone from the menu.
 - [x] Voice message recording and upload (tap the mic, timer, cancel/send).
 - [ ] Inline voice playback with a seek bar; today a voice note opens through `Download`.
 - [ ] Inline translator (external HTTP API, opt-in), message filters by type.

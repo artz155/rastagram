@@ -761,7 +761,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_thumbnail(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_edit_message(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_forward_messages(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_is_authorized(
     ): Int
@@ -919,8 +923,12 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_thumbnail(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,`maxWidth`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_edit_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_history(`ptr`: Long,`chatId`: Long,`limit`: Int,`beforeId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_forward_messages(`ptr`: Long,`fromChatId`: Long,`toChatId`: Long,`messageIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_is_authorized(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_logout(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1211,7 +1219,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_thumbnail() and 0xFFFF) != 63955) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_edit_message() and 0xFFFF) != 65479) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history() and 0xFFFF) != 16790) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_forward_messages() and 0xFFFF) != 14193) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_is_authorized() and 0xFFFF) != 27054) {
@@ -1860,7 +1874,17 @@ public interface AyuCoreInterface {
      */
     fun `telegramDownloadThumbnail`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String, `maxWidth`: kotlin.UInt): kotlin.ULong
     
+    /**
+     * Edits a message's text; storage keeps the previous version.
+     */
+    fun `telegramEditMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `text`: kotlin.String): FfiMessage
+    
     fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt, `beforeId`: kotlin.Long?): List<FfiMessage>
+    
+    /**
+     * Forwards messages into another chat and caches the copies.
+     */
+    fun `telegramForwardMessages`(`fromChatId`: kotlin.Long, `toChatId`: kotlin.Long, `messageIds`: List<kotlin.Long>): kotlin.UInt
     
     /**
      * Verifies the stored session against Telegram. This is the first network
@@ -2744,6 +2768,26 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    /**
+     * Edits a message's text; storage keeps the previous version.
+     */
+    @Throws(AyuException::class)override fun `telegramEditMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `text`: kotlin.String): FfiMessage {
+            return FfiConverterTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_edit_message(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`messageId`),
+        FfiConverterString.lower(`text`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(AyuException::class)override fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt, `beforeId`: kotlin.Long?): List<FfiMessage> {
             return FfiConverterSequenceTypeFfiMessage.lift(
     callWithHandle {
@@ -2754,6 +2798,26 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterLong.lower(`chatId`),
         FfiConverterUInt.lower(`limit`),
         FfiConverterOptionalLong.lower(`beforeId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Forwards messages into another chat and caches the copies.
+     */
+    @Throws(AyuException::class)override fun `telegramForwardMessages`(`fromChatId`: kotlin.Long, `toChatId`: kotlin.Long, `messageIds`: List<kotlin.Long>): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_forward_messages(
+        it,
+        
+        FfiConverterLong.lower(`fromChatId`),
+        FfiConverterLong.lower(`toChatId`),
+        FfiConverterSequenceLong.lower(`messageIds`),_status)
 }
     }
     )
@@ -4862,6 +4926,34 @@ public object FfiConverterOptionalTypeFfiMedia: FfiConverterRustBuffer<FfiMedia?
         } else {
             buf.put(1)
             FfiConverterTypeFfiMedia.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceLong: FfiConverterRustBuffer<List<kotlin.Long>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Long> {
+        val len = buf.getInt()
+        return List<kotlin.Long>(len) {
+            FfiConverterLong.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Long>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterLong.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Long>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterLong.write(it, buf)
         }
     }
 }

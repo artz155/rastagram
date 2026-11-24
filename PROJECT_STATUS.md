@@ -73,31 +73,28 @@ search and background notifications.**
 * **Docs & CI**: architecture, tech stack, performance plan, exteraGram
   compatibility, security, roadmap, ADRs, GitHub Actions.
 
-## Last failures encountered
+## Live verification (Android 16, Redmi 24030PN60G)
 
-* **No live Telegram login has been completed**: the APK installs and starts on
-  an Android 16 device and on an x86_64 emulator, api_id/api_hash are embedded
-  from a gitignored Gradle property, but signing in still needs the account's
-  phone number and the login code. Treat the network path as unverified until
-  a real login runs end to end.
-* JNA/UniFFI library loading on a real Android device has **not** been exercised
-  yet; host JVM loading works.
-* Earlier Gradle test workers crashed when the checkout lived under a non-ASCII
-  path with a non-ASCII `GRADLE_USER_HOME`. The whole repository and the local
-  toolchain/caches now live in `C:\AyuRust` (`.tools`, `.gradle-home`); the
-  Android Rust build script also pins the local `RUSTUP_HOME` and mingw PATH.
+* Login with the embedded api_id/api_hash, the phone code and session restore
+  after a reinstall all work; 60 dialogs, 3 dialog folders, pins and the archive
+  sync into SQLite.
+* Real chats render: text, day separators, photo/audio/document bubbles with
+  thumbnails, unread pills, muted markers, folder chips and bottom navigation.
+* Still unverified on device: 2FA password path, photo/video-note and voice
+  uploads, media download/open, notifications from live messages, camera and
+  microphone permissions.
+
+## Remaining failures / risks
+
+* Python plugin execution, WASM messages/UI host APIs and calls are not
+  implemented; stories and multi-account are not started.
+* Anti-recall currently has no off switch and no cache cap.
+* On-device JNA loading works, but the app has only been run on one OEM build.
 
 ## Next step (single most important)
 
-Run the Stage 4 vertical slice against a real account, then fix what that run
-exposes:
-
-1. Log in on a device; verify code, 2FA, dialog sync, folders, pinned order,
-   history paging, text/photo/video-note send, thumbnails, updates,
-   notifications and session restore after a process kill.
-2. Verify JNA loading of `libayu_ffi.so`, Keystore session encryption and
-   foreground-service/notification permission behavior on arm64.
-3. Record failures and fix them before adding Python plugins or more product
-   surface.
+Close the chat parity gap: reactions, forwarding, message editing UI,
+swipe-to-reply and multi-select, then inline voice/video playback with a cache
+quota. Stories/profiles, calls and multi-account follow as separate stages.
 
 See [TODO.md](TODO.md) for the concrete backlog.

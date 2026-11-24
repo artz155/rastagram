@@ -134,6 +134,19 @@ class TelegramRepository(
             it.telegramSendVoice(chatId, path, durationSecs)
         }
 
+    suspend fun editMessage(chatId: Long, messageId: Long, text: String): Result<Message> =
+        callResult {
+            it.telegramEditMessage(chatId, messageId, text)
+        }
+
+    suspend fun forwardMessages(
+        fromChatId: Long,
+        toChatId: Long,
+        messageIds: List<Long>,
+    ): Result<Int> = callResult {
+        it.telegramForwardMessages(fromChatId, toChatId, messageIds)
+    }
+
     suspend fun sendPhoto(chatId: Long, path: String, caption: String = ""): Result<Message> =
         callResult {
             it.telegramSendPhoto(chatId, path, caption)

@@ -131,6 +131,18 @@ class ChatRepositoryTest {
             durationSecs: Int,
         ): Message = error("not used")
 
+        override suspend fun telegramEditMessage(
+            chatId: Long,
+            messageId: Long,
+            text: String,
+        ): Message = error("not used")
+
+        override suspend fun telegramForwardMessages(
+            fromChatId: Long,
+            toChatId: Long,
+            messageIds: List<Long>,
+        ): Int = error("not used")
+
         override suspend fun telegramDownloadThumbnail(
             chatId: Long,
             messageId: Long,

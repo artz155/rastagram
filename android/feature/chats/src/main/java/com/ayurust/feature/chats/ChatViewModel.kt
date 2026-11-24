@@ -64,6 +64,10 @@ data class ChatUiState(
     val viewer: ViewerMedia? = null,
     /** Active voice recording; `null` when the mic is idle. */
     val voice: VoiceRecordingUi? = null,
+    /** Message being edited; the composer switches to "save" mode. */
+    val editing: Message? = null,
+    /** Short confirmation shown after edit/forward. */
+    val notice: String? = null,
 )
 
 /**
@@ -171,11 +175,81 @@ class ChatViewModel(
     }
 
     fun updateDraft(text: String) {
+        val editing = _state.value.editing
         _state.update { it.copy(draft = text) }
+        if (editing != null) return
         draftJob?.cancel()
         draftJob = viewModelScope.launch {
             delay(250)
             repository.setDraft(chatId, text)
+        }
+    }
+
+    fun startEdit(message: Message) {
+        if (!message.outgoing || message.id <= 0 || message.deleted) return
+        draftJob?.cancel()
+        _state.update {
+            it.copy(editing = message, draft = message.text, replyingTo = null)
+        }
+    }
+
+    fun cancelEdit() {
+        _state.update { it.copy(editing = null, draft = "") }
+        draftJob?.cancel()
+        draftJob = viewModelScope.launch { repository.setDraft(chatId, "") }
+    }
+
+    fun saveEdit(text: String) {
+        val target = _state.value.editing ?: return
+        val body = text.trim()
+        if (body.isEmpty() || body == target.text) {
+            cancelEdit()
+            return
+        }
+        _state.update { it.copy(editing = null, draft = "", sending = true) }
+        viewModelScope.launch {
+            try {
+                val updated = telegram.editMessage(chatId, target.id, body).getOrThrow()
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.map {
+                            if (it.id == updated.id) updated else it
+                        },
+                        sending = false,
+                        notice = "Изменено",
+                    )
+                }
+                repository.setDraft(chatId, "")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        sending = false,
+                        sendError = error.message ?: "message was not edited",
+                    )
+                }
+            }
+        }
+    }
+
+    fun forward(message: Message, toChatId: Long) {
+        if (message.id <= 0) return
+        viewModelScope.launch {
+            try {
+                val count = telegram
+                    .forwardMessages(chatId, toChatId, listOf(message.id))
+                    .getOrThrow()
+                _state.update {
+                    it.copy(notice = if (count > 0) "Переслано" else null)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(sendError = error.message ?: "message was not forwarded")
+                }
+            }
         }
     }
 

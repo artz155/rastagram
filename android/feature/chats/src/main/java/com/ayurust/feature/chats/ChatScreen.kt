@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.ui.text.AnnotatedString
+import com.ayurust.data.model.Chat
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.Message
 import com.ayurust.feature.chats.media.MediaViewer
@@ -91,10 +95,17 @@ fun ChatScreen(
     onStartVoice: () -> Unit = {},
     onCancelVoice: () -> Unit = {},
     onSendVoice: () -> Unit = {},
+    forwardTargets: List<Chat> = emptyList(),
+    onEdit: (Message) -> Unit = {},
+    onSaveEdit: (String) -> Unit = {},
+    onCancelEdit: () -> Unit = {},
+    onForward: (Message, Long) -> Unit = { _, _ -> },
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
     var actionTarget by remember { mutableStateOf<Message?>(null) }
+    var forwardTarget by remember { mutableStateOf<Message?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
@@ -271,9 +282,13 @@ fun ChatScreen(
                     error = state.sendError,
                     draft = state.draft,
                     replyingTo = state.replyingTo,
+                    editing = state.editing,
                     onDraftChange = onDraftChange,
                     onCancelReply = onCancelReply,
-                    onSend = onSend,
+                    onCancelEdit = onCancelEdit,
+                    onSend = { text ->
+                        if (state.editing != null) onSaveEdit(text) else onSend(text)
+                    },
                     onPhotoPicked = onSendPhoto,
                     onRecordVideoNote = onRecordVideoNote,
                     voice = state.voice,
@@ -305,6 +320,28 @@ fun ChatScreen(
                             actionTarget = null
                         },
                     ) { Text("Reply") }
+                    if (target.text.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(target.text))
+                                actionTarget = null
+                            },
+                        ) { Text("Copy") }
+                    }
+                    if (target.outgoing && !target.deleted && target.media == null) {
+                        TextButton(
+                            onClick = {
+                                onEdit(target)
+                                actionTarget = null
+                            },
+                        ) { Text("Edit") }
+                    }
+                    TextButton(
+                        onClick = {
+                            forwardTarget = target
+                            actionTarget = null
+                        },
+                    ) { Text("Forward") }
                     TextButton(
                         onClick = {
                             onDelete(target)
@@ -328,6 +365,35 @@ fun ChatScreen(
             },
         )
     }
+
+    forwardTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { forwardTarget = null },
+            title = { Text("Forward to") },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(forwardTargets, key = { chat -> chat.id }) { chat ->
+                        TextButton(
+                            onClick = {
+                                onForward(target, chat.id)
+                                forwardTarget = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                chat.displayTitle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { forwardTarget = null }) { Text("Cancel") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -336,8 +402,10 @@ private fun Composer(
     error: String?,
     draft: String,
     replyingTo: Message?,
+    editing: Message? = null,
     onDraftChange: (String) -> Unit,
     onCancelReply: () -> Unit,
+    onCancelEdit: () -> Unit = {},
     onSend: (String) -> Unit,
     onPhotoPicked: (Uri) -> Unit,
     onRecordVideoNote: () -> Unit,
@@ -380,6 +448,25 @@ private fun Composer(
                         maxLines = 1,
                     )
                     TextButton(onClick = onCancelReply) {
+                        Text("Cancel")
+                    }
+                }
+            }
+            editing?.let { target ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Editing: ${target.text.take(80).ifBlank { "message" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                    )
+                    TextButton(onClick = onCancelEdit) {
                         Text("Cancel")
                     }
                 }
@@ -446,7 +533,7 @@ private fun Composer(
                     value = draft,
                     onValueChange = onDraftChange,
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Message") },
+                    placeholder = { Text(if (editing != null) "Edit message" else "Message") },
                     maxLines = 5,
                     enabled = !sending,
                     shape = RoundedCornerShape(24.dp),

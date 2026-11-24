@@ -88,6 +88,12 @@ interface AyuBridge {
     suspend fun telegramDownloadMedia(chatId: Long, messageId: Long, path: String): Long
     suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean
     suspend fun telegramSendVoice(chatId: Long, path: String, durationSecs: Int): Message
+    suspend fun telegramEditMessage(chatId: Long, messageId: Long, text: String): Message
+    suspend fun telegramForwardMessages(
+        fromChatId: Long,
+        toChatId: Long,
+        messageIds: List<Long>,
+    ): Int
     suspend fun telegramDownloadThumbnail(
         chatId: Long,
         messageId: Long,

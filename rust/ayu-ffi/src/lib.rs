@@ -1085,6 +1085,53 @@ impl AyuCore {
         Ok(message.into())
     }
 
+    /// Edits a message's text; storage keeps the previous version.
+    pub fn telegram_edit_message(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        text: String,
+    ) -> AyuResult<FfiMessage> {
+        if text.trim().is_empty() {
+            return Err(AyuError::InvalidArgument("message text is empty".into()));
+        }
+        let edited = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.edit_message(chat_id, message_id, &text)?
+        };
+        let message = remote_to_message(edited, MessageStatus::Sent);
+        let mut state = self.lock();
+        state.store.apply_edit(&message)?;
+        Ok(message.into())
+    }
+
+    /// Forwards messages into another chat and caches the copies.
+    pub fn telegram_forward_messages(
+        &self,
+        from_chat_id: i64,
+        to_chat_id: i64,
+        message_ids: Vec<i64>,
+    ) -> AyuResult<u32> {
+        let forwarded = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.forward_messages(from_chat_id, &message_ids, to_chat_id)?
+        };
+        let mut state = self.lock();
+        let mut applied = 0;
+        for remote in forwarded {
+            let message = remote_to_message(remote, MessageStatus::Sent);
+            state.store.insert_message(&message)?;
+            applied += 1;
+        }
+        Ok(applied)
+    }
+
     pub fn telegram_delete_message(&self, chat_id: i64, message_id: i64) -> AyuResult<()> {
         {
             let mut guard = self.lock_telegram();

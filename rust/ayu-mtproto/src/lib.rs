@@ -801,6 +801,61 @@ impl TelegramSession {
         remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
     }
 
+    /// Edits the text of an outgoing message and returns the server row.
+    pub fn edit_message(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        text: &str,
+    ) -> Result<RemoteMessage, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let id = message_id.clamp(1, i32::MAX as i64) as i32;
+        self.runtime
+            .block_on(
+                self.client
+                    .edit_message(peer, id, InputMessage::new().text(text)),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let messages = self
+            .runtime
+            .block_on(self.client.get_messages_by_id(peer, &[id]))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        messages
+            .into_iter()
+            .flatten()
+            .next()
+            .and_then(|message| remote_message(&message))
+            .ok_or_else(|| MtError::Session("edited message was not returned".into()))
+    }
+
+    /// Forwards messages with the server's copy semantics (no "forwarded from"
+    /// spoofing: the header is added by Telegram itself).
+    pub fn forward_messages(
+        &mut self,
+        from_chat_id: i64,
+        message_ids: &[i64],
+        to_chat_id: i64,
+    ) -> Result<Vec<RemoteMessage>, MtError> {
+        let source = self.peer_ref(from_chat_id)?;
+        let destination = self.peer_ref(to_chat_id)?;
+        let ids: Vec<i32> = message_ids
+            .iter()
+            .map(|id| (*id).clamp(1, i32::MAX as i64) as i32)
+            .collect();
+        if ids.is_empty() {
+            return Err(MtError::Config("no messages to forward".into()));
+        }
+        let forwarded = self
+            .runtime
+            .block_on(self.client.forward_messages(destination, &ids, source))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(forwarded
+            .into_iter()
+            .flatten()
+            .filter_map(|message| remote_message(&message))
+            .collect())
+    }
+
     fn upload(
         &mut self,
         path: &std::path::Path,
