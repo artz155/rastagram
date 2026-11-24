@@ -135,6 +135,11 @@ pub fn inspect_elyx(bytes: &[u8]) -> PluginResult<Package> {
     let mut dependencies = Vec::new();
     for key in requires {
         let (id, min_version) = split_dependency(&key);
+        if !valid_elyx_id(&id) {
+            return Err(PluginError::InvalidId(format!(
+                "Elyx dependency {id:?} must be 2..=32 ASCII letters, digits or '_'"
+            )));
+        }
         dependencies.push(PluginDependency {
             id,
             min_version,
