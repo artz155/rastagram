@@ -685,6 +685,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_draft(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_folders(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_get_setting(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_ghost_audit(
@@ -698,6 +700,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_lifecycle_state(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs_in_folder(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_load_messages(
     ): Int
@@ -753,6 +757,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_thumbnail(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_is_authorized(
@@ -767,7 +773,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_photo(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_video_note(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_state(
     ): Int
@@ -825,6 +835,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_draft(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_folders(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_get_setting(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_ghost_audit(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -838,6 +850,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_lifecycle_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_list_dialogs(`ptr`: Long,`archived`: Byte,`offset`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_list_dialogs_in_folder(`ptr`: Long,`folderId`: Long,`archived`: Byte,`offset`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_load_messages(`ptr`: Long,`chatId`: Long,`beforeId`: RustBuffer.ByValue,`limit`: Short,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -893,6 +907,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_media(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_thumbnail(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,`maxWidth`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_history(`ptr`: Long,`chatId`: Long,`limit`: Int,`beforeId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_is_authorized(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -907,7 +923,11 @@ internal object UniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_photo(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_video_note(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`width`: Int,`height`: Int,`durationSecs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1061,6 +1081,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_draft() and 0xFFFF) != 20482) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_folders() and 0xFFFF) != 27701) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_get_setting() and 0xFFFF) != 9230) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1080,6 +1103,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs() and 0xFFFF) != 60866) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs_in_folder() and 0xFFFF) != 46301) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_load_messages() and 0xFFFF) != 29210) {
@@ -1163,6 +1189,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media() and 0xFFFF) != 3005) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_thumbnail() and 0xFFFF) != 63955) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history() and 0xFFFF) != 16790) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1184,7 +1213,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code() and 0xFFFF) != 5881) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_photo() and 0xFFFF) != 19593) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text() and 0xFFFF) != 20673) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_video_note() and 0xFFFF) != 4873) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_state() and 0xFFFF) != 43238) {
@@ -1685,6 +1720,11 @@ public interface AyuCoreInterface {
      */
     fun `draft`(`chatId`: kotlin.Long): kotlin.String?
     
+    /**
+     * Dialog folders synced from the account, in tab order.
+     */
+    fun `folders`(): List<FfiFolder>
+    
     fun `getSetting`(`key`: kotlin.String): kotlin.String?
     
     fun `ghostAudit`(`limit`: kotlin.UInt): List<FfiGhostAuditEntry>
@@ -1706,6 +1746,11 @@ public interface AyuCoreInterface {
     fun `lifecycleState`(): FfiLifecycleState
     
     fun `listDialogs`(`archived`: kotlin.Boolean, `offset`: kotlin.UInt, `limit`: kotlin.UInt): List<FfiChat>
+    
+    /**
+     * Same paging as [`AyuCore::list_dialogs`], restricted to one folder.
+     */
+    fun `listDialogsInFolder`(`folderId`: kotlin.Long, `archived`: kotlin.Boolean, `offset`: kotlin.UInt, `limit`: kotlin.UInt): List<FfiChat>
     
     fun `loadMessages`(`chatId`: kotlin.Long, `beforeId`: kotlin.Long?, `limit`: kotlin.UShort): FfiMessagePage
     
@@ -1777,6 +1822,11 @@ public interface AyuCoreInterface {
     
     fun `telegramDownloadMedia`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
     
+    /**
+     * Downloads a small thumbnail (JPEG) for one message's media.
+     */
+    fun `telegramDownloadThumbnail`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String, `maxWidth`: kotlin.UInt): kotlin.ULong
+    
     fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt, `beforeId`: kotlin.Long?): List<FfiMessage>
     
     /**
@@ -1812,7 +1862,17 @@ public interface AyuCoreInterface {
     
     fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState
     
+    /**
+     * Uploads a local image and sends it as a photo message.
+     */
+    fun `telegramSendPhoto`(`chatId`: kotlin.Long, `path`: kotlin.String, `caption`: kotlin.String): FfiMessage
+    
     fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage
+    
+    /**
+     * Uploads a local square video and sends it as a round video message.
+     */
+    fun `telegramSendVideoNote`(`chatId`: kotlin.Long, `path`: kotlin.String, `width`: kotlin.UInt, `height`: kotlin.UInt, `durationSecs`: kotlin.UInt): FfiMessage
     
     fun `telegramState`(): FfiTelegramState
     
@@ -2029,6 +2089,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    /**
+     * Dialog folders synced from the account, in tab order.
+     */
+    @Throws(AyuException::class)override fun `folders`(): List<FfiFolder> {
+            return FfiConverterSequenceTypeFfiFolder.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_folders(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(AyuException::class)override fun `getSetting`(`key`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
     callWithHandle {
@@ -2129,6 +2206,27 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_list_dialogs(
         it,
         
+        FfiConverterBoolean.lower(`archived`),
+        FfiConverterUInt.lower(`offset`),
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Same paging as [`AyuCore::list_dialogs`], restricted to one folder.
+     */
+    @Throws(AyuException::class)override fun `listDialogsInFolder`(`folderId`: kotlin.Long, `archived`: kotlin.Boolean, `offset`: kotlin.UInt, `limit`: kotlin.UInt): List<FfiChat> {
+            return FfiConverterSequenceTypeFfiChat.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_list_dialogs_in_folder(
+        it,
+        
+        FfiConverterLong.lower(`folderId`),
         FfiConverterBoolean.lower(`archived`),
         FfiConverterUInt.lower(`offset`),
         FfiConverterUInt.lower(`limit`),_status)
@@ -2560,6 +2658,27 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    /**
+     * Downloads a small thumbnail (JPEG) for one message's media.
+     */
+    @Throws(AyuException::class)override fun `telegramDownloadThumbnail`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String, `maxWidth`: kotlin.UInt): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_download_thumbnail(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`messageId`),
+        FfiConverterString.lower(`path`),
+        FfiConverterUInt.lower(`maxWidth`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(AyuException::class)override fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt, `beforeId`: kotlin.Long?): List<FfiMessage> {
             return FfiConverterSequenceTypeFfiMessage.lift(
     callWithHandle {
@@ -2688,6 +2807,26 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    /**
+     * Uploads a local image and sends it as a photo message.
+     */
+    @Throws(AyuException::class)override fun `telegramSendPhoto`(`chatId`: kotlin.Long, `path`: kotlin.String, `caption`: kotlin.String): FfiMessage {
+            return FfiConverterTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_photo(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterString.lower(`path`),
+        FfiConverterString.lower(`caption`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(AyuException::class)override fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage {
             return FfiConverterTypeFfiMessage.lift(
     callWithHandle {
@@ -2698,6 +2837,28 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterLong.lower(`chatId`),
         FfiConverterString.lower(`text`),
         FfiConverterOptionalLong.lower(`replyTo`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Uploads a local square video and sends it as a round video message.
+     */
+    @Throws(AyuException::class)override fun `telegramSendVideoNote`(`chatId`: kotlin.Long, `path`: kotlin.String, `width`: kotlin.UInt, `height`: kotlin.UInt, `durationSecs`: kotlin.UInt): FfiMessage {
+            return FfiConverterTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_video_note(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterString.lower(`path`),
+        FfiConverterUInt.lower(`width`),
+        FfiConverterUInt.lower(`height`),
+        FfiConverterUInt.lower(`durationSecs`),_status)
 }
     }
     )
@@ -2985,6 +3146,54 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
 
 
 
+data class FfiFolder (
+    var `id`: kotlin.Long
+    , 
+    var `title`: kotlin.String
+    , 
+    var `emoticon`: kotlin.String?
+    , 
+    var `unreadCount`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiFolder: FfiConverterRustBuffer<FfiFolder> {
+    override fun read(buf: ByteBuffer): FfiFolder {
+        return FfiFolder(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiFolder) = (
+            FfiConverterLong.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterOptionalString.allocationSize(value.`emoticon`) +
+            FfiConverterUInt.allocationSize(value.`unreadCount`)
+    )
+
+    override fun write(value: FfiFolder, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`id`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterOptionalString.write(value.`emoticon`, buf)
+            FfiConverterUInt.write(value.`unreadCount`, buf)
+    }
+}
+
+
+
 data class FfiGhostAuditEntry (
     var `atUnixMs`: kotlin.Long
     , 
@@ -3137,6 +3346,14 @@ data class FfiMedia (
     var `sizeBytes`: kotlin.ULong
     , 
     var `mimeType`: kotlin.String
+    , 
+    var `width`: kotlin.UInt?
+    , 
+    var `height`: kotlin.UInt?
+    , 
+    var `durationSecs`: kotlin.UInt?
+    , 
+    var `fileName`: kotlin.String?
     
 ){
     
@@ -3157,6 +3374,10 @@ public object FfiConverterTypeFfiMedia: FfiConverterRustBuffer<FfiMedia> {
             FfiConverterTypeFfiMediaKind.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -3164,7 +3385,11 @@ public object FfiConverterTypeFfiMedia: FfiConverterRustBuffer<FfiMedia> {
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterTypeFfiMediaKind.allocationSize(value.`kind`) +
             FfiConverterULong.allocationSize(value.`sizeBytes`) +
-            FfiConverterString.allocationSize(value.`mimeType`)
+            FfiConverterString.allocationSize(value.`mimeType`) +
+            FfiConverterOptionalUInt.allocationSize(value.`width`) +
+            FfiConverterOptionalUInt.allocationSize(value.`height`) +
+            FfiConverterOptionalUInt.allocationSize(value.`durationSecs`) +
+            FfiConverterOptionalString.allocationSize(value.`fileName`)
     )
 
     override fun write(value: FfiMedia, buf: ByteBuffer) {
@@ -3172,6 +3397,10 @@ public object FfiConverterTypeFfiMedia: FfiConverterRustBuffer<FfiMedia> {
             FfiConverterTypeFfiMediaKind.write(value.`kind`, buf)
             FfiConverterULong.write(value.`sizeBytes`, buf)
             FfiConverterString.write(value.`mimeType`, buf)
+            FfiConverterOptionalUInt.write(value.`width`, buf)
+            FfiConverterOptionalUInt.write(value.`height`, buf)
+            FfiConverterOptionalUInt.write(value.`durationSecs`, buf)
+            FfiConverterOptionalString.write(value.`fileName`, buf)
     }
 }
 
@@ -4245,6 +4474,7 @@ enum class FfiMediaKind {
     
     PHOTO,
     VIDEO,
+    VIDEO_NOTE,
     ANIMATION,
     VOICE,
     AUDIO,
@@ -4312,6 +4542,38 @@ public object FfiConverterTypeFfiMessageStatus: FfiConverterRustBuffer<FfiMessag
 }
 
 
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
+    override fun read(buf: ByteBuffer): kotlin.UInt? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UInt?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UInt?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUInt.write(value, buf)
+        }
+    }
+}
 
 
 
@@ -4525,6 +4787,34 @@ public object FfiConverterSequenceTypeFfiChat: FfiConverterRustBuffer<List<FfiCh
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiChat.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiFolder: FfiConverterRustBuffer<List<FfiFolder>> {
+    override fun read(buf: ByteBuffer): List<FfiFolder> {
+        val len = buf.getInt()
+        return List<FfiFolder>(len) {
+            FfiConverterTypeFfiFolder.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiFolder>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiFolder.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiFolder>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiFolder.write(it, buf)
         }
     }
 }

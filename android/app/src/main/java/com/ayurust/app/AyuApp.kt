@@ -161,6 +161,20 @@ fun AyuApp(
                 },
                 onToggleArchived = { viewModel.showArchived(!state.archived) },
                 onLoadMore = viewModel::loadMore,
+                folders = if (state.archived) {
+                    emptyList()
+                } else {
+                    state.folders.map { folder ->
+                        com.ayurust.ui.components.UiFolder(
+                            id = folder.id,
+                            title = folder.emoticon?.let { "$it ${folder.title}" } ?: folder.title,
+                            unread = folder.unreadCount,
+                            selected = state.folderId == folder.id,
+                            onClick = { viewModel.selectFolder(folder.id) },
+                        )
+                    }
+                },
+                onAllFoldersClick = { viewModel.selectFolder(null) },
             )
         }
 
@@ -190,21 +204,37 @@ fun AyuApp(
                 viewModelStoreOwner = storeOwner,
             )
             val state by viewModel.state.collectAsState()
-            ChatScreen(
-                title = current.title,
-                state = state,
-                onBack = { chatId = 0L },
-                onLoadOlder = viewModel::loadOlder,
-                onRetry = viewModel::retry,
-                onSend = viewModel::send,
-                onDraftChange = viewModel::updateDraft,
-                onReply = viewModel::startReply,
-                onDelete = viewModel::delete,
-                onDownload = viewModel::download,
-                onDownloadHandled = viewModel::clearDownload,
-                onCancelReply = viewModel::cancelReply,
-                onRefresh = viewModel::refreshLocal,
-            )
+            var showRecorder by rememberSaveable(current.chatId) { mutableStateOf(false) }
+            if (showRecorder) {
+                com.ayurust.feature.recorder.VideoNoteRecorderScreen(
+                    title = current.title,
+                    onCancel = { showRecorder = false },
+                    onRecorded = { path, width, height, durationSecs ->
+                        showRecorder = false
+                        viewModel.sendVideoNote(path, width, height, durationSecs)
+                    },
+                )
+            } else {
+                ChatScreen(
+                    title = current.title,
+                    state = state,
+                    onBack = { chatId = 0L },
+                    onLoadOlder = viewModel::loadOlder,
+                    onRetry = viewModel::retry,
+                    onSend = viewModel::send,
+                    onDraftChange = viewModel::updateDraft,
+                    onReply = viewModel::startReply,
+                    onDelete = viewModel::delete,
+                    onDownload = viewModel::download,
+                    onDownloadHandled = viewModel::clearDownload,
+                    onCancelReply = viewModel::cancelReply,
+                    onRefresh = viewModel::refreshLocal,
+                    onRecordVideoNote = { showRecorder = true },
+                    onSendPhoto = { uri ->
+                        viewModel.sendPhoto(uri, container.appContext.contentResolver)
+                    },
+                )
+            }
         }
 
         Screen.Settings -> SettingsScreen(

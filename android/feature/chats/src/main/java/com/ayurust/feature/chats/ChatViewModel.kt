@@ -1,13 +1,20 @@
 package com.ayurust.feature.chats
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.ayurust.data.model.MediaKind
+import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessageStatus
 import com.ayurust.data.repository.MessageRepository
 import com.ayurust.data.repository.TelegramRepository
+import com.ayurust.feature.chats.media.ThumbnailStore
+import com.ayurust.feature.chats.media.hasPreview
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,11 +22,25 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 data class DownloadedMedia(
     val path: String,
     val mimeType: String,
     val sizeBytes: Long,
+)
+
+/**
+ * A full-size photo opened inside the app instead of an external viewer.
+ * [width] and [height] keep the viewer aspect ratio without decoding the file.
+ */
+data class ViewerMedia(
+    val path: String,
+    val mimeType: String,
+    val messageId: Long,
+    val width: Int? = null,
+    val height: Int? = null,
 )
 
 data class ChatUiState(
@@ -37,6 +58,10 @@ data class ChatUiState(
     val draft: String = "",
     val replyingTo: Message? = null,
     val downloaded: DownloadedMedia? = null,
+    /** Cached thumbnail path per message id; filled for each loaded page. */
+    val thumbnails: Map<Long, String> = emptyMap(),
+    /** Photo opened in the in-app viewer, `null` when the viewer is closed. */
+    val viewer: ViewerMedia? = null,
 )
 
 /**
@@ -65,6 +90,16 @@ class ChatViewModel(
     private var initialLoaded = false
     private var draftJob: Job? = null
 
+    /** Message ids already queued for a thumbnail download in this session. */
+    private val requestedThumbnails = mutableSetOf<Long>()
+
+    private val thumbnailStore = ThumbnailStore(
+        cacheDir = cacheDir,
+        chatId = chatId,
+        scope = viewModelScope,
+        fetch = { messageId, path -> telegram.downloadThumbnail(chatId, messageId, path) },
+    )
+
     init {
         viewModelScope.launch {
             repository.draft(chatId)?.let { draft ->
@@ -86,10 +121,14 @@ class ChatViewModel(
 
     fun loadInitial(remoteExhausted: Boolean = _state.value.remoteExhausted) {
         initialLoaded = false
+        // Thumbnails and the open viewer outlive a page reload: resending a
+        // message reloads the page and must not blank already decoded previews.
         _state.value = ChatUiState(
             loading = true,
             remoteExhausted = remoteExhausted,
             draft = _state.value.draft,
+            thumbnails = _state.value.thumbnails,
+            viewer = _state.value.viewer,
         )
         viewModelScope.launch {
             try {
@@ -102,7 +141,10 @@ class ChatViewModel(
                     reachedStart = page.reachedStart,
                     remoteExhausted = remoteExhausted,
                     draft = _state.value.draft,
+                    thumbnails = _state.value.thumbnails,
+                    viewer = _state.value.viewer,
                 )
+                prefetchThumbnails(page.messages)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -145,7 +187,10 @@ class ChatViewModel(
             try {
                 telegram.deleteMessage(chatId, message.id).getOrThrow()
                 _state.update { current ->
-                    current.copy(messages = current.messages.filterNot { it.id == message.id })
+                    current.copy(
+                        messages = current.messages.filterNot { it.id == message.id },
+                        thumbnails = current.thumbnails - message.id,
+                    )
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -160,6 +205,11 @@ class ChatViewModel(
     fun download(message: Message) {
         val media = message.media ?: return
         if (message.id <= 0) return
+        // Photos are shown in the in-app viewer instead of an external app.
+        if (media.kind == MediaKind.PHOTO || media.kind == MediaKind.ANIMATION) {
+            openMedia(message)
+            return
+        }
         viewModelScope.launch {
             try {
                 val directory = java.io.File(cacheDir, chatId.toString()).apply { mkdirs() }
@@ -186,18 +236,219 @@ class ChatViewModel(
         }
     }
 
+    /** Clears the pending external open and closes the in-app photo viewer. */
     fun clearDownload() {
-        _state.update { it.copy(downloaded = null) }
+        _state.update { it.copy(downloaded = null, viewer = null) }
     }
 
-    private fun extensionFor(kind: com.ayurust.data.model.MediaKind): String = when (kind) {
-        com.ayurust.data.model.MediaKind.PHOTO -> "jpg"
-        com.ayurust.data.model.MediaKind.VIDEO -> "mp4"
-        com.ayurust.data.model.MediaKind.ANIMATION -> "mp4"
-        com.ayurust.data.model.MediaKind.VOICE -> "ogg"
-        com.ayurust.data.model.MediaKind.AUDIO -> "mp3"
-        com.ayurust.data.model.MediaKind.STICKER -> "webp"
-        com.ayurust.data.model.MediaKind.DOCUMENT -> "bin"
+    /**
+     * Queues preview downloads for media messages of the current page window.
+     * Ids are requested once per conversation session and [ThumbnailStore]
+     * deduplicates concurrent downloads, so repeated page loads are cheap.
+     */
+    fun requestThumbnails(messages: List<Message>) {
+        val known = _state.value.thumbnails
+        for (message in messages) {
+            val media = message.media ?: continue
+            if (message.id <= 0 || !media.kind.hasPreview) continue
+            if (known.containsKey(message.id)) continue
+            if (!requestedThumbnails.add(message.id)) continue
+            viewModelScope.launch {
+                val path = try {
+                    thumbnailStore.ensure(message)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
+                }
+                if (path != null) {
+                    _state.update { current ->
+                        current.copy(thumbnails = current.thumbnails + (message.id to path))
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Warms previews for the media of a freshly loaded page. The page size is
+     * small (the whole in-memory window is capped), and [ThumbnailStore] limits
+     * concurrency to three downloads, so a media-heavy chat fills in gradually
+     * without blocking the UI. Already requested ids are skipped.
+     */
+    private fun prefetchThumbnails(messages: List<Message>) {
+        val candidates = messages.filter { message ->
+            message.id > 0 && message.media?.kind?.hasPreview == true
+        }
+        if (candidates.isNotEmpty()) requestThumbnails(candidates)
+    }
+
+    /**
+     * Opens media on tap: photos and animations get the in-app viewer, every
+     * other kind keeps the existing "download and open externally" flow.
+     */
+    fun openMedia(message: Message) {
+        val media = message.media ?: return
+        if (message.id <= 0) return
+        if (media.kind != MediaKind.PHOTO && media.kind != MediaKind.ANIMATION) {
+            download(message)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val directory = File(cacheDir, "full/$chatId").apply { mkdirs() }
+                val target = File(directory, "${message.id}.${extensionFor(media.kind)}")
+                if (!target.isFile || target.length() == 0L) {
+                    telegram.downloadMedia(chatId, message.id, target.absolutePath).getOrThrow()
+                }
+                _state.update {
+                    it.copy(
+                        viewer = ViewerMedia(
+                            path = target.absolutePath,
+                            mimeType = media.mimeType.ifBlank { "image/jpeg" },
+                            messageId = message.id,
+                            width = media.width,
+                            height = media.height,
+                        ),
+                        error = null,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(error = error.message ?: "failed to download media")
+                }
+            }
+        }
+    }
+
+    fun closeViewer() {
+        _state.update { it.copy(viewer = null) }
+    }
+
+    /**
+     * Copies a photo picked through `GetContent` into the chat cache and sends
+     * it as a photo. The caller supplies the resolver because the ViewModel has
+     * no `Context`; the copied file never leaves app-private storage.
+     */
+    fun sendPhoto(uri: Uri, resolver: ContentResolver) {
+        if (_state.value.sending) return
+        val caption = _state.value.draft.trim()
+        _state.update { it.copy(sending = true, sendError = null) }
+        viewModelScope.launch {
+            val directory = File(cacheDir, "outbox").apply { mkdirs() }
+            val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: "image/jpeg"
+            val target = File(directory, "photo-${System.currentTimeMillis()}.${extensionForMime(mime)}")
+            try {
+                val copied = withContext(Dispatchers.IO) {
+                    resolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    target.length()
+                }
+                check(copied > 0L) { "could not read the selected image" }
+                telegram.sendPhoto(chatId, target.absolutePath, caption).getOrThrow()
+                if (caption.isNotEmpty()) {
+                    draftJob?.cancel()
+                    _state.update { it.copy(draft = "") }
+                    repository.setDraft(chatId, "")
+                }
+                loadInitial()
+                _state.update { it.copy(sending = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(sending = false, sendError = error.message ?: "photo was not sent")
+                }
+            } finally {
+                target.delete()
+            }
+        }
+    }
+
+    /**
+     * Sends a video note produced by the recorder module. The file lives in the
+     * app cache; it is deleted after the upload so the cache cannot grow without
+     * bound, which also means a failed upload cannot be retried from here.
+     */
+    fun sendVideoNote(path: String, width: Int, height: Int, durationSecs: Int) {
+        if (_state.value.sending) return
+        val file = File(path)
+        if (!file.isFile) {
+            _state.update { it.copy(sendError = "recorded video is gone") }
+            return
+        }
+        val temporaryId = -System.currentTimeMillis()
+        val optimistic = Message(
+            id = temporaryId,
+            chatId = chatId,
+            senderId = null,
+            sentAt = System.currentTimeMillis() / 1_000,
+            text = "",
+            outgoing = true,
+            status = MessageStatus.SENDING,
+            replyTo = _state.value.replyingTo?.id,
+            media = MediaRef(
+                id = "local-$temporaryId",
+                kind = MediaKind.VIDEO_NOTE,
+                sizeBytes = file.length(),
+                mimeType = "video/mp4",
+                width = width,
+                height = height,
+                durationSecs = durationSecs,
+            ),
+        )
+        _state.update {
+            it.copy(
+                messages = (listOf(optimistic) + it.messages).take(maxInMemory),
+                sending = true,
+                sendError = null,
+                replyingTo = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                telegram.sendVideoNote(chatId, path, width, height, durationSecs).getOrThrow()
+                loadInitial()
+                _state.update { it.copy(sending = false) }
+                prefetchThumbnails(_state.value.messages)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.map {
+                            if (it.id == temporaryId) it.copy(status = MessageStatus.FAILED) else it
+                        },
+                        sending = false,
+                        sendError = error.message ?: "video message was not sent",
+                    )
+                }
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    private fun extensionFor(kind: MediaKind): String = when (kind) {
+        MediaKind.PHOTO -> "jpg"
+        MediaKind.VIDEO -> "mp4"
+        MediaKind.VIDEO_NOTE -> "mp4"
+        MediaKind.ANIMATION -> "mp4"
+        MediaKind.VOICE -> "ogg"
+        MediaKind.AUDIO -> "mp3"
+        MediaKind.STICKER -> "webp"
+        MediaKind.DOCUMENT -> "bin"
+    }
+
+    private fun extensionForMime(mimeType: String): String = when (mimeType.lowercase()) {
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "image/gif" -> "gif"
+        "image/heic", "image/heif" -> "heic"
+        else -> "jpg"
     }
 
     fun send(text: String) {
@@ -263,6 +514,7 @@ class ChatViewModel(
                         .take(maxInMemory)
                     current.copy(messages = merged)
                 }
+                prefetchThumbnails(page.messages)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -300,6 +552,7 @@ class ChatViewModel(
                         windowLimitReached = merged.size >= maxInMemory,
                     )
                 }
+                prefetchThumbnails(page.messages)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {

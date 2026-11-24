@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::error::StorageResult;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 4;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS chats (
@@ -111,6 +111,44 @@ pub fn migrate(conn: &mut Connection) -> StorageResult<i64> {
         )?;
         tx.pragma_update(None, "user_version", 2)?;
         version = 2;
+    }
+    if version < 3 {
+        // Media metadata needed to lay out bubbles before any bytes arrive:
+        // aspect ratio, duration and the original document name. `pin_order`
+        // mirrors the server's pinned-dialog order instead of guessing from
+        // timestamps.
+        tx.execute_batch(
+            "ALTER TABLE messages ADD COLUMN media_width INTEGER;
+             ALTER TABLE messages ADD COLUMN media_height INTEGER;
+             ALTER TABLE messages ADD COLUMN media_duration INTEGER;
+             ALTER TABLE messages ADD COLUMN media_name TEXT;
+             ALTER TABLE chats ADD COLUMN pin_order INTEGER NOT NULL DEFAULT 0;
+
+             DROP INDEX IF EXISTS idx_chats_dialog_order;
+             CREATE INDEX idx_chats_dialog_order
+                 ON chats (archived, pinned DESC, pin_order ASC,
+                           last_message_ts DESC, last_message_id DESC, id DESC);",
+        )?;
+        tx.pragma_update(None, "user_version", 3)?;
+        version = 3;
+    }
+    if version < 4 {
+        // Dialog folders are a server-side concept. The definitions are cached
+        // so the tab strip renders before the first network round-trip, and
+        // membership is resolved during sync into a comma-separated id list,
+        // which keeps the list query index-friendly without a join table.
+        tx.execute_batch(
+            "ALTER TABLE chats ADD COLUMN folder_ids TEXT NOT NULL DEFAULT '';
+
+             CREATE TABLE IF NOT EXISTS dialog_folders (
+                 id         INTEGER PRIMARY KEY,
+                 title      TEXT    NOT NULL DEFAULT '',
+                 emoticon   TEXT,
+                 sort_order INTEGER NOT NULL DEFAULT 0
+             );",
+        )?;
+        tx.pragma_update(None, "user_version", 4)?;
+        version = 4;
     }
     tx.commit()?;
     Ok(version)

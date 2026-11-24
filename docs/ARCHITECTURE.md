@@ -81,12 +81,16 @@ Single `rusqlite` connection owned by the Rust facade, WAL, `synchronous=NORMAL`
 
 ```sql
 chats(id PK, kind, title, last_message_preview, last_message_ts, last_message_id,
-      unread_count, pinned, muted, archived, avatar_color, updated_at)
-  INDEX (archived, pinned DESC, last_message_ts DESC, last_message_id DESC, id DESC)
+      unread_count, pinned, pin_order, archived, muted, avatar_color,
+      folder_ids, updated_at)
+  INDEX (archived, pinned DESC, pin_order ASC, last_message_ts DESC,
+         last_message_id DESC, id DESC)
 messages(chat_id, id, sender_id, sent_at, text, outgoing, status,
          reply_to, media_id, media_kind, media_size, media_mime,
+         media_width, media_height, media_duration, media_name,
          PRIMARY KEY(chat_id, id)) WITHOUT ROWID
   INDEX (chat_id, id DESC)
+dialog_folders(id PK, title, emoticon, sort_order)
 settings(key PK, value, updated_at)
 plugin_kv(plugin_id, key, PK(plugin_id, key), value)
 accounts(id PK, user_id, dc_id, phone, authorized, updated_at)
@@ -94,6 +98,10 @@ accounts(id PK, user_id, dc_id, phone, authorized, updated_at)
 
 * Dialogs are denormalised: the chat list is one indexed query and never joins
   the message table.
+* Folder membership is resolved once per sync into `folder_ids` (`",2,7,"`), so
+  switching tabs is still a single indexed scan with a `LIKE` suffix match.
+  `pin_order` mirrors `messages.getPinnedDialogs`; wall-clock order is only a
+  tie-breaker.
 * History uses keyset pagination (`id < before`), fetching `limit + 1` rows to
   know whether more local history exists.
 * Inserting an old page never overwrites a newer dialog preview; same-second
@@ -102,9 +110,10 @@ accounts(id PK, user_id, dc_id, phone, authorized, updated_at)
 * Incoming messages are idempotent and increment unread once.
 * Migrations are forward-only, transactional, guarded by `PRAGMA user_version`;
   a newer schema refuses to open rather than corrupting data. v2 adds
-  `last_message_id` and preserves existing v1 databases.
-* Media bytes are never stored in the message row, only metadata. Media caching
-  and quotas arrive with the media pipeline.
+  `last_message_id`, v3 adds media metadata and `pin_order`, v4 adds folders.
+* Media bytes are never stored in the message row, only metadata. Downloaded
+  bytes live in the app cache (`thumbs/`, `full/`, `media/`); quotas are not
+  enforced yet.
 * MTProto session keys will **not** live in this database; they require
   Keystore-backed encryption and are a Stage 4 design item.
 

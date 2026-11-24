@@ -9,6 +9,7 @@
 //! are testable on the host; the FFI facade decides where the session file and
 //! the cache database live.
 
+pub mod folders;
 pub mod login;
 pub mod session;
 
@@ -29,8 +30,8 @@ use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+pub use folders::{folder_ids_for, RemoteFolder};
 pub use login::{LoginFlow, LoginStep};
-
 /// Developer credentials from <https://my.telegram.org>. `api_hash` is a
 /// secret: it lives in the encrypted app config, never in the cache database
 /// or in a plugin-visible setting.
@@ -112,6 +113,15 @@ pub struct RemoteDialog {
     pub unread_count: u32,
     pub pinned: bool,
     pub archived: bool,
+    pub muted: bool,
+    /// Account is a bot (bots are users).
+    pub is_bot: bool,
+    /// The account is in the user's contact list.
+    pub is_contact: bool,
+    /// Small group or megagroup.
+    pub is_group: bool,
+    /// Broadcast channel (not a megagroup).
+    pub is_broadcast: bool,
     pub last_message: Option<RemoteMessage>,
 }
 
@@ -343,10 +353,85 @@ impl TelegramSession {
         Ok(())
     }
 
+    /// Folder definitions in the account's tab order. `chatlist`-style folders
+    /// (shared chat folders) are skipped: they need a separate peer context and
+    /// do not appear in the normal tab strip.
+    pub fn fetch_folders(&mut self) -> Result<Vec<RemoteFolder>, MtError> {
+        use grammers_client::tl;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::GetDialogFilters {}),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::messages::DialogFilters::Filters(filters) = response;
+        let mut result = Vec::new();
+        for (index, filter) in filters.filters.iter().enumerate() {
+            let tl::enums::DialogFilter::Filter(filter) = filter else {
+                continue;
+            };
+            let peers = |list: &[tl::enums::InputPeer]| -> Vec<i64> {
+                list.iter().filter_map(input_peer_dialog_id).collect()
+            };
+            let title = match &filter.title {
+                tl::enums::TextWithEntities::Entities(text) => text.text.clone(),
+            };
+            result.push(RemoteFolder {
+                id: i64::from(filter.id),
+                title,
+                emoticon: filter.emoticon.clone(),
+                sort_order: index as i64,
+                pinned_peers: peers(&filter.pinned_peers),
+                include_peers: peers(&filter.include_peers),
+                exclude_peers: peers(&filter.exclude_peers),
+                contacts: filter.contacts,
+                non_contacts: filter.non_contacts,
+                groups: filter.groups,
+                broadcasts: filter.broadcasts,
+                bots: filter.bots,
+                exclude_muted: filter.exclude_muted,
+                exclude_read: filter.exclude_read,
+                exclude_archived: filter.exclude_archived,
+            });
+        }
+        Ok(result)
+    }
+
+    /// Returns peer ids in the server's pinned order (most recently pinned
+    /// first) for the main folder.
+    pub fn fetch_pinned_order(&mut self) -> Result<Vec<i64>, MtError> {
+        use grammers_client::tl::enums::Peer as RawPeer;
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(
+                &grammers_client::tl::functions::messages::GetPinnedDialogs { folder_id: 0 },
+            ))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let grammers_client::tl::enums::messages::PeerDialogs::Dialogs(peers) = response;
+        let mut result = Vec::with_capacity(peers.dialogs.len());
+        for dialog in peers.dialogs {
+            let grammers_client::tl::enums::Dialog::Dialog(dialog) = dialog else {
+                continue;
+            };
+            let chat_id = match dialog.peer {
+                RawPeer::User(peer) => peer.user_id,
+                RawPeer::Chat(peer) => -peer.chat_id,
+                RawPeer::Channel(peer) => -(1_000_000_000_000 + peer.channel_id),
+            };
+            result.push(chat_id);
+        }
+        Ok(result)
+    }
+
     /// Fetches dialogs and remembers peer references so later calls can send
     /// messages without another username lookup.
     pub fn fetch_dialogs(&mut self, limit: usize) -> Result<Vec<RemoteDialog>, MtError> {
         let mut result = Vec::new();
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
         let mut dialogs = self.client.iter_dialogs();
         while result.len() < limit {
             let Some(dialog) = self
@@ -369,6 +454,7 @@ impl TelegramSession {
                 Peer::Channel(_) => RemoteChatKind::Channel,
             };
             let (unread_count, pinned) = raw_dialog_flags(&dialog);
+            let (is_bot, is_contact, is_group, is_broadcast) = dialog_flags(&dialog);
             let last_message = dialog.last_message.as_ref().map(|message| RemoteMessage {
                 id: i64::from(message.id()),
                 chat_id,
@@ -392,6 +478,11 @@ impl TelegramSession {
                 unread_count,
                 pinned,
                 archived: false,
+                muted: raw_dialog_muted(&dialog, now_secs),
+                is_bot,
+                is_contact,
+                is_group,
+                is_broadcast,
                 last_message,
             });
         }
@@ -463,6 +554,73 @@ impl TelegramSession {
         })
     }
 
+    /// Uploads a local file as a photo message.
+    pub fn send_photo(
+        &mut self,
+        chat_id: i64,
+        path: &std::path::Path,
+        caption: &str,
+    ) -> Result<RemoteMessage, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let uploaded = self.upload(path)?;
+        let mut input = InputMessage::new();
+        let caption = caption.trim();
+        if !caption.is_empty() {
+            input = input.text(caption);
+        }
+        let message = self
+            .runtime
+            .block_on(self.client.send_message(peer, input.photo(uploaded)))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
+    }
+
+    /// Uploads a local square video as a round video message ("video note").
+    pub fn send_video_note(
+        &mut self,
+        chat_id: i64,
+        path: &std::path::Path,
+        width: u32,
+        height: u32,
+        duration_secs: u32,
+    ) -> Result<RemoteMessage, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let uploaded = self.upload(path)?;
+        let video = grammers_client::media::InputVideo::new(uploaded)
+            .round_message(true)
+            .mime_type("video/mp4")
+            .size(
+                width.min(i32::MAX as u32) as i32,
+                height.min(i32::MAX as u32) as i32,
+            )
+            .duration(std::time::Duration::from_secs(u64::from(
+                duration_secs.max(1),
+            )));
+        let message = self
+            .runtime
+            .block_on(
+                self.client
+                    .send_message(peer, InputMessage::new().media(video)),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
+    }
+
+    fn upload(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<grammers_client::media::Uploaded, MtError> {
+        if !path.is_file() {
+            return Err(MtError::Config(format!(
+                "file does not exist: {}",
+                path.display()
+            )));
+        }
+        self.runtime
+            .block_on(self.client.upload_file(path))
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
     /// Deletes one message for the current account. Chat history is local-only
     /// for participants who did not request deletion.
     pub fn delete_message(&mut self, chat_id: i64, message_id: i64) -> Result<(), MtError> {
@@ -482,6 +640,60 @@ impl TelegramSession {
         message_id: i64,
         destination: &std::path::Path,
     ) -> Result<u64, MtError> {
+        let media = self.message_media(chat_id, message_id)?;
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        self.runtime
+            .block_on(self.client.download_media(&media, destination))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        file_size(destination)
+    }
+
+    /// Downloads the largest thumbnail no wider than `max_width` pixels. Photos
+    /// and video/sticker documents both expose thumbnails, so list rendering
+    /// never needs the full file.
+    pub fn download_thumbnail(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        destination: &std::path::Path,
+        max_width: u32,
+    ) -> Result<u64, MtError> {
+        let media = self.message_media(chat_id, message_id)?;
+        let thumbs = match &media {
+            Media::Photo(photo) => photo.thumbs(),
+            Media::Document(document) => document.thumbs(),
+            Media::Sticker(sticker) => sticker.document.thumbs(),
+            _ => Vec::new(),
+        };
+        let usable: Vec<_> = thumbs
+            .into_iter()
+            .filter(|thumb| thumb.size() > 0)
+            .collect();
+        let thumb = usable
+            .iter()
+            .filter(|thumb| thumb_width(thumb).is_some_and(|width| width >= max_width))
+            .min_by_key(|thumb| thumb_width(thumb).unwrap_or(u32::MAX))
+            .or_else(|| {
+                usable
+                    .iter()
+                    .max_by_key(|thumb| thumb_width(thumb).unwrap_or(0))
+            })
+            .ok_or_else(|| MtError::Config("media has no thumbnail".into()))?
+            .clone();
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        self.runtime
+            .block_on(self.client.download_media(&thumb, destination))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        file_size(destination)
+    }
+
+    fn message_media(&mut self, chat_id: i64, message_id: i64) -> Result<Media, MtError> {
         let peer = self.peer_ref(chat_id)?;
         let id = message_id.min(i32::MAX as i64).max(1) as i32;
         let messages = self
@@ -493,20 +705,9 @@ impl TelegramSession {
             .flatten()
             .next()
             .ok_or_else(|| MtError::Session(format!("message {message_id} not found")))?;
-        let media = message
+        message
             .media()
-            .ok_or_else(|| MtError::Config("message has no media".into()))?;
-        if destination.exists() {
-            std::fs::remove_file(destination)
-                .map_err(|error| MtError::Session(error.to_string()))?;
-        }
-        self.runtime
-            .block_on(self.client.download_media(&media, destination))
-            .map_err(|error| MtError::Network(error.to_string()))?;
-        let size = std::fs::metadata(destination)
-            .map_err(|error| MtError::Session(error.to_string()))?
-            .len();
-        Ok(size)
+            .ok_or_else(|| MtError::Config("message has no media".into()))
     }
 
     /// Marks the dialog as read on the server. The caller must already have
@@ -544,12 +745,58 @@ impl Drop for TelegramSession {
     }
 }
 
+/// Classifies a dialog for folder rules: `(is_bot, is_contact, is_group,
+/// is_broadcast)`.
+fn dialog_flags(dialog: &grammers_client::peer::Dialog) -> (bool, bool, bool, bool) {
+    use grammers_client::tl;
+    match dialog.peer() {
+        Peer::User(user) => {
+            let (bot, contact) = match &user.raw {
+                tl::enums::User::User(raw) => (raw.bot, raw.contact),
+                tl::enums::User::Empty(_) => (false, false),
+            };
+            (bot, contact, false, false)
+        }
+        Peer::Group(_) | Peer::Community(_) => (false, false, true, false),
+        Peer::Channel(channel) => (false, false, channel.raw.megagroup, channel.raw.broadcast),
+    }
+}
+
+/// Maps a folder peer reference to the Bot API dialog id used everywhere else.
+fn input_peer_dialog_id(peer: &grammers_client::tl::enums::InputPeer) -> Option<i64> {
+    use grammers_client::tl::enums::InputPeer;
+    match peer {
+        InputPeer::User(user) => Some(user.user_id),
+        InputPeer::Chat(chat) => Some(-chat.chat_id),
+        InputPeer::Channel(channel) => Some(-(1_000_000_000_000 + channel.channel_id)),
+        _ => None,
+    }
+}
+
 fn raw_dialog_flags(dialog: &grammers_client::peer::Dialog) -> (u32, bool) {
     use grammers_client::tl;
     match &dialog.raw {
         tl::enums::Dialog::Dialog(value) => (value.unread_count.max(0) as u32, value.pinned),
         tl::enums::Dialog::Folder(value) => (0, value.pinned),
         tl::enums::Dialog::Community(_) => (0, false),
+    }
+}
+
+/// True when the dialog's notification settings silence it right now.
+///
+/// `mute_until` is unix seconds; zero means "not muted". Comparing against the
+/// local clock is intentional: Telegram does not resend the dialog when a mute
+/// expires.
+fn raw_dialog_muted(dialog: &grammers_client::peer::Dialog, now_secs: i64) -> bool {
+    use grammers_client::tl;
+    let settings = match &dialog.raw {
+        tl::enums::Dialog::Dialog(value) => &value.notify_settings,
+        tl::enums::Dialog::Folder(_) | tl::enums::Dialog::Community(_) => return false,
+    };
+    match settings {
+        tl::enums::PeerNotifySettings::Settings(settings) => settings
+            .mute_until
+            .is_some_and(|until| i64::from(until) > now_secs),
     }
 }
 
@@ -578,40 +825,159 @@ fn remote_update(update: &grammers_client::update::Update) -> Option<RemoteUpdat
 
 fn remote_media(message: &grammers_client::message::Message) -> Option<MediaRef> {
     match message.media()? {
-        Media::Photo(photo) => Some(MediaRef {
-            id: photo.id().to_string(),
-            kind: MediaKind::Photo,
-            size_bytes: photo.size().unwrap_or(0) as u64,
-            mime_type: "image/jpeg".into(),
-        }),
+        Media::Photo(photo) => {
+            let (width, height) = photo_dimensions(&photo).unwrap_or((None, None));
+            Some(MediaRef {
+                id: photo.id().to_string(),
+                kind: MediaKind::Photo,
+                size_bytes: photo.size().unwrap_or(0) as u64,
+                mime_type: "image/jpeg".into(),
+                width,
+                height,
+                duration_secs: None,
+                file_name: None,
+            })
+        }
         Media::Document(document) => {
             let mime = document.mime_type().unwrap_or_default().to_string();
-            let kind = if mime.starts_with("video/") {
+            let rounds = document_video_is_round(&document);
+            let kind = if rounds {
+                MediaKind::VideoNote
+            } else if document_is_voice(&document) {
+                MediaKind::Voice
+            } else if document_is_animated(&document) {
+                MediaKind::Animation
+            } else if mime.starts_with("video/") {
                 MediaKind::Video
             } else if mime.starts_with("audio/") {
                 MediaKind::Audio
             } else {
                 MediaKind::Document
             };
+            let (width, height) = document
+                .resolution()
+                .map(|(w, h)| (u32::try_from(w).ok(), u32::try_from(h).ok()))
+                .unwrap_or((None, None));
             Some(MediaRef {
                 id: document.id().to_string(),
                 kind,
                 size_bytes: document.size().unwrap_or(0) as u64,
                 mime_type: mime,
+                width,
+                height,
+                duration_secs: document.duration().map(|seconds| seconds.max(0.0) as u32),
+                file_name: document.name().map(str::to_string),
             })
         }
-        Media::Sticker(sticker) => Some(MediaRef {
-            id: sticker.document.id().to_string(),
-            kind: MediaKind::Sticker,
-            size_bytes: sticker.document.size().unwrap_or(0) as u64,
-            mime_type: sticker
+        Media::Sticker(sticker) => {
+            let (width, height) = sticker
                 .document
-                .mime_type()
-                .unwrap_or("application/x-tgsticker")
-                .to_string(),
-        }),
+                .resolution()
+                .map(|(w, h)| (u32::try_from(w).ok(), u32::try_from(h).ok()))
+                .unwrap_or((None, None));
+            Some(MediaRef {
+                id: sticker.document.id().to_string(),
+                kind: MediaKind::Sticker,
+                size_bytes: sticker.document.size().unwrap_or(0) as u64,
+                mime_type: sticker
+                    .document
+                    .mime_type()
+                    .unwrap_or("application/x-tgsticker")
+                    .to_string(),
+                width,
+                height,
+                duration_secs: None,
+                file_name: None,
+            })
+        }
         _ => None,
     }
+}
+
+/// Width of a thumbnail in pixels, when known.
+fn thumb_width(thumb: &grammers_client::media::PhotoSize) -> Option<u32> {
+    use grammers_client::media::PhotoSize;
+    match thumb {
+        PhotoSize::Size(size) => u32::try_from(size.width).ok(),
+        PhotoSize::Cached(size) => u32::try_from(size.width).ok(),
+        PhotoSize::Progressive(size) => u32::try_from(size.width).ok(),
+        PhotoSize::Stripped(_) | PhotoSize::Path(_) | PhotoSize::Empty(_) => None,
+    }
+}
+
+fn file_size(path: &std::path::Path) -> Result<u64, MtError> {
+    std::fs::metadata(path)
+        .map(|metadata| metadata.len())
+        .map_err(|error| MtError::Session(error.to_string()))
+}
+
+/// Pixel dimensions of the largest thumbnail, when Telegram reports them.
+fn photo_dimensions(photo: &grammers_client::media::Photo) -> Option<(Option<u32>, Option<u32>)> {
+    photo.thumbs().iter().rev().find_map(|thumb| match thumb {
+        grammers_client::media::PhotoSize::Size(size) => Some((
+            u32::try_from(size.width).ok(),
+            u32::try_from(size.height).ok(),
+        )),
+        grammers_client::media::PhotoSize::Cached(size) => Some((
+            u32::try_from(size.width).ok(),
+            u32::try_from(size.height).ok(),
+        )),
+        grammers_client::media::PhotoSize::Progressive(size) => Some((
+            u32::try_from(size.width).ok(),
+            u32::try_from(size.height).ok(),
+        )),
+        _ => None,
+    })
+}
+
+/// Telegram marks round video messages with `DocumentAttributeVideo.round_message`.
+fn document_video_is_round(document: &grammers_client::media::Document) -> bool {
+    document
+        .raw
+        .document
+        .as_ref()
+        .map(|raw| match raw {
+            grammers_client::tl::enums::Document::Document(inner) => inner
+                .attributes
+                .iter()
+                .any(|attr| matches!(attr, grammers_client::tl::enums::DocumentAttribute::Video(video) if video.round_message)),
+            grammers_client::tl::enums::Document::Empty(_) => false,
+        })
+        .unwrap_or(false)
+}
+
+fn document_is_voice(document: &grammers_client::media::Document) -> bool {
+    document
+        .raw
+        .document
+        .as_ref()
+        .map(|raw| match raw {
+            grammers_client::tl::enums::Document::Document(inner) => inner
+                .attributes
+                .iter()
+                .any(|attr| matches!(attr, grammers_client::tl::enums::DocumentAttribute::Audio(audio) if audio.voice)),
+            grammers_client::tl::enums::Document::Empty(_) => false,
+        })
+        .unwrap_or(false)
+}
+
+fn document_is_animated(document: &grammers_client::media::Document) -> bool {
+    document
+        .raw
+        .document
+        .as_ref()
+        .map(|raw| match raw {
+            grammers_client::tl::enums::Document::Document(inner) => {
+                inner.attributes.iter().any(|attr| {
+                    matches!(
+                        attr,
+                        grammers_client::tl::enums::DocumentAttribute::Animated
+                    )
+                })
+            }
+            grammers_client::tl::enums::Document::Empty(_) => false,
+        })
+        .unwrap_or(false)
 }
 
 fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteMessage> {

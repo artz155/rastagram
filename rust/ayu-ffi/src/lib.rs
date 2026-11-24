@@ -11,9 +11,11 @@ use std::sync::{Arc, Mutex};
 use ayu_core::ghost::{Decision, GhostAuditEntry, GhostPolicy, GhostSettings, OutboundAction};
 use ayu_core::lifecycle::{AppLifecycle, LifecycleConfig, LifecycleEffect, LifecycleState};
 use ayu_core::model::{
-    ChatKind, ChatSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
+    ChatKind, ChatSummary, FolderSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
 };
-use ayu_mtproto::{LoginStep, MtError, RemoteChatKind, TelegramConfig, TelegramSession};
+use ayu_mtproto::{
+    folder_ids_for, LoginStep, MtError, RemoteChatKind, TelegramConfig, TelegramSession,
+};
 use ayu_plugins::elyx::inspect_elyx;
 use ayu_plugins::package::{inspect_ayup, read_package_entry};
 use ayu_plugins::{
@@ -89,6 +91,7 @@ pub enum FfiMessageStatus {
 pub enum FfiMediaKind {
     Photo,
     Video,
+    VideoNote,
     Animation,
     Voice,
     Audio,
@@ -112,11 +115,23 @@ pub struct FfiChat {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiFolder {
+    pub id: i64,
+    pub title: String,
+    pub emoticon: Option<String>,
+    pub unread_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiMedia {
     pub id: String,
     pub kind: FfiMediaKind,
     pub size_bytes: u64,
     pub mime_type: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub duration_secs: Option<u32>,
+    pub file_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -328,6 +343,7 @@ impl From<MediaKind> for FfiMediaKind {
         match value {
             MediaKind::Photo => FfiMediaKind::Photo,
             MediaKind::Video => FfiMediaKind::Video,
+            MediaKind::VideoNote => FfiMediaKind::VideoNote,
             MediaKind::Animation => FfiMediaKind::Animation,
             MediaKind::Voice => FfiMediaKind::Voice,
             MediaKind::Audio => FfiMediaKind::Audio,
@@ -342,6 +358,7 @@ impl From<FfiMediaKind> for MediaKind {
         match value {
             FfiMediaKind::Photo => MediaKind::Photo,
             FfiMediaKind::Video => MediaKind::Video,
+            FfiMediaKind::VideoNote => MediaKind::VideoNote,
             FfiMediaKind::Animation => MediaKind::Animation,
             FfiMediaKind::Voice => MediaKind::Voice,
             FfiMediaKind::Audio => MediaKind::Audio,
@@ -403,6 +420,10 @@ impl From<Message> for FfiMessage {
                 kind: media.kind.into(),
                 size_bytes: media.size_bytes,
                 mime_type: media.mime_type,
+                width: media.width,
+                height: media.height,
+                duration_secs: media.duration_secs,
+                file_name: media.file_name,
             }),
         }
     }
@@ -424,6 +445,10 @@ impl From<FfiMessage> for Message {
                 kind: media.kind.into(),
                 size_bytes: media.size_bytes,
                 mime_type: media.mime_type,
+                width: media.width,
+                height: media.height,
+                duration_secs: media.duration_secs,
+                file_name: media.file_name,
             }),
         }
     }
@@ -572,6 +597,39 @@ impl AyuCore {
         Ok(state
             .store
             .list_dialogs(archived, offset, limit)?
+            .into_iter()
+            .map(FfiChat::from)
+            .collect())
+    }
+
+    /// Dialog folders synced from the account, in tab order.
+    pub fn folders(&self) -> AyuResult<Vec<FfiFolder>> {
+        let state = self.lock();
+        Ok(state
+            .store
+            .folders()?
+            .into_iter()
+            .map(|folder| FfiFolder {
+                id: folder.id,
+                title: folder.title,
+                emoticon: folder.emoticon,
+                unread_count: folder.unread_count,
+            })
+            .collect())
+    }
+
+    /// Same paging as [`AyuCore::list_dialogs`], restricted to one folder.
+    pub fn list_dialogs_in_folder(
+        &self,
+        folder_id: i64,
+        archived: bool,
+        offset: u32,
+        limit: u32,
+    ) -> AyuResult<Vec<FfiChat>> {
+        let state = self.lock();
+        Ok(state
+            .store
+            .list_dialogs_in_folder(folder_id, archived, offset, limit)?
             .into_iter()
             .map(FfiChat::from)
             .collect())
@@ -740,16 +798,21 @@ impl AyuCore {
     /// dialogs applied. Unread counts come from the server; local optimistic
     /// state is overwritten on purpose during a full sync.
     pub fn telegram_sync_dialogs(&self, limit: u32) -> AyuResult<u32> {
-        let dialogs = {
+        let (dialogs, folders) = {
             let mut guard = self.lock_telegram();
             let session = guard
                 .as_mut()
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-            session.fetch_dialogs(limit.clamp(1, 500) as usize)?
+            let dialogs = session.fetch_dialogs(limit.clamp(1, 500) as usize)?;
+            // Folders are a separate, cheap request. A failure must not fail the
+            // dialog sync: the cached definitions stay usable.
+            let folders = session.fetch_folders().unwrap_or_default();
+            (dialogs, folders)
         };
         let now = now_unix_ms();
         let mut state = self.lock();
         for dialog in &dialogs {
+            let folder_ids = folder_ids_for(&folders, dialog);
             let chat = FfiChat {
                 id: dialog.chat_id,
                 kind: match dialog.kind {
@@ -776,11 +839,12 @@ impl AyuCore {
                     .unwrap_or(0),
                 unread_count: dialog.unread_count,
                 pinned: dialog.pinned,
-                muted: false,
+                muted: dialog.muted,
                 archived: dialog.archived,
                 avatar_color: avatar_color(dialog.chat_id),
             };
             state.store.upsert_chat(&chat.clone().into(), now)?;
+            state.store.set_chat_folders(dialog.chat_id, &folder_ids)?;
             if let Some(message) = &dialog.last_message {
                 state.store.insert_message(&Message {
                     id: message.id,
@@ -795,6 +859,29 @@ impl AyuCore {
                 })?;
             }
         }
+        // The pinned flag alone does not carry the user's ordering; ask for it
+        // once per sync. A failure here must not fail the dialog sync.
+        let pinned = {
+            let mut guard = self.lock_telegram();
+            match guard.as_mut() {
+                Some(session) => session.fetch_pinned_order().unwrap_or_default(),
+                None => Vec::new(),
+            }
+        };
+        if !pinned.is_empty() {
+            state.store.apply_pinned_order(&pinned)?;
+        }
+        let folder_summaries: Vec<FolderSummary> = folders
+            .iter()
+            .map(|folder| FolderSummary {
+                id: folder.id,
+                title: folder.title.clone(),
+                emoticon: folder.emoticon.clone(),
+                sort_order: folder.sort_order,
+                unread_count: 0,
+            })
+            .collect();
+        state.store.replace_folders(&folder_summaries)?;
         Ok(dialogs.len() as u32)
     }
 
@@ -967,6 +1054,94 @@ impl AyuCore {
             state.store.upsert_chat(&chat.into(), now)?;
         }
         Ok(ffi)
+    }
+
+    /// Uploads a local image and sends it as a photo message.
+    pub fn telegram_send_photo(
+        &self,
+        chat_id: i64,
+        path: String,
+        caption: String,
+    ) -> AyuResult<FfiMessage> {
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_photo(chat_id, std::path::Path::new(&path), &caption)?
+        };
+        let ffi = FfiMessage::from(remote_to_message(sent, MessageStatus::Sent));
+        let now = now_unix_ms();
+        let mut state = self.lock();
+        state.store.insert_message(&ffi.clone().into())?;
+        if let Some(chat) = state.store.chat(chat_id)? {
+            let mut chat: FfiChat = chat.into();
+            chat.last_message_preview = if ffi.text.is_empty() {
+                "Photo".to_string()
+            } else {
+                ffi.text.clone()
+            };
+            chat.last_message_ts = ffi.sent_at;
+            chat.last_message_id = ffi.id;
+            state.store.upsert_chat(&chat.into(), now)?;
+        }
+        Ok(ffi)
+    }
+
+    /// Uploads a local square video and sends it as a round video message.
+    pub fn telegram_send_video_note(
+        &self,
+        chat_id: i64,
+        path: String,
+        width: u32,
+        height: u32,
+        duration_secs: u32,
+    ) -> AyuResult<FfiMessage> {
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_video_note(
+                chat_id,
+                std::path::Path::new(&path),
+                width,
+                height,
+                duration_secs,
+            )?
+        };
+        let ffi = FfiMessage::from(remote_to_message(sent, MessageStatus::Sent));
+        let now = now_unix_ms();
+        let mut state = self.lock();
+        state.store.insert_message(&ffi.clone().into())?;
+        if let Some(chat) = state.store.chat(chat_id)? {
+            let mut chat: FfiChat = chat.into();
+            chat.last_message_preview = "Video message".to_string();
+            chat.last_message_ts = ffi.sent_at;
+            chat.last_message_id = ffi.id;
+            state.store.upsert_chat(&chat.into(), now)?;
+        }
+        Ok(ffi)
+    }
+
+    /// Downloads a small thumbnail (JPEG) for one message's media.
+    pub fn telegram_download_thumbnail(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        path: String,
+        max_width: u32,
+    ) -> AyuResult<u64> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.download_thumbnail(
+            chat_id,
+            message_id,
+            std::path::Path::new(&path),
+            max_width,
+        )?)
     }
 
     // ------------------------------------------------------------ lifecycle
@@ -1536,6 +1711,10 @@ fn media_to_ffi(media: MediaRef) -> FfiMedia {
         kind: media.kind.into(),
         size_bytes: media.size_bytes,
         mime_type: media.mime_type,
+        width: media.width,
+        height: media.height,
+        duration_secs: media.duration_secs,
+        file_name: media.file_name,
     }
 }
 

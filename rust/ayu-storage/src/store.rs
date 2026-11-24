@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use ayu_core::model::{
-    ChatKind, ChatSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
+    ChatKind, ChatSummary, FolderSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::time::Duration;
@@ -184,7 +184,8 @@ impl Store {
                     unread_count, pinned, muted, archived, avatar_color
              FROM chats
              WHERE archived = ?1
-             ORDER BY pinned DESC, last_message_ts DESC, last_message_id DESC, id DESC
+             ORDER BY pinned DESC, pin_order ASC, last_message_ts DESC,
+                      last_message_id DESC, id DESC
              LIMIT ?2 OFFSET ?3",
         )?;
         let rows = stmt.query_map(params![archived as i64, limit, offset as i64], map_chat)?;
@@ -230,6 +231,108 @@ impl Store {
             "UPDATE chats SET archived = ?2 WHERE id = ?1",
             params![chat_id, archived as i64],
         )? > 0)
+    }
+
+    /// Applies the server's pinned-dialog order. `order` is the peer list as
+    /// returned by `messages.getPinnedDialogs` (most recent pin first). Chats
+    /// that are no longer pinned get order 0 so a stale order cannot leak into
+    /// the next session.
+    pub fn apply_pinned_order(&mut self, order: &[i64]) -> StorageResult<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE chats SET pin_order = 0", [])?;
+        let mut stmt = tx.prepare("UPDATE chats SET pin_order = ?2, pinned = 1 WHERE id = ?1")?;
+        for (index, chat_id) in order.iter().enumerate() {
+            stmt.execute(params![chat_id, index as i64])?;
+        }
+        drop(stmt);
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Replaces the cached folder definitions. Folders are few (Telegram caps
+    /// them at 10 on most accounts), so a delete-and-insert is cheaper and less
+    /// error-prone than diffing.
+    pub fn replace_folders(&mut self, folders: &[FolderSummary]) -> StorageResult<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM dialog_folders", [])?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO dialog_folders (id, title, emoticon, sort_order)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for folder in folders {
+                stmt.execute(params![
+                    folder.id,
+                    folder.title,
+                    folder.emoticon,
+                    folder.sort_order
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Folder definitions in display order, with the unread total of each
+    /// folder's non-archived chats.
+    pub fn folders(&self) -> StorageResult<Vec<FolderSummary>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT f.id, f.title, f.emoticon, f.sort_order,
+                    COALESCE((SELECT SUM(c.unread_count) FROM chats c
+                              WHERE c.archived = 0
+                                AND c.folder_ids LIKE '%,' || f.id || ',%'), 0)
+             FROM dialog_folders f
+             ORDER BY f.sort_order ASC, f.id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let unread: i64 = row.get(4)?;
+            Ok(FolderSummary {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                emoticon: row.get(2)?,
+                sort_order: row.get(3)?,
+                unread_count: unread.clamp(0, u32::MAX as i64) as u32,
+            })
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row?);
+        }
+        Ok(result)
+    }
+
+    /// Stores the folder membership resolved during one sync pass.
+    pub fn set_chat_folders(&mut self, chat_id: i64, folder_ids: &[i64]) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "UPDATE chats SET folder_ids = ?2 WHERE id = ?1",
+            params![chat_id, encode_folder_ids(folder_ids)],
+        )? > 0)
+    }
+
+    /// Same as [`Store::list_dialogs`], restricted to one folder.
+    pub fn list_dialogs_in_folder(
+        &self,
+        folder_id: i64,
+        archived: bool,
+        offset: u32,
+        limit: u32,
+    ) -> StorageResult<Vec<ChatSummary>> {
+        let limit = limit.clamp(1, 200) as i64;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
+                    unread_count, pinned, muted, archived, avatar_color
+             FROM chats
+             WHERE archived = ?1 AND folder_ids LIKE '%,' || ?2 || ',%'
+             ORDER BY pinned DESC, pin_order ASC, last_message_ts DESC,
+                      last_message_id DESC, id DESC
+             LIMIT ?3 OFFSET ?4",
+        )?;
+        let rows = stmt.query_map(params![archived, folder_id, limit, offset], map_chat)?;
+        let mut chats = Vec::new();
+        for row in rows {
+            chats.push(row??);
+        }
+        Ok(chats)
     }
 
     pub fn delete_chat(&mut self, chat_id: i64) -> StorageResult<bool> {
@@ -302,7 +405,8 @@ impl Store {
         let fetch = limit + 1;
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, chat_id, sender_id, sent_at, text, outgoing, status, reply_to,
-                    media_id, media_kind, media_size, media_mime
+                    media_id, media_kind, media_size, media_mime,
+                    media_width, media_height, media_duration, media_name
              FROM messages
              WHERE chat_id = ?1 AND (?2 IS NULL OR id < ?2)
              ORDER BY id DESC
@@ -345,7 +449,8 @@ impl Store {
         let mut stmt = self.conn.prepare_cached(
             "SELECT m.id, m.chat_id, m.sender_id, m.sent_at, m.text, m.outgoing,
                     m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
-                    m.media_mime, c.title
+                    m.media_mime, m.media_width, m.media_height, m.media_duration,
+                    m.media_name, c.title
              FROM messages m
              JOIN chats c ON c.id = m.chat_id
              WHERE m.text <> '' AND m.text LIKE ?1 ESCAPE '!'
@@ -354,7 +459,7 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![pattern, limit], |row| {
             let message = map_message(row)?;
-            let chat_title: String = row.get(12)?;
+            let chat_title: String = row.get(16)?;
             Ok(message.map(|message| MessageSearchHit {
                 chat_title,
                 message,
@@ -482,6 +587,20 @@ impl Store {
     }
 }
 
+/// Encodes folder membership so `LIKE '%,<id>,%'` matches whole ids only and a
+/// chat without folders stays an empty string instead of `",,"`.
+fn encode_folder_ids(ids: &[i64]) -> String {
+    let mut encoded = String::new();
+    for id in ids {
+        encoded.push(',');
+        encoded.push_str(&id.to_string());
+    }
+    if !encoded.is_empty() {
+        encoded.push(',');
+    }
+    encoded
+}
+
 fn is_busy(error: &StorageError) -> bool {
     matches!(
         error,
@@ -498,8 +617,9 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
     let inserted = tx.execute(
         "INSERT OR IGNORE INTO messages
             (chat_id, id, sender_id, sent_at, text, outgoing, status, reply_to,
-             media_id, media_kind, media_size, media_mime)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             media_id, media_kind, media_size, media_mime,
+             media_width, media_height, media_duration, media_name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             message.chat_id,
             message.id,
@@ -513,6 +633,10 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
             media.map(|m| m.kind.as_str()),
             media.map(|m| m.size_bytes as i64),
             media.map(|m| m.mime_type.as_str()),
+            media.and_then(|m| m.width).map(i64::from),
+            media.and_then(|m| m.height).map(i64::from),
+            media.and_then(|m| m.duration_secs).map(i64::from),
+            media.and_then(|m| m.file_name.as_deref()),
         ],
     )? > 0;
     if inserted {
@@ -582,6 +706,16 @@ fn map_message(row: &Row<'_>) -> rusqlite::Result<Result<Message, StorageError>>
                 kind,
                 size_bytes: row.get::<_, Option<i64>>(10)?.unwrap_or(0).max(0) as u64,
                 mime_type: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                width: row
+                    .get::<_, Option<i64>>(12)?
+                    .and_then(|value| u32::try_from(value).ok()),
+                height: row
+                    .get::<_, Option<i64>>(13)?
+                    .and_then(|value| u32::try_from(value).ok()),
+                duration_secs: row
+                    .get::<_, Option<i64>>(14)?
+                    .and_then(|value| u32::try_from(value).ok()),
+                file_name: row.get::<_, Option<String>>(15)?,
             })
         }
     };
@@ -662,7 +796,7 @@ mod tests {
     fn opens_and_migrates() {
         let db = TempDb::path();
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 2);
+        assert_eq!(store.schema_version(), 4);
         assert!(store.quick_check().unwrap());
     }
 
@@ -784,12 +918,19 @@ mod tests {
             kind: MediaKind::Photo,
             size_bytes: 4096,
             mime_type: "image/jpeg".into(),
+            width: Some(1280),
+            height: Some(720),
+            duration_secs: None,
+            file_name: None,
         });
         store.insert_message(&msg).unwrap();
         let page = store.load_messages(10, None, 10).unwrap();
         let stored = &page.messages[0];
-        assert_eq!(stored.media.as_ref().unwrap().id, "123");
-        assert_eq!(stored.media.as_ref().unwrap().size_bytes, 4096);
+        let media = stored.media.as_ref().unwrap();
+        assert_eq!(media.id, "123");
+        assert_eq!(media.size_bytes, 4096);
+        assert_eq!(media.width, Some(1280));
+        assert_eq!(media.height, Some(720));
     }
 
     #[test]
@@ -848,7 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_database_is_migrated_to_v2() {
+    fn v1_database_is_migrated_to_latest() {
         let db = TempDb::path();
         {
             let mut store = Store::open(&db.0).unwrap();
@@ -861,12 +1002,19 @@ mod tests {
                 .execute_batch(
                     "DROP INDEX IF EXISTS idx_chats_dialog_order;
                      ALTER TABLE chats DROP COLUMN last_message_id;
+                     ALTER TABLE chats DROP COLUMN pin_order;
+                     ALTER TABLE chats DROP COLUMN folder_ids;
+                     DROP TABLE IF EXISTS dialog_folders;
+                     ALTER TABLE messages DROP COLUMN media_width;
+                     ALTER TABLE messages DROP COLUMN media_height;
+                     ALTER TABLE messages DROP COLUMN media_duration;
+                     ALTER TABLE messages DROP COLUMN media_name;
                      PRAGMA user_version = 1;",
                 )
                 .unwrap();
         }
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 2);
+        assert_eq!(store.schema_version(), 4);
         assert!(store.quick_check().unwrap());
         // Backfilled from the existing message, not left at 0.
         let migrated = store.chat(10).unwrap().unwrap();
@@ -889,8 +1037,97 @@ mod tests {
                 .join()
                 .expect("thread panicked")
                 .expect("open failed");
-            assert_eq!(version, 2);
+            assert_eq!(version, 4);
         }
+    }
+
+    #[test]
+    fn pinned_order_follows_server_instead_of_timestamps() {
+        let mut store = Store::open_in_memory().unwrap();
+        for (id, title, ts) in [(1, "one", 10), (2, "two", 30), (3, "three", 20)] {
+            store.upsert_chat(&chat(id, title), 0).unwrap();
+            store
+                .insert_message(&message(id, ts, "x", ts, false))
+                .unwrap();
+        }
+        store.set_pinned(1, true).unwrap();
+        store.set_pinned(3, true).unwrap();
+        // Server says 3 was pinned last, so it sits above 1 even though 1 has
+        // a newer message.
+        store.apply_pinned_order(&[3, 1]).unwrap();
+        let listed: Vec<i64> = store
+            .list_dialogs(false, 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|chat| chat.id)
+            .collect();
+        assert_eq!(listed, vec![3, 1, 2]);
+        // A later sync without those pins clears the order.
+        store.apply_pinned_order(&[]).unwrap();
+        store.set_pinned(1, false).unwrap();
+        store.set_pinned(3, false).unwrap();
+        let listed: Vec<i64> = store
+            .list_dialogs(false, 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|chat| chat.id)
+            .collect();
+        assert_eq!(listed, vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn folders_filter_dialogs_and_sum_unread() {
+        let mut store = Store::open_in_memory().unwrap();
+        for (id, title) in [(1, "work"), (2, "family"), (3, "news"), (4, "archived")] {
+            store.upsert_chat(&chat(id, title), 0).unwrap();
+            store
+                .insert_message(&message(id, id, title, id, false))
+                .unwrap();
+        }
+        store.set_unread(1, 4).unwrap();
+        store.set_unread(2, 1).unwrap();
+        store.set_archived(4, true).unwrap();
+        store.set_chat_folders(1, &[2]).unwrap();
+        store.set_chat_folders(2, &[2]).unwrap();
+        store.set_chat_folders(3, &[3]).unwrap();
+        store.set_chat_folders(4, &[2]).unwrap();
+        store
+            .replace_folders(&[
+                FolderSummary {
+                    id: 2,
+                    title: "Work".into(),
+                    emoticon: Some("\u{1F4BC}".into()),
+                    sort_order: 0,
+                    unread_count: 0,
+                },
+                FolderSummary {
+                    id: 3,
+                    title: "News".into(),
+                    emoticon: None,
+                    sort_order: 1,
+                    unread_count: 0,
+                },
+            ])
+            .unwrap();
+
+        let work: Vec<i64> = store
+            .list_dialogs_in_folder(2, false, 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|chat| chat.id)
+            .collect();
+        assert_eq!(
+            work,
+            vec![2, 1],
+            "archived chat must stay out of the folder"
+        );
+
+        let folders = store.folders().unwrap();
+        assert_eq!(folders.len(), 2);
+        assert_eq!(folders[0].title, "Work");
+        // Only non-archived chats contribute to the badge.
+        assert_eq!(folders[0].unread_count, 5);
+        assert_eq!(folders[1].unread_count, 0);
     }
 
     #[test]

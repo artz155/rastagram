@@ -42,10 +42,12 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Local message search across synced history, with chat titles and jump-to-chat.
 - [x] Text replies with reply context in the composer and bubble.
 - [x] Delete a message from the long-press menu (server + local cache).
-- [ ] Folders/archive UI, read state, reactions, pins, forwarding.
-- [x] On-demand media download from the message menu into the app cache and open with the system viewer.
-- [ ] Media pipeline: thumbnails, lazy download queue, disk quota; metadata and single-file download exist, uploads do not.
-- [ ] Theme parity, tablet/landscape layouts, keyboard insets polish.
+- [x] Folders: `messages.getDialogFilters` synced into SQLite, membership resolved per dialog, folder tab strip with unread badges; pinned dialog order comes from `messages.getPinnedDialogs`.
+- [x] Pins rendered as their own section above "All chats".
+- [x] Media pipeline: on-demand JPEG thumbnails for photos/videos/stickers, inline bubbles, full-screen viewer, photo upload, round-video (video note) recording with Media3 square crop and MTProto upload.
+- [ ] Archive sync (`folder_id = 1` dialogs are not fetched yet), reactions, forwarding, per-chat notification settings.
+- [ ] Media cache: disk quota and eviction; downloads currently grow `cacheDir` until Android reclaims it.
+- [ ] Theme parity: chat list and conversation are Telegram-shaped; tablet/landscape layouts and keyboard insets still need work.
 - [ ] Settings sync between devices (optional, versioned).
 
 ## P2 — Quality gates

@@ -26,6 +26,10 @@ class ChatListViewModel(
         viewModelScope.launch { repository.showArchived(archived) }
     }
 
+    fun selectFolder(folderId: Long?) {
+        viewModelScope.launch { repository.selectFolder(folderId) }
+    }
+
     class Factory(private val repository: ChatRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =

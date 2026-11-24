@@ -28,6 +28,13 @@ interface AyuBridge {
     val version: String
 
     suspend fun listDialogs(archived: Boolean = false, offset: Int = 0, limit: Int = 50): List<Chat>
+    suspend fun listDialogsInFolder(
+        folderId: Long,
+        archived: Boolean = false,
+        offset: Int = 0,
+        limit: Int = 50,
+    ): List<Chat>
+    suspend fun folders(): List<com.ayurust.data.model.Folder>
     suspend fun chat(id: Long): Chat?
     suspend fun upsertChat(chat: Chat, updatedAt: Long)
     suspend fun setUnread(chatId: Long, unread: Int): Boolean
@@ -78,6 +85,20 @@ interface AyuBridge {
     suspend fun telegramSendText(chatId: Long, text: String, replyTo: Long? = null): Message
     suspend fun telegramDeleteMessage(chatId: Long, messageId: Long)
     suspend fun telegramDownloadMedia(chatId: Long, messageId: Long, path: String): Long
+    suspend fun telegramDownloadThumbnail(
+        chatId: Long,
+        messageId: Long,
+        path: String,
+        maxWidth: Int = 800,
+    ): Long
+    suspend fun telegramSendPhoto(chatId: Long, path: String, caption: String = ""): Message
+    suspend fun telegramSendVideoNote(
+        chatId: Long,
+        path: String,
+        width: Int,
+        height: Int,
+        durationSecs: Int,
+    ): Message
 
     suspend fun plugins(): List<PluginInfo>
     suspend fun inspectPlugin(path: String): PluginInspection

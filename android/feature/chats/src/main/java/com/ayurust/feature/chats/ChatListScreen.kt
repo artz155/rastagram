@@ -8,35 +8,42 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,18 +54,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ayurust.data.model.BridgeStatus
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.StartupPhase
 import com.ayurust.data.repository.ChatListState
+import com.ayurust.ui.components.ChatListSkeleton
+import com.ayurust.ui.components.FolderTabs
 import com.ayurust.ui.components.InitialsAvatar
+import com.ayurust.ui.components.SectionHeader
+import com.ayurust.ui.components.UiFolder
 import com.ayurust.ui.components.formatListTimestamp
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Telegram-style dialog list: compact app bar with inline search, folder tabs,
+ * pinned dialogs above an "All chats" caption, and dense 72dp rows.
+ *
+ * [folders] is empty by default, so callers that do not use dialog folders keep
+ * the plain single-list layout. Search only filters already loaded dialogs; the
+ * extra "Search messages" row delegates server-side search through
+ * [onSearchMessages].
+ */
 @Composable
 fun ChatListScreen(
     state: ChatListState,
@@ -69,10 +96,15 @@ fun ChatListScreen(
     onSearchMessages: (String) -> Unit,
     onToggleArchived: () -> Unit,
     onLoadMore: () -> Unit,
+    folders: List<UiFolder> = emptyList(),
+    onAllFoldersClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var searchActive by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val searchFocus = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     val filtered = remember(state.chats, query) {
         if (query.isBlank()) {
             state.chats
@@ -83,105 +115,78 @@ fun ChatListScreen(
             }
         }
     }
+    val pinned = remember(filtered, query) {
+        if (query.isBlank()) filtered.filter { it.pinned } else emptyList()
+    }
+    val rest = remember(filtered, query) {
+        if (query.isBlank()) filtered.filterNot { it.pinned } else filtered
+    }
+
+    LaunchedEffect(searchActive) {
+        if (searchActive) {
+            searchFocus.requestFocus()
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
 
     LaunchedEffect(listState, filtered.size, state.endReached) {
         if (filtered.isEmpty() || state.endReached) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .distinctUntilChanged()
             .collect { lastVisible ->
-                if (lastVisible >= filtered.lastIndex - 8) onLoadMore()
+                val total = listState.layoutInfo.totalItemsCount
+                if (total > 0 && lastVisible >= total - 9) onLoadMore()
             }
     }
 
     Scaffold(
         modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("AyuRust", fontWeight = FontWeight.SemiBold)
-                        if (state.archived) {
-                            Text(
-                                "Archived",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+            ChatListAppBar(
+                archived = state.archived,
+                searchActive = searchActive,
+                query = query,
+                onQueryChange = { query = it },
+                onOpenSearch = { searchActive = true },
+                onCloseSearch = {
+                    searchActive = false
+                    query = ""
                 },
-                actions = {
-                    IconButton(onClick = onToggleArchived) {
-                        Icon(
-                            imageVector = if (state.archived) Icons.Filled.Unarchive else Icons.Filled.Archive,
-                            contentDescription = if (state.archived) "Leave archive" else "Open archive",
-                        )
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Settings and diagnostics")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
+                focusRequester = searchFocus,
+                folders = folders,
+                onAllFoldersClick = onAllFoldersClick,
+                onToggleArchived = onToggleArchived,
+                onOpenSettings = onOpenSettings,
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
             if (bridgeStatus is BridgeStatus.Unavailable) {
-                Surface(color = MaterialTheme.colorScheme.errorContainer) {
-                    Text(
-                        text = "Rust core unavailable: ${bridgeStatus.reason}",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    )
-                }
+                MessageBanner("Rust core unavailable: ${bridgeStatus.reason}")
             }
             state.error?.let { error ->
                 if (state.chats.isNotEmpty()) {
-                    Surface(color = MaterialTheme.colorScheme.errorContainer) {
-                        Text(
-                            text = "Sync error: $error",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
+                    MessageBanner("Sync error: $error")
                 }
             }
-
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                placeholder = { Text("Search local chats") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
             if (query.isNotBlank()) {
-                androidx.compose.material3.TextButton(
-                    onClick = { onSearchMessages(query.trim()) },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                ) {
-                    Text("Search messages for \u201c${query.trim()}\u201d")
-                }
+                val trimmedQuery = query.trim()
+                SearchMessagesRow(
+                    query = trimmedQuery,
+                    onClick = { onSearchMessages(trimmedQuery) },
+                )
             }
 
             when {
                 state.loading && state.chats.isEmpty() -> ChatListSkeleton()
-                filtered.isEmpty() && state.chats.isNotEmpty() -> Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("No matches", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "No local chat matches \"$query\".",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                filtered.isEmpty() && state.chats.isNotEmpty() -> NoMatches(query)
                 filtered.isEmpty() && state.error != null -> ErrorState(state.error.orEmpty())
                 filtered.isEmpty() -> EmptyChats(
                     archived = state.archived,
@@ -193,22 +198,33 @@ fun ChatListScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
+                    if (query.isBlank() && pinned.isNotEmpty()) {
+                        items(
+                            items = pinned,
+                            key = { chat -> "chat-${chat.id}" },
+                            contentType = { "chat" },
+                        ) { chat ->
+                            ChatListItem(chat = chat, onClick = { onChatClick(chat) })
+                        }
+                        if (rest.isNotEmpty()) {
+                            item(key = "header-all-chats", contentType = "header") {
+                                SectionHeader(title = "All chats")
+                            }
+                        }
+                    }
                     items(
-                        items = filtered,
-                        key = { chat -> chat.id },
+                        items = rest,
+                        key = { chat -> "chat-${chat.id}" },
                         contentType = { "chat" },
                     ) { chat ->
-                        ChatRow(chat = chat, onClick = { onChatClick(chat) })
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 82.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                        )
+                        ChatListItem(chat = chat, onClick = { onChatClick(chat) })
                     }
                     if (state.loadingMore) {
                         item(key = "loading-more", contentType = "footer") {
                             Box(
-                                Modifier.fillMaxWidth().padding(16.dp),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -221,125 +237,376 @@ fun ChatListScreen(
     }
 }
 
+/**
+ * Compact Telegram-style bar. Search replaces the title and actions in place,
+ * while the folder strip stays visible below it.
+ */
 @Composable
-private fun ChatRow(chat: Chat, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .height(72.dp)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun ChatListAppBar(
+    archived: Boolean,
+    searchActive: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onOpenSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
+    focusRequester: FocusRequester,
+    folders: List<UiFolder>,
+    onAllFoldersClick: () -> Unit,
+    onToggleArchived: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        InitialsAvatar(title = chat.title, color = chat.avatarColor)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = chat.displayTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (chat.pinned) {
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        Icons.Filled.PushPin,
-                        contentDescription = "Pinned",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = chat.lastMessagePreview.ifBlank { "No messages yet" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
-            Text(
-                text = formatListTimestamp(chat.lastMessageTs),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(5.dp))
-            if (chat.unreadCount > 0) {
-                Box(
-                    modifier = Modifier.size(20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (chat.muted) {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                    ) {
-                        Text(
-                            text = if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (chat.muted) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onPrimary
-                            },
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (searchActive) {
+                    IconButton(onClick = onCloseSearch) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Close search",
                         )
                     }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                            .focusRequester(focusRequester),
+                        decorationBox = { innerTextField ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        text = "Search local chats",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Clear search",
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 8.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = if (archived) "Chats" else "AyuRust",
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (archived) {
+                            Text(
+                                text = "Archived",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Search chats",
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "More options",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (archived) "Leave archive" else "Archive") },
+                                onClick = {
+                                    menuOpen = false
+                                    onToggleArchived()
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (archived) {
+                                            Icons.Filled.Unarchive
+                                        } else {
+                                            Icons.Filled.Archive
+                                        },
+                                        contentDescription = null,
+                                    )
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpenSettings()
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = null,
+                                    )
+                                },
+                            )
+                        }
+                    }
                 }
-            } else if (chat.muted) {
-                Text(
-                    "muted",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            }
+            FolderTabs(
+                folders = folders,
+                onAllClick = onAllFoldersClick,
+            )
+            if (folders.isEmpty()) {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
                 )
             }
         }
     }
 }
 
+/**
+ * Telegram renders the jump to message search as the first list row instead of
+ * a separate button above the list.
+ */
 @Composable
-private fun ChatListSkeleton() {
-    Column(Modifier.fillMaxSize()) {
-        repeat(9) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(72.dp)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier
-                        .size(54.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+private fun SearchMessagesRow(query: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .height(52.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Search,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = "Search messages for \u201c$query\u201d",
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 50.dp),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant,
+    )
+}
+
+@Composable
+private fun ChatListItem(chat: Chat, onClick: () -> Unit) {
+    Column {
+        ChatRow(chat = chat, onClick = onClick)
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 78.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
+    }
+}
+
+@Composable
+private fun ChatRow(chat: Chat, onClick: () -> Unit) {
+    val unread = chat.unreadCount > 0
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(72.dp)
+            .clickable(onClick = onClick)
+            .padding(start = 12.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        InitialsAvatar(title = chat.title, color = chat.avatarColor)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = chat.displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(0.45f)
-                            .height(14.dp)
-                            .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                if (chat.pinned) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Filled.PushPin,
+                        contentDescription = "Pinned",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth(0.75f)
-                            .height(12.dp)
-                            .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = chat.lastMessagePreview.ifBlank { "No messages yet" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (unread && !chat.muted) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (chat.muted) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsOff,
+                        contentDescription = "Muted",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }
         }
+        Spacer(Modifier.width(10.dp))
+        Column(
+            modifier = Modifier.height(44.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = formatListTimestamp(chat.lastMessageTs),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (unread && !chat.muted) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+            )
+            if (unread) {
+                UnreadBadge(count = chat.unreadCount, muted = chat.muted)
+            }
+        }
+    }
+}
+
+/**
+ * Unread counter pill: accent blue for normal chats, neutral grey for muted
+ * ones, matching Telegram's distinction without a second colour palette.
+ */
+@Composable
+private fun UnreadBadge(count: Int, muted: Boolean) {
+    val container = if (muted) {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val content = if (muted) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+            .background(color = container, shape = RoundedCornerShape(50))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (count > 99) "99+" else count.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = content,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun MessageBanner(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(text = text, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun StatusGlyph(
+    icon: ImageVector,
+    container: Color = MaterialTheme.colorScheme.primaryContainer,
+    content: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+) {
+    Box(
+        modifier = Modifier
+            .size(76.dp)
+            .clip(CircleShape)
+            .background(container),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(34.dp),
+        )
     }
 }
 
@@ -350,10 +617,14 @@ private fun EmptyChats(
     unavailableReason: String?,
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        StatusGlyph(icon = if (archived) Icons.Filled.Archive else Icons.AutoMirrored.Filled.Chat)
+        Spacer(Modifier.height(20.dp))
         Text(
             text = when {
                 unavailableReason != null -> "Rust core unavailable"
@@ -361,6 +632,8 @@ private fun EmptyChats(
                 else -> "No local chats yet"
             },
             style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -374,6 +647,36 @@ private fun EmptyChats(
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun NoMatches(query: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        StatusGlyph(icon = Icons.Filled.Search)
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "No matches",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "No local chat matches \"$query\".",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -381,12 +684,31 @@ private fun EmptyChats(
 @Composable
 private fun ErrorState(message: String) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Could not read local chats", style = MaterialTheme.typography.titleMedium)
+        StatusGlyph(
+            icon = Icons.Filled.Warning,
+            container = MaterialTheme.colorScheme.errorContainer,
+            content = MaterialTheme.colorScheme.onErrorContainer,
+        )
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "Could not read local chats",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
         Spacer(Modifier.height(8.dp))
-        Text(message, style = MaterialTheme.typography.bodySmall)
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

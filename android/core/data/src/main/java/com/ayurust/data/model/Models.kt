@@ -23,13 +23,25 @@ data class Chat(
 
 enum class MessageStatus { SENDING, SENT, READ, FAILED }
 
-enum class MediaKind { PHOTO, VIDEO, ANIMATION, VOICE, AUDIO, DOCUMENT, STICKER }
+enum class MediaKind { PHOTO, VIDEO, VIDEO_NOTE, ANIMATION, VOICE, AUDIO, DOCUMENT, STICKER }
+
+/** A server-side dialog folder ("папка") shown as a tab above the chat list. */
+data class Folder(
+    val id: Long,
+    val title: String,
+    val emoticon: String?,
+    val unreadCount: Int,
+)
 
 data class MediaRef(
     val id: String,
     val kind: MediaKind,
     val sizeBytes: Long,
     val mimeType: String,
+    val width: Int? = null,
+    val height: Int? = null,
+    val durationSecs: Int? = null,
+    val fileName: String? = null,
 )
 
 data class Message(

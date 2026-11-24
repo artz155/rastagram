@@ -110,6 +110,30 @@ class TelegramRepository(
             it.telegramDownloadMedia(chatId, messageId, path)
         }
 
+    suspend fun downloadThumbnail(
+        chatId: Long,
+        messageId: Long,
+        path: String,
+        maxWidth: Int = 800,
+    ): Result<Long> = callResult {
+        it.telegramDownloadThumbnail(chatId, messageId, path, maxWidth)
+    }
+
+    suspend fun sendPhoto(chatId: Long, path: String, caption: String = ""): Result<Message> =
+        callResult {
+            it.telegramSendPhoto(chatId, path, caption)
+        }
+
+    suspend fun sendVideoNote(
+        chatId: Long,
+        path: String,
+        width: Int,
+        height: Int,
+        durationSecs: Int,
+    ): Result<Message> = callResult {
+        it.telegramSendVideoNote(chatId, path, width, height, durationSecs)
+    }
+
     private suspend fun call(
         block: suspend (com.ayurust.data.bridge.AyuBridge) -> TelegramAuthState,
     ): Result<TelegramAuthState> {

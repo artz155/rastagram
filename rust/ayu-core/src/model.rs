@@ -63,6 +63,17 @@ pub struct ChatSummary {
     pub avatar_color: u32,
 }
 
+/// A user-defined dialog folder ("папка") plus the unread total of its chats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderSummary {
+    pub id: i64,
+    pub title: String,
+    pub emoticon: Option<String>,
+    /// Sort position as returned by Telegram; smaller renders first.
+    pub sort_order: i64,
+    pub unread_count: u32,
+}
+
 impl ChatSummary {
     pub fn display_title(&self) -> &str {
         if self.title.is_empty() {
@@ -108,6 +119,8 @@ impl MessageStatus {
 pub enum MediaKind {
     Photo,
     Video,
+    /// Round video message ("video note").
+    VideoNote,
     Animation,
     Voice,
     Audio,
@@ -120,6 +133,7 @@ impl MediaKind {
         match self {
             MediaKind::Photo => "photo",
             MediaKind::Video => "video",
+            MediaKind::VideoNote => "video_note",
             MediaKind::Animation => "animation",
             MediaKind::Voice => "voice",
             MediaKind::Audio => "audio",
@@ -132,6 +146,7 @@ impl MediaKind {
         match value {
             "photo" => Some(MediaKind::Photo),
             "video" => Some(MediaKind::Video),
+            "video_note" => Some(MediaKind::VideoNote),
             "animation" => Some(MediaKind::Animation),
             "voice" => Some(MediaKind::Voice),
             "audio" => Some(MediaKind::Audio),
@@ -139,6 +154,23 @@ impl MediaKind {
             "sticker" => Some(MediaKind::Sticker),
             _ => None,
         }
+    }
+
+    /// True for kinds displayed without a chat bubble background.
+    pub fn is_sticker(self) -> bool {
+        matches!(self, MediaKind::Sticker)
+    }
+
+    /// True when the media has a static thumbnail worth preloading.
+    pub fn has_thumbnail(self) -> bool {
+        matches!(
+            self,
+            MediaKind::Photo
+                | MediaKind::Video
+                | MediaKind::VideoNote
+                | MediaKind::Animation
+                | MediaKind::Sticker
+        )
     }
 }
 
@@ -150,6 +182,14 @@ pub struct MediaRef {
     pub kind: MediaKind,
     pub size_bytes: u64,
     pub mime_type: String,
+    /// Pixel width of the original file, when Telegram reports it.
+    pub width: Option<u32>,
+    /// Pixel height of the original file, when Telegram reports it.
+    pub height: Option<u32>,
+    /// Playback duration in seconds for video/audio kinds.
+    pub duration_secs: Option<u32>,
+    /// Original file name for documents.
+    pub file_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -35,12 +35,25 @@ class ChatRepositoryTest {
     ) : AyuBridge {
         override val version: String = "test"
         val calls = mutableListOf<Triple<Boolean, Int, Int>>()
+        val folderCalls = mutableListOf<Long>()
         val readChats = mutableListOf<Long>()
 
         override suspend fun listDialogs(archived: Boolean, offset: Int, limit: Int): List<Chat> {
             calls += Triple(archived, offset, limit)
             return pages.removeFirstOrNull().orEmpty()
         }
+
+        override suspend fun listDialogsInFolder(
+            folderId: Long,
+            archived: Boolean,
+            offset: Int,
+            limit: Int,
+        ): List<Chat> {
+            folderCalls += folderId
+            return pages.removeFirstOrNull().orEmpty()
+        }
+
+        override suspend fun folders(): List<com.ayurust.data.model.Folder> = emptyList()
 
         override suspend fun chat(id: Long): Chat? = null
         override suspend fun upsertChat(chat: Chat, updatedAt: Long) = Unit
@@ -107,6 +120,27 @@ class ChatRepositoryTest {
             messageId: Long,
             path: String,
         ): Long = error("not used")
+
+        override suspend fun telegramDownloadThumbnail(
+            chatId: Long,
+            messageId: Long,
+            path: String,
+            maxWidth: Int,
+        ): Long = error("not used")
+
+        override suspend fun telegramSendPhoto(
+            chatId: Long,
+            path: String,
+            caption: String,
+        ): Message = error("not used")
+
+        override suspend fun telegramSendVideoNote(
+            chatId: Long,
+            path: String,
+            width: Int,
+            height: Int,
+            durationSecs: Int,
+        ): Message = error("not used")
         override suspend fun plugins(): List<PluginInfo> = emptyList()
         override suspend fun inspectPlugin(path: String): PluginInspection =
             error("not used")
@@ -234,6 +268,24 @@ class ChatRepositoryTest {
         assertTrue(state.archived)
         assertEquals(listOf(9L), state.chats.map { it.id })
         assertEquals(true, bridge.calls.last().first)
+    }
+
+    @Test
+    fun `selecting a folder switches to the folder query`() = runTest {
+        val bridge = FakeBridge(
+            mutableListOf(
+                listOf(chat(1)),
+                listOf(chat(7)),
+            ),
+        )
+        val (repository, _) = setup(bridge)
+        repository.refresh()
+        repository.selectFolder(42)
+        val state = repository.state.value
+        assertEquals(42L, state.folderId)
+        assertEquals(listOf(7L), state.chats.map { it.id })
+        assertEquals(listOf(42L), bridge.folderCalls)
+        assertEquals("the unfiltered query ran only once", 1, bridge.calls.size)
     }
 
     @Test

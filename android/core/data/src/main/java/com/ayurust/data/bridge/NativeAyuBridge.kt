@@ -4,6 +4,7 @@ import com.ayurust.data.model.Chat
 import com.ayurust.data.model.ChatKind
 import com.ayurust.data.model.CoreLifecycleState
 import com.ayurust.data.model.CoreStats
+import com.ayurust.data.model.Folder
 import com.ayurust.data.model.GhostAction
 import com.ayurust.data.model.GhostAuditEntry
 import com.ayurust.data.model.GhostDecision
@@ -69,6 +70,27 @@ class NativeAyuBridge private constructor(
         limit: Int,
     ): List<Chat> = call {
         core.listDialogs(archived, offset.toUInt(), limit.toUInt()).map(FfiChat::toDomain)
+    }
+
+    override suspend fun listDialogsInFolder(
+        folderId: Long,
+        archived: Boolean,
+        offset: Int,
+        limit: Int,
+    ): List<Chat> = call {
+        core.listDialogsInFolder(folderId, archived, offset.toUInt(), limit.toUInt())
+            .map(FfiChat::toDomain)
+    }
+
+    override suspend fun folders(): List<Folder> = call {
+        core.folders().map { folder ->
+            Folder(
+                id = folder.id,
+                title = folder.title,
+                emoticon = folder.emoticon,
+                unreadCount = folder.unreadCount.toInt(),
+            )
+        }
     }
 
     override suspend fun chat(id: Long): Chat? = call { core.chat(id)?.toDomain() }
@@ -286,6 +308,39 @@ class NativeAyuBridge private constructor(
         core.telegramSendText(chatId, text, replyTo).toDomain()
     }
 
+    override suspend fun telegramDownloadThumbnail(
+        chatId: Long,
+        messageId: Long,
+        path: String,
+        maxWidth: Int,
+    ): Long = call {
+        core.telegramDownloadThumbnail(chatId, messageId, path, maxWidth.toUInt()).toLong()
+    }
+
+    override suspend fun telegramSendPhoto(
+        chatId: Long,
+        path: String,
+        caption: String,
+    ): Message = call {
+        core.telegramSendPhoto(chatId, path, caption).toDomain()
+    }
+
+    override suspend fun telegramSendVideoNote(
+        chatId: Long,
+        path: String,
+        width: Int,
+        height: Int,
+        durationSecs: Int,
+    ): Message = call {
+        core.telegramSendVideoNote(
+            chatId,
+            path,
+            width.toUInt(),
+            height.toUInt(),
+            durationSecs.toUInt(),
+        ).toDomain()
+    }
+
     override suspend fun plugins(): List<PluginInfo> = call {
         core.plugins().map(FfiPlugin::toDomain)
     }
@@ -441,6 +496,7 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
             kind = when (media.kind) {
                 MediaKind.PHOTO -> FfiMediaKind.PHOTO
                 MediaKind.VIDEO -> FfiMediaKind.VIDEO
+                MediaKind.VIDEO_NOTE -> FfiMediaKind.VIDEO_NOTE
                 MediaKind.ANIMATION -> FfiMediaKind.ANIMATION
                 MediaKind.VOICE -> FfiMediaKind.VOICE
                 MediaKind.AUDIO -> FfiMediaKind.AUDIO
@@ -449,6 +505,10 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
             },
             sizeBytes = media.sizeBytes.toULong(),
             mimeType = media.mimeType,
+            width = media.width?.toUInt(),
+            height = media.height?.toUInt(),
+            durationSecs = media.durationSecs?.toUInt(),
+            fileName = media.fileName,
         )
     },
 )
@@ -458,6 +518,7 @@ private fun FfiMedia.toDomain(): MediaRef = MediaRef(
     kind = when (kind) {
         FfiMediaKind.PHOTO -> MediaKind.PHOTO
         FfiMediaKind.VIDEO -> MediaKind.VIDEO
+        FfiMediaKind.VIDEO_NOTE -> MediaKind.VIDEO_NOTE
         FfiMediaKind.ANIMATION -> MediaKind.ANIMATION
         FfiMediaKind.VOICE -> MediaKind.VOICE
         FfiMediaKind.AUDIO -> MediaKind.AUDIO
@@ -466,6 +527,10 @@ private fun FfiMedia.toDomain(): MediaRef = MediaRef(
     },
     sizeBytes = sizeBytes.toLong(),
     mimeType = mimeType,
+    width = width?.toInt(),
+    height = height?.toInt(),
+    durationSecs = durationSecs?.toInt(),
+    fileName = fileName,
 )
 
 private fun FfiGhostSettings.toDomain(): GhostSettings = GhostSettings(

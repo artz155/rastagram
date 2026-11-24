@@ -20,6 +20,10 @@ data class ChatListState(
     val loadingMore: Boolean = false,
     val endReached: Boolean = false,
     val error: String? = null,
+    /** Server-side dialog folders; empty until the first sync completes. */
+    val folders: List<com.ayurust.data.model.Folder> = emptyList(),
+    /** Active folder filter, `null` for "All chats". */
+    val folderId: Long? = null,
 )
 
 /**
@@ -49,14 +53,26 @@ class ChatRepository(
         _state.update { it.copy(loading = true, error = null) }
         try {
             val archived = _state.value.archived
+            val folderId = _state.value.folderId
             val page = withContext(dispatcher) {
-                bridge.listDialogs(archived = archived, offset = 0, limit = pageSize)
+                if (folderId == null) {
+                    bridge.listDialogs(archived = archived, offset = 0, limit = pageSize)
+                } else {
+                    bridge.listDialogsInFolder(
+                        folderId = folderId,
+                        archived = archived,
+                        offset = 0,
+                        limit = pageSize,
+                    )
+                }
             }
+            val folders = withContext(dispatcher) { bridge.folders() }
             offset = page.size
             loadedArchived = archived
             _state.update {
                 it.copy(
                     chats = page,
+                    folders = folders,
                     loading = false,
                     endReached = page.size < pageSize,
                 )
@@ -76,7 +92,12 @@ class ChatRepository(
         _state.update { it.copy(loadingMore = true) }
         try {
             val page = withContext(dispatcher) {
-                bridge.listDialogs(current.archived, offset, pageSize)
+                val folderId = current.folderId
+                if (folderId == null) {
+                    bridge.listDialogs(current.archived, offset, pageSize)
+                } else {
+                    bridge.listDialogsInFolder(folderId, current.archived, offset, pageSize)
+                }
             }
             offset += page.size
             _state.update {
@@ -103,6 +124,31 @@ class ChatRepository(
             _state.update {
                 it.copy(
                     archived = archived,
+                    // The archive is its own folder on the server; a tab
+                    // filter must not leak into it.
+                    folderId = if (archived) null else it.folderId,
+                    chats = emptyList(),
+                    loading = true,
+                    endReached = false,
+                    error = null,
+                )
+            }
+            true
+        }
+        if (changed) refresh()
+    }
+
+    /**
+     * Switches the folder tab. `null` restores the unfiltered list. The list is
+     * cleared immediately so stale chats from the previous folder never flash.
+     */
+    suspend fun selectFolder(folderId: Long?) {
+        val changed = mutex.withLock {
+            if (_state.value.folderId == folderId) return@withLock false
+            offset = 0
+            _state.update {
+                it.copy(
+                    folderId = folderId,
                     chats = emptyList(),
                     loading = true,
                     endReached = false,

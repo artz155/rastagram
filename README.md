@@ -20,12 +20,12 @@ and the law allow it.
 | Rust domain core: lifecycle FSM, LRU cache, Ghost policy, update sequencing, paged window | Implemented, unit-tested |
 | SQLite storage: schema migrations, dialogs, keyset message paging, settings, plugin KV | Implemented, unit-tested |
 | UniFFI bridge Kotlin в‡„ Rust | Implemented, **integration-tested on the JVM against the real Rust library** |
-| Compose UI: chat list, conversation history, local message search, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
+| Compose UI: Telegram-style chat list with folders/pins, media bubbles, photo viewer, round-video recorder, local search, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
 | Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
 | Plugin system: `.ayup`/`.elyx`/`.py` inspection, Ed25519 signatures + trust store, manifests, permissions, registry, Safe Mode, installer UI | Implemented, unit-tested |
 | WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
-| MTProto: login (code/2FA), dialog + history sync, send text/replies, delete messages, live new/edit/delete updates, media metadata + on-demand download, Ghost-aware read receipts | Implemented in `ayu-mtproto`; uploads/caching and live account testing pending |
+| MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders, send text/replies/photos/round videos, delete, live updates, media metadata + thumbnails + download, Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
 | Notifications: foreground sync service, per-chat alerts, muted dialogs skipped | Implemented; Doze/on-device verification pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
 
@@ -106,10 +106,10 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **111 tests passed** (core 35, storage 15, plugins 41, FFI 4, WASM 10, MTProto 6).
+* `cargo test --workspace`: **117 tests passed** (core 35, storage 17, plugins 41, FFI 4, WASM 10, MTProto 10).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~44.6 MB
-  (two ABIs, unstripped debug Rust), release APK ~20.5 MB unsigned. Both contain
+* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~42.5 MB
+  (two ABIs, unstripped debug Rust), release APK ~22.4 MB unsigned. Both contain
   `lib/arm64-v8a/libayu_ffi.so`, `lib/x86_64/libayu_ffi.so`, `libjnidispatch.so`
   and Compose UI; no other ABIs are packaged.
 * JVM tests: 11 passed, including 4 that open a real SQLite database (and run WASM) through the

@@ -4,6 +4,8 @@ target/
 .gradle/
 *.apk
 *.aab
+*.idsig
+dist/
 *.so
 *.dll
 *.dylib

@@ -18,15 +18,19 @@ do not float major versions without a benchmark run.
 | Activity Compose | 1.9.3 | Apache-2.0 | edge-to-edge, `BackHandler` |
 | Macrobenchmark | 1.3.3 | Apache-2.0 | startup/frame metrics |
 | Profile Installer | 1.4.1 | Apache-2.0 | baseline profile consumer |
+| Coil | 2.7.0 | Apache-2.0 | media thumbnails from the app cache; no network loader is used |
+| CameraX | 1.4.1 | Apache-2.0 | round-video recording (`camera-video` + `Recorder`) |
+| Media3 Transformer/Effect | 1.5.1 | Apache-2.0 | centre-crop the recorded video to a 512×512 square |
 | JNA | 5.15.0 (`@aar`) | LGPL-2.1 OR Apache-2.0 | required by UniFFI's Kotlin backend |
 
-Why no Room, Hilt, Navigation, Coil, Retrofit:
+Why no Room, Hilt, Navigation, Retrofit:
 
 * Room would create a second SQLite owner and duplicate the Rust schema.
-* Hilt is unnecessary for a five-node graph; manual DI stays readable.
+* Hilt is unnecessary for a seven-node graph; manual DI stays readable.
 * Navigation is a single state variable today; a library can be added when
   deep links arrive.
-* Image loading belongs to the media pipeline; avatars are generated locally.
+* Coil is used only to decode files the Rust core already downloaded; it has no
+  network fetcher configured and cannot fetch remote URLs.
 * The only network stack will be MTProto in Rust.
 
 ## Rust
