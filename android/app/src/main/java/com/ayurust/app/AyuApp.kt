@@ -1,0 +1,106 @@
+package com.ayurust.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ayurust.app.ui.SettingsScreen
+import com.ayurust.feature.chats.ChatListScreen
+import com.ayurust.feature.chats.ChatListViewModel
+import com.ayurust.feature.chats.ChatScreen
+import com.ayurust.feature.chats.ChatViewModel
+
+private sealed interface Screen {
+    data object Chats : Screen
+    data class Conversation(val chatId: Long, val title: String) : Screen
+    data object Settings : Screen
+}
+
+@Composable
+fun AyuApp(container: AppContainer) {
+    val startup by container.startup.state.collectAsState()
+    val bridgeStatus by container.bridgeProvider.status.collectAsState()
+
+    var chatId by rememberSaveable { mutableLongStateOf(0L) }
+    var chatTitle by rememberSaveable { mutableStateOf("") }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    val screen: Screen = when {
+        showSettings -> Screen.Settings
+        chatId != 0L -> Screen.Conversation(chatId, chatTitle)
+        else -> Screen.Chats
+    }
+
+    BackHandler(enabled = screen != Screen.Chats) {
+        when (screen) {
+            is Screen.Conversation -> chatId = 0L
+            Screen.Settings -> showSettings = false
+            Screen.Chats -> Unit
+        }
+    }
+
+    when (val current = screen) {
+        Screen.Chats -> {
+            val factory = remember(container) { ChatListViewModel.Factory(container.chatRepository) }
+            val viewModel: ChatListViewModel = viewModel(factory = factory)
+            val state by viewModel.state.collectAsState()
+            ChatListScreen(
+                state = state,
+                bridgeStatus = bridgeStatus,
+                startupPhase = startup.phase,
+                onChatClick = { chat ->
+                    viewModel.onChatOpened(chat)
+                    chatTitle = chat.displayTitle
+                    chatId = chat.id
+                },
+                onOpenSettings = { showSettings = true },
+                onToggleArchived = { viewModel.showArchived(!state.archived) },
+                onLoadMore = viewModel::loadMore,
+            )
+        }
+
+        is Screen.Conversation -> {
+            // Chat state is scoped to this conversation instance and cleared on
+            // back; otherwise every visited chat would keep up to 5k messages in
+            // the Activity's ViewModelStore.
+            val storeOwner = remember(current.chatId) {
+                object : ViewModelStoreOwner {
+                    override val viewModelStore = ViewModelStore()
+                }
+            }
+            DisposableEffect(storeOwner) {
+                onDispose { storeOwner.viewModelStore.clear() }
+            }
+            val factory = remember(container, current.chatId) {
+                ChatViewModel.Factory(container.messageRepository, current.chatId)
+            }
+            val viewModel: ChatViewModel = viewModel(
+                key = "chat-${current.chatId}",
+                factory = factory,
+                viewModelStoreOwner = storeOwner,
+            )
+            val state by viewModel.state.collectAsState()
+            ChatScreen(
+                title = current.title,
+                state = state,
+                onBack = { chatId = 0L },
+                onLoadOlder = viewModel::loadOlder,
+                onRetry = viewModel::retry,
+            )
+        }
+
+        Screen.Settings -> SettingsScreen(
+            container = container,
+            onBack = { showSettings = false },
+        )
+    }
+}

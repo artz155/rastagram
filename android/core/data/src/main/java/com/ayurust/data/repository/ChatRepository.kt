@@ -1,0 +1,163 @@
+package com.ayurust.data.repository
+
+import com.ayurust.data.bridge.AyuBridgeProvider
+import com.ayurust.data.model.Chat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+data class ChatListState(
+    val chats: List<Chat> = emptyList(),
+    val archived: Boolean = false,
+    val loading: Boolean = true,
+    val loadingMore: Boolean = false,
+    val endReached: Boolean = false,
+    val error: String? = null,
+)
+
+/**
+ * Dialog list state holder. Reads come from the Rust/SQLite pagination; the
+ * repository keeps at most [pageSize] * pages rows in memory.
+ */
+class ChatRepository(
+    private val provider: AyuBridgeProvider,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val pageSize: Int = 60,
+) {
+    private val _state = MutableStateFlow(ChatListState())
+    val state: StateFlow<ChatListState> = _state.asStateFlow()
+
+    private val mutex = Mutex()
+    private var offset = 0
+    private var loadedArchived = false
+
+    suspend fun refresh() = mutex.withLock {
+        val bridge = provider.bridge
+        if (bridge == null) {
+            // No native core (missing .so, unsupported ABI, failed init): stop
+            // the skeleton instead of implying that data is still loading.
+            _state.update { it.copy(loading = false) }
+            return@withLock
+        }
+        _state.update { it.copy(loading = true, error = null) }
+        try {
+            val archived = _state.value.archived
+            val page = withContext(dispatcher) {
+                bridge.listDialogs(archived = archived, offset = 0, limit = pageSize)
+            }
+            offset = page.size
+            loadedArchived = archived
+            _state.update {
+                it.copy(
+                    chats = page,
+                    loading = false,
+                    endReached = page.size < pageSize,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            _state.update { it.copy(loading = false, error = error.message ?: "failed to load chats") }
+        }
+    }
+
+    suspend fun loadMore() = mutex.withLock {
+        val bridge = provider.bridge ?: return@withLock
+        val current = _state.value
+        if (current.loading || current.loadingMore || current.endReached) return@withLock
+        if (loadedArchived != current.archived) return@withLock
+        _state.update { it.copy(loadingMore = true) }
+        try {
+            val page = withContext(dispatcher) {
+                bridge.listDialogs(current.archived, offset, pageSize)
+            }
+            offset += page.size
+            _state.update {
+                val merged = (it.chats + page).distinctBy { chat -> chat.id }
+                it.copy(
+                    chats = merged,
+                    loadingMore = false,
+                    endReached = page.size < pageSize,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            _state.update { it.copy(loadingMore = false, error = error.message ?: "failed to load more") }
+        }
+    }
+
+    suspend fun showArchived(archived: Boolean) {
+        mutex.withLock {
+            if (_state.value.archived == archived) return@withLock
+            offset = 0
+            loadedArchived = archived
+            _state.update {
+                it.copy(
+                    archived = archived,
+                    chats = emptyList(),
+                    loading = true,
+                    endReached = false,
+                    error = null,
+                )
+            }
+        }
+        refresh()
+    }
+
+    suspend fun markRead(chatId: Long) {
+        val bridge = provider.bridge ?: return
+        try {
+            withContext(dispatcher) { bridge.markLocallyRead(chatId) }
+            _state.update { state ->
+                state.copy(chats = state.chats.map { chat ->
+                    if (chat.id == chatId) chat.copy(unreadCount = 0) else chat
+                })
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // Local read state is best-effort; the row is refreshed on next sync.
+        }
+    }
+
+    suspend fun setPinned(chatId: Long, pinned: Boolean): Boolean {
+        val bridge = provider.bridge ?: return false
+        return try {
+            val changed = withContext(dispatcher) { bridge.setPinned(chatId, pinned) }
+            if (changed) {
+                _state.update { state ->
+                    state.copy(
+                        chats = state.chats
+                            .map { if (it.id == chatId) it.copy(pinned = pinned) else it }
+                            .sortedWith(
+                                compareByDescending<Chat> { it.pinned }
+                                    .thenByDescending { it.lastMessageTs }
+                                    .thenByDescending { it.id },
+                            ),
+                    )
+                }
+            }
+            changed
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** Called when the process is trimmed; keeps the visible list, drops nothing
+     *  else because message pages are owned by screen ViewModels. */
+    fun onMemoryPressure() {
+        // The dialog list is inherently small (one row per chat, no messages or
+        // media); it is not truncated here because doing so would make paging
+        // skip chats and leave the list in a lying state.
+    }
+}

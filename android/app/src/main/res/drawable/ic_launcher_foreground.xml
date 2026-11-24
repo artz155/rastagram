@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylised paper plane, drawn with paths so there is no bitmap asset. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,56 L78,32 L66,76 L55,62 Z" />
+    <path
+        android:fillColor="#D7E9FB"
+        android:pathData="M55,62 L66,76 L62,64 Z" />
+</vector>

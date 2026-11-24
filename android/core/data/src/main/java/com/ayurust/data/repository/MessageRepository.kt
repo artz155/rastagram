@@ -1,0 +1,28 @@
+package com.ayurust.data.repository
+
+import com.ayurust.data.bridge.AyuBridgeProvider
+import com.ayurust.data.model.MessagePage
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Stateless message access. The screen ViewModel owns the bounded window; this
+ * class only performs one keyset page request at a time.
+ */
+class MessageRepository(
+    private val provider: AyuBridgeProvider,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    suspend fun loadPage(chatId: Long, beforeId: Long?, limit: Int = 50): MessagePage {
+        val bridge = provider.bridge ?: return MessagePage(emptyList(), null, true)
+        return withContext(dispatcher) {
+            bridge.loadMessages(chatId, beforeId, limit)
+        }
+    }
+
+    suspend fun messageCount(chatId: Long): Long {
+        val bridge = provider.bridge ?: return 0
+        return withContext(dispatcher) { bridge.messageCount(chatId) }
+    }
+}

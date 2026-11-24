@@ -1,0 +1,57 @@
+package com.ayurust.data.bridge
+
+import com.ayurust.data.model.Chat
+import com.ayurust.data.model.CoreLifecycleState
+import com.ayurust.data.model.CoreStats
+import com.ayurust.data.model.GhostAction
+import com.ayurust.data.model.GhostAuditEntry
+import com.ayurust.data.model.GhostDecision
+import com.ayurust.data.model.GhostSettings
+import com.ayurust.data.model.GhostSettingsPatch
+import com.ayurust.data.model.LifecycleEffect
+import com.ayurust.data.model.Message
+import com.ayurust.data.model.MessagePage
+
+/**
+ * Boundary between Kotlin and the Rust core.
+ *
+ * Implementations must never block the main thread: the production
+ * implementation dispatches every native call to `Dispatchers.IO`. Keeping this
+ * an interface allows repository logic and UI state to be tested on the JVM
+ * without loading a `.so`.
+ */
+interface AyuBridge {
+    val version: String
+
+    suspend fun listDialogs(archived: Boolean = false, offset: Int = 0, limit: Int = 50): List<Chat>
+    suspend fun chat(id: Long): Chat?
+    suspend fun upsertChat(chat: Chat, updatedAt: Long)
+    suspend fun setUnread(chatId: Long, unread: Int): Boolean
+    suspend fun markLocallyRead(chatId: Long): Boolean
+    suspend fun setPinned(chatId: Long, pinned: Boolean): Boolean
+    suspend fun deleteChat(chatId: Long): Boolean
+
+    suspend fun loadMessages(chatId: Long, beforeId: Long?, limit: Int = 50): MessagePage
+    suspend fun insertMessage(message: Message): Boolean
+    suspend fun recordIncoming(message: Message, incrementUnread: Boolean): Boolean
+    suspend fun deleteMessage(chatId: Long, messageId: Long): Boolean
+    suspend fun messageCount(chatId: Long): Long
+
+    suspend fun stats(): CoreStats
+    suspend fun quickCheck(): Boolean
+    suspend fun maintenance()
+
+    suspend fun ghostSettings(): GhostSettings
+    suspend fun updateGhostSettings(patch: GhostSettingsPatch, nowUnixMs: Long): GhostSettings
+    suspend fun ghostDecide(action: GhostAction, nowUnixMs: Long): GhostDecision
+    suspend fun ghostAudit(limit: Int = 64): List<GhostAuditEntry>
+    suspend fun clearGhostAudit()
+
+    suspend fun lifecycleState(): CoreLifecycleState
+    suspend fun onVisible(nowMs: Long): List<LifecycleEffect>
+    suspend fun onHidden(nowMs: Long): List<LifecycleEffect>
+    suspend fun tick(nowMs: Long): List<LifecycleEffect>
+    suspend fun onNetworkLost(nowMs: Long): List<LifecycleEffect>
+    suspend fun onNetworkRestored(): List<LifecycleEffect>
+    suspend fun onTerminate(): List<LifecycleEffect>
+}

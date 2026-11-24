@@ -1,0 +1,261 @@
+package com.ayurust.feature.chats
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.ayurust.data.model.Message
+import com.ayurust.data.model.MessageStatus
+import com.ayurust.ui.components.formatByteSize
+import com.ayurust.ui.components.formatDaySeparator
+import com.ayurust.ui.components.formatMessageTime
+import kotlinx.coroutines.flow.distinctUntilChanged
+import java.time.Instant
+import java.time.ZoneId
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(
+    title: String,
+    state: ChatUiState,
+    onBack: () -> Unit,
+    onLoadOlder: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    val zone = remember { ZoneId.systemDefault() }
+
+    LaunchedEffect(listState, state.messages.size, state.reachedStart) {
+        if (state.reachedStart || state.messages.isEmpty()) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                if (lastVisible >= state.messages.lastIndex - 8) onLoadOlder()
+            }
+    }
+
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "Local history · ${state.messages.size} loaded",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            when {
+                state.loading && state.messages.isEmpty() -> Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator() }
+
+                state.messages.isEmpty() -> EmptyMessages(state.error, onRetry)
+
+                else -> LazyColumn(
+                    state = listState,
+                    reverseLayout = true,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = 8.dp,
+                        end = 8.dp,
+                        top = 12.dp,
+                        bottom = 12.dp,
+                    ),
+                ) {
+                    itemsIndexed(
+                        items = state.messages,
+                        key = { _, message -> message.id },
+                        contentType = { _, message -> if (message.outgoing) "out" else "in" },
+                    ) { index, message ->
+                        val older = state.messages.getOrNull(index + 1)
+                        val showSeparator = older == null ||
+                            dayKey(older.sentAt, zone) != dayKey(message.sentAt, zone)
+                        Column(Modifier.fillMaxWidth()) {
+                            if (showSeparator) {
+                                DaySeparator(formatDaySeparator(message.sentAt))
+                            }
+                            MessageBubble(message)
+                        }
+                    }
+                    if (state.loadingOlder) {
+                        item(key = "older-loader", contentType = "loader") {
+                            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                    }
+                    if (state.windowLimitReached) {
+                        item(key = "window-limit", contentType = "limit") {
+                            Text(
+                                "Older history is not loaded in this session (window limit).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DaySeparator(label: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MessageBubble(message: Message) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = if (message.outgoing) Arrangement.End else Arrangement.Start,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(
+                topStart = 16.dp,
+                topEnd = 16.dp,
+                bottomStart = if (message.outgoing) 16.dp else 4.dp,
+                bottomEnd = if (message.outgoing) 4.dp else 16.dp,
+            ),
+            color = if (message.outgoing) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+            modifier = Modifier.widthIn(max = 320.dp),
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                val media = message.media
+                if (media != null) {
+                    Text(
+                        text = "${media.kind.name.lowercase().replaceFirstChar { it.uppercase() }} · " +
+                            formatByteSize(media.sizeBytes),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                }
+                if (message.text.isNotEmpty()) {
+                    Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.align(Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = formatMessageTime(message.sentAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (message.outgoing) {
+                        Spacer(Modifier.widthIn(min = 4.dp))
+                        Text(
+                            text = statusGlyph(message.status),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (message.status == MessageStatus.READ) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyMessages(error: String?, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("No messages cached", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            error ?: "This database has no history for the chat yet. Fetching from Telegram requires the MTProto stage.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (error != null) {
+            Spacer(Modifier.height(12.dp))
+            androidx.compose.material3.OutlinedButton(onClick = onRetry) {
+                Text("Retry")
+            }
+        }
+    }
+}
+
+private fun statusGlyph(status: MessageStatus): String = when (status) {
+    MessageStatus.SENDING -> "…"
+    MessageStatus.SENT -> "✓"
+    MessageStatus.READ -> "✓✓"
+    MessageStatus.FAILED -> "!"
+}
+
+private fun dayKey(unixSeconds: Long, zone: ZoneId): Int =
+    Instant.ofEpochSecond(unixSeconds).atZone(zone).toLocalDate().toEpochDay().toInt()

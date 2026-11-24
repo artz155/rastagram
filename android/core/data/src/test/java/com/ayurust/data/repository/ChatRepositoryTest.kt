@@ -1,0 +1,185 @@
+package com.ayurust.data.repository
+
+import com.ayurust.data.bridge.AyuBridge
+import com.ayurust.data.bridge.AyuBridgeProvider
+import com.ayurust.data.model.Chat
+import com.ayurust.data.model.ChatKind
+import com.ayurust.data.model.CoreLifecycleState
+import com.ayurust.data.model.CoreStats
+import com.ayurust.data.model.GhostAction
+import com.ayurust.data.model.GhostAuditEntry
+import com.ayurust.data.model.GhostDecision
+import com.ayurust.data.model.GhostSettings
+import com.ayurust.data.model.GhostSettingsPatch
+import com.ayurust.data.model.LifecycleEffect
+import com.ayurust.data.model.Message
+import com.ayurust.data.model.MessagePage
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatRepositoryTest {
+
+    private class FakeBridge(
+        private val pages: MutableList<List<Chat>> = mutableListOf(),
+    ) : AyuBridge {
+        override val version: String = "test"
+        val calls = mutableListOf<Triple<Boolean, Int, Int>>()
+        val readChats = mutableListOf<Long>()
+
+        override suspend fun listDialogs(archived: Boolean, offset: Int, limit: Int): List<Chat> {
+            calls += Triple(archived, offset, limit)
+            return pages.removeFirstOrNull().orEmpty()
+        }
+
+        override suspend fun chat(id: Long): Chat? = null
+        override suspend fun upsertChat(chat: Chat, updatedAt: Long) = Unit
+        override suspend fun setUnread(chatId: Long, unread: Int): Boolean = false
+        override suspend fun markLocallyRead(chatId: Long): Boolean {
+            readChats += chatId
+            return true
+        }
+        override suspend fun setPinned(chatId: Long, pinned: Boolean): Boolean = true
+        override suspend fun deleteChat(chatId: Long): Boolean = false
+        override suspend fun loadMessages(chatId: Long, beforeId: Long?, limit: Int): MessagePage =
+            MessagePage(emptyList(), null, true)
+        override suspend fun insertMessage(message: Message): Boolean = false
+        override suspend fun recordIncoming(message: Message, incrementUnread: Boolean): Boolean = false
+        override suspend fun deleteMessage(chatId: Long, messageId: Long): Boolean = false
+        override suspend fun messageCount(chatId: Long): Long = 0
+        override suspend fun stats(): CoreStats = CoreStats(1, 0, 0, 0, 0)
+        override suspend fun quickCheck(): Boolean = true
+        override suspend fun maintenance() = Unit
+        override suspend fun ghostSettings(): GhostSettings = GhostSettings()
+        override suspend fun updateGhostSettings(patch: GhostSettingsPatch, nowUnixMs: Long): GhostSettings =
+            GhostSettings()
+        override suspend fun ghostDecide(action: GhostAction, nowUnixMs: Long): GhostDecision =
+            GhostDecision.ALLOW
+        override suspend fun ghostAudit(limit: Int): List<GhostAuditEntry> = emptyList()
+        override suspend fun clearGhostAudit() = Unit
+        override suspend fun lifecycleState(): CoreLifecycleState = CoreLifecycleState.IDLE
+        override suspend fun onVisible(nowMs: Long): List<LifecycleEffect> = emptyList()
+        override suspend fun onHidden(nowMs: Long): List<LifecycleEffect> = emptyList()
+        override suspend fun tick(nowMs: Long): List<LifecycleEffect> = emptyList()
+        override suspend fun onNetworkLost(nowMs: Long): List<LifecycleEffect> = emptyList()
+        override suspend fun onNetworkRestored(): List<LifecycleEffect> = emptyList()
+        override suspend fun onTerminate(): List<LifecycleEffect> = emptyList()
+    }
+
+    private fun chat(id: Long, unread: Int = 0) = Chat(
+        id = id,
+        kind = ChatKind.PRIVATE,
+        title = "Chat $id",
+        lastMessagePreview = "hello",
+        lastMessageTs = id,
+        unreadCount = unread,
+        pinned = false,
+        muted = false,
+        archived = false,
+        avatarColor = 0xFF3390EC.toInt(),
+    )
+
+    private suspend fun setup(
+        bridge: FakeBridge,
+        pageSize: Int = 2,
+    ): Pair<ChatRepository, ChatListState> {
+        val provider = AyuBridgeProvider { bridge }
+        provider.initialize()
+        val repository = ChatRepository(
+            provider = provider,
+            dispatcher = UnconfinedTestDispatcher(),
+            pageSize = pageSize,
+        )
+        return repository to repository.state.value
+    }
+
+    @Test
+    fun `refresh loads the first page`() = runTest {
+        val bridge = FakeBridge(mutableListOf(listOf(chat(1), chat(2))))
+        val (repository, initial) = setup(bridge)
+        assertTrue(initial.loading)
+
+        repository.refresh()
+
+        val state = repository.state.value
+        assertEquals(listOf(1L, 2L), state.chats.map { it.id })
+        assertFalse(state.loading)
+        assertFalse(state.endReached)
+        assertEquals(Triple(false, 0, 2), bridge.calls.single())
+    }
+
+    @Test
+    fun `loadMore appends and detects the end`() = runTest {
+        val bridge = FakeBridge(
+            mutableListOf(
+                listOf(chat(1), chat(2)),
+                listOf(chat(3)),
+            ),
+        )
+        val (repository, _) = setup(bridge)
+        repository.refresh()
+        repository.loadMore()
+        val state = repository.state.value
+        assertEquals(listOf(1L, 2L, 3L), state.chats.map { it.id })
+        assertTrue(state.endReached)
+        assertEquals(Triple(false, 2, 2), bridge.calls.last())
+    }
+
+    @Test
+    fun `duplicate rows across pages are merged`() = runTest {
+        val bridge = FakeBridge(
+            mutableListOf(
+                listOf(chat(1), chat(2)),
+                listOf(chat(2), chat(3)),
+            ),
+        )
+        val (repository, _) = setup(bridge)
+        repository.refresh()
+        repository.loadMore()
+        assertEquals(listOf(1L, 2L, 3L), repository.state.value.chats.map { it.id })
+    }
+
+    @Test
+    fun `markRead zeroes the unread badge`() = runTest {
+        val bridge = FakeBridge(mutableListOf(listOf(chat(1, unread = 7))))
+        val (repository, _) = setup(bridge)
+        repository.refresh()
+        repository.markRead(1)
+        assertEquals(0, repository.state.value.chats.single().unreadCount)
+        assertEquals(listOf(1L), bridge.readChats)
+    }
+
+    @Test
+    fun `showArchived resets the list and queries archived rows`() = runTest {
+        val bridge = FakeBridge(
+            mutableListOf(
+                listOf(chat(1)),
+                listOf(chat(9)),
+            ),
+        )
+        val (repository, _) = setup(bridge)
+        repository.refresh()
+        repository.showArchived(true)
+        val state = repository.state.value
+        assertTrue(state.archived)
+        assertEquals(listOf(9L), state.chats.map { it.id })
+        assertEquals(true, bridge.calls.last().first)
+    }
+
+    @Test
+    fun `repository without a bridge stays empty and does not crash`() = runTest {
+        val provider = AyuBridgeProvider { error("not available") }
+        val repository = ChatRepository(provider, UnconfinedTestDispatcher(), pageSize = 2)
+        repository.refresh()
+        val state = repository.state.value
+        assertTrue(state.chats.isEmpty())
+        assertNull(state.error)
+        assertFalse(state.loading)
+    }
+}

@@ -1,0 +1,350 @@
+package com.ayurust.data.bridge
+
+import com.ayurust.data.model.Chat
+import com.ayurust.data.model.ChatKind
+import com.ayurust.data.model.CoreLifecycleState
+import com.ayurust.data.model.CoreStats
+import com.ayurust.data.model.GhostAction
+import com.ayurust.data.model.GhostAuditEntry
+import com.ayurust.data.model.GhostDecision
+import com.ayurust.data.model.GhostSettings
+import com.ayurust.data.model.GhostSettingsPatch
+import com.ayurust.data.model.LifecycleEffect
+import com.ayurust.data.model.MediaKind
+import com.ayurust.data.model.MediaRef
+import com.ayurust.data.model.Message
+import com.ayurust.data.model.MessagePage
+import com.ayurust.data.model.MessageStatus
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.ayu_ffi.AyuCore
+import uniffi.ayu_ffi.FfiChat
+import uniffi.ayu_ffi.FfiChatKind
+import uniffi.ayu_ffi.FfiGhostAction
+import uniffi.ayu_ffi.FfiGhostDecision
+import uniffi.ayu_ffi.FfiGhostSettings
+import uniffi.ayu_ffi.FfiGhostSettingsPatch
+import uniffi.ayu_ffi.FfiLifecycleEffect
+import uniffi.ayu_ffi.FfiLifecycleState
+import uniffi.ayu_ffi.FfiMedia
+import uniffi.ayu_ffi.FfiMediaKind
+import uniffi.ayu_ffi.FfiMessage
+import uniffi.ayu_ffi.FfiMessageStatus
+
+/**
+ * Production bridge over UniFFI-generated bindings.
+ *
+ * Every method hops to [dispatcher]; no native call can run on the main thread.
+ * Mapping allocates only small Kotlin objects — no message bodies are copied
+ * twice because the generated layer already hands us Kotlin strings.
+ *
+ * `System.loadLibrary` is invoked once before the generated library object is
+ * touched. JNA (used by UniFFI's Kotlin backend) then resolves the same
+ * already-loaded `libayu_ffi.so` from the APK's native library directory.
+ */
+class NativeAyuBridge private constructor(
+    private val core: AyuCore,
+    private val coreVersion: String,
+    private val dispatcher: CoroutineDispatcher,
+) : AyuBridge {
+
+    override val version: String get() = coreVersion
+
+    override suspend fun listDialogs(
+        archived: Boolean,
+        offset: Int,
+        limit: Int,
+    ): List<Chat> = call {
+        core.listDialogs(archived, offset.toUInt(), limit.toUInt()).map(FfiChat::toDomain)
+    }
+
+    override suspend fun chat(id: Long): Chat? = call { core.chat(id)?.toDomain() }
+
+    override suspend fun upsertChat(chat: Chat, updatedAt: Long): Unit = call {
+        core.upsertChat(chat.toFfi(), updatedAt)
+    }
+
+    override suspend fun setUnread(chatId: Long, unread: Int): Boolean = call {
+        core.setUnread(chatId, unread.coerceAtLeast(0).toUInt())
+    }
+
+    override suspend fun markLocallyRead(chatId: Long): Boolean = call {
+        core.markLocallyRead(chatId)
+    }
+
+    override suspend fun setPinned(chatId: Long, pinned: Boolean): Boolean = call {
+        core.setPinned(chatId, pinned)
+    }
+
+    override suspend fun deleteChat(chatId: Long): Boolean = call {
+        // Deletion is intentionally not exposed until the sync layer can also
+        // delete the server-side dialog. Local-only deletion would resurrect on
+        // the next sync.
+        false
+    }
+
+    override suspend fun loadMessages(
+        chatId: Long,
+        beforeId: Long?,
+        limit: Int,
+    ): MessagePage = call {
+        val page = core.loadMessages(chatId, beforeId, limit.coerceIn(1, 100).toUShort())
+        MessagePage(
+            messages = page.messages.map(FfiMessage::toDomain),
+            nextBeforeId = page.nextBeforeId,
+            reachedStart = page.reachedStart,
+        )
+    }
+
+    override suspend fun insertMessage(message: Message): Boolean = call {
+        core.insertMessage(message.toFfi())
+    }
+
+    override suspend fun recordIncoming(message: Message, incrementUnread: Boolean): Boolean = call {
+        core.recordIncoming(message.toFfi(), incrementUnread)
+    }
+
+    override suspend fun deleteMessage(chatId: Long, messageId: Long): Boolean = call {
+        core.deleteMessage(chatId, messageId)
+    }
+
+    override suspend fun messageCount(chatId: Long): Long = call {
+        core.messageCount(chatId)
+    }
+
+    override suspend fun stats(): CoreStats = call {
+        val stats = core.stats()
+        CoreStats(
+            schemaVersion = stats.schemaVersion,
+            chats = stats.chats,
+            messages = stats.messages,
+            databaseBytes = stats.databaseBytes,
+            settings = stats.settings,
+        )
+    }
+
+    override suspend fun quickCheck(): Boolean = call { core.quickCheck() }
+
+    override suspend fun maintenance(): Unit = call { core.maintenance() }
+
+    override suspend fun ghostSettings(): GhostSettings = call {
+        core.ghostSettings().toDomain()
+    }
+
+    override suspend fun updateGhostSettings(
+        patch: GhostSettingsPatch,
+        nowUnixMs: Long,
+    ): GhostSettings = call {
+        core.updateGhostSettings(
+            FfiGhostSettingsPatch(
+                hideOnlineStatus = patch.hideOnlineStatus,
+                hideTyping = patch.hideTyping,
+                hideReadReceipts = patch.hideReadReceipts,
+                hideStoryViews = patch.hideStoryViews,
+            ),
+            nowUnixMs,
+        ).toDomain()
+    }
+
+    override suspend fun ghostDecide(action: GhostAction, nowUnixMs: Long): GhostDecision = call {
+        when (val decision = core.ghostDecide(action.toFfi(), nowUnixMs)) {
+            is FfiGhostDecision.Allow -> GhostDecision.ALLOW
+            is FfiGhostDecision.Suppress -> GhostDecision(false, decision.reason)
+        }
+    }
+
+    override suspend fun ghostAudit(limit: Int): List<GhostAuditEntry> = call {
+        core.ghostAudit(limit.coerceIn(0, 256).toUInt()).map { entry ->
+            GhostAuditEntry(
+                atUnixMs = entry.atUnixMs,
+                method = entry.method,
+                suppressed = entry.suppressed,
+                reason = entry.reason,
+            )
+        }
+    }
+
+    override suspend fun clearGhostAudit(): Unit = call { core.clearGhostAudit() }
+
+    override suspend fun lifecycleState(): CoreLifecycleState = call {
+        when (core.lifecycleState()) {
+            FfiLifecycleState.FOREGROUND -> CoreLifecycleState.FOREGROUND
+            FfiLifecycleState.BACKGROUND -> CoreLifecycleState.BACKGROUND
+            FfiLifecycleState.IDLE -> CoreLifecycleState.IDLE
+            FfiLifecycleState.RECONNECTING -> CoreLifecycleState.RECONNECTING
+            FfiLifecycleState.TERMINATED -> CoreLifecycleState.TERMINATED
+        }
+    }
+
+    override suspend fun onVisible(nowMs: Long): List<LifecycleEffect> = call {
+        core.onVisible(nowMs.toULong()).map(FfiLifecycleEffect::toDomain)
+    }
+
+    override suspend fun onHidden(nowMs: Long): List<LifecycleEffect> = call {
+        core.onHidden(nowMs.toULong()).map(FfiLifecycleEffect::toDomain)
+    }
+
+    override suspend fun tick(nowMs: Long): List<LifecycleEffect> = call {
+        core.tick(nowMs.toULong()).map(FfiLifecycleEffect::toDomain)
+    }
+
+    override suspend fun onNetworkLost(nowMs: Long): List<LifecycleEffect> = call {
+        core.onNetworkLost(nowMs.toULong()).map(FfiLifecycleEffect::toDomain)
+    }
+
+    override suspend fun onNetworkRestored(): List<LifecycleEffect> = call {
+        core.onNetworkRestored().map(FfiLifecycleEffect::toDomain)
+    }
+
+    override suspend fun onTerminate(): List<LifecycleEffect> = call {
+        core.onTerminate().map(FfiLifecycleEffect::toDomain)
+    }
+
+    private suspend fun <T> call(block: () -> T): T = withContext(dispatcher) { block() }
+
+    companion object {
+        /**
+         * Loads the native library and opens the database. Blocking; call from
+         * an I/O dispatcher (the bootstrap does).
+         */
+        fun open(
+            dbPath: String,
+            dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): NativeAyuBridge {
+            System.loadLibrary("ayu_ffi")
+            val core = AyuCore.open(dbPath)
+            return NativeAyuBridge(core, core.coreVersion(), dispatcher)
+        }
+    }
+}
+
+private fun FfiChat.toDomain(): Chat = Chat(
+    id = id,
+    kind = when (kind) {
+        FfiChatKind.PRIVATE -> ChatKind.PRIVATE
+        FfiChatKind.GROUP -> ChatKind.GROUP
+        FfiChatKind.CHANNEL -> ChatKind.CHANNEL
+        FfiChatKind.SAVED_MESSAGES -> ChatKind.SAVED_MESSAGES
+        FfiChatKind.SECRET -> ChatKind.SECRET
+    },
+    title = title,
+    lastMessagePreview = lastMessagePreview,
+    lastMessageTs = lastMessageTs,
+    lastMessageId = lastMessageId,
+    unreadCount = unreadCount.toInt(),
+    pinned = pinned,
+    muted = muted,
+    archived = archived,
+    avatarColor = avatarColor.toInt(),
+)
+
+private fun Chat.toFfi(): FfiChat = FfiChat(
+    id = id,
+    kind = when (kind) {
+        ChatKind.PRIVATE -> FfiChatKind.PRIVATE
+        ChatKind.GROUP -> FfiChatKind.GROUP
+        ChatKind.CHANNEL -> FfiChatKind.CHANNEL
+        ChatKind.SAVED_MESSAGES -> FfiChatKind.SAVED_MESSAGES
+        ChatKind.SECRET -> FfiChatKind.SECRET
+    },
+    title = title,
+    lastMessagePreview = lastMessagePreview,
+    lastMessageTs = lastMessageTs,
+    lastMessageId = lastMessageId,
+    unreadCount = unreadCount.coerceAtLeast(0).toUInt(),
+    pinned = pinned,
+    muted = muted,
+    archived = archived,
+    avatarColor = avatarColor.toUInt(),
+)
+
+private fun FfiMessage.toDomain(): Message = Message(
+    id = id,
+    chatId = chatId,
+    senderId = senderId,
+    sentAt = sentAt,
+    text = text,
+    outgoing = outgoing,
+    status = when (status) {
+        FfiMessageStatus.SENDING -> MessageStatus.SENDING
+        FfiMessageStatus.SENT -> MessageStatus.SENT
+        FfiMessageStatus.READ -> MessageStatus.READ
+        FfiMessageStatus.FAILED -> MessageStatus.FAILED
+    },
+    replyTo = replyTo,
+    media = media?.toDomain(),
+)
+
+private fun Message.toFfi(): FfiMessage = FfiMessage(
+    id = id,
+    chatId = chatId,
+    senderId = senderId,
+    sentAt = sentAt,
+    text = text,
+    outgoing = outgoing,
+    status = when (status) {
+        MessageStatus.SENDING -> FfiMessageStatus.SENDING
+        MessageStatus.SENT -> FfiMessageStatus.SENT
+        MessageStatus.READ -> FfiMessageStatus.READ
+        MessageStatus.FAILED -> FfiMessageStatus.FAILED
+    },
+    replyTo = replyTo,
+    media = media?.let { media ->
+        FfiMedia(
+            id = media.id,
+            kind = when (media.kind) {
+                MediaKind.PHOTO -> FfiMediaKind.PHOTO
+                MediaKind.VIDEO -> FfiMediaKind.VIDEO
+                MediaKind.ANIMATION -> FfiMediaKind.ANIMATION
+                MediaKind.VOICE -> FfiMediaKind.VOICE
+                MediaKind.AUDIO -> FfiMediaKind.AUDIO
+                MediaKind.DOCUMENT -> FfiMediaKind.DOCUMENT
+                MediaKind.STICKER -> FfiMediaKind.STICKER
+            },
+            sizeBytes = media.sizeBytes.toULong(),
+            mimeType = media.mimeType,
+        )
+    },
+)
+
+private fun FfiMedia.toDomain(): MediaRef = MediaRef(
+    id = id,
+    kind = when (kind) {
+        FfiMediaKind.PHOTO -> MediaKind.PHOTO
+        FfiMediaKind.VIDEO -> MediaKind.VIDEO
+        FfiMediaKind.ANIMATION -> MediaKind.ANIMATION
+        FfiMediaKind.VOICE -> MediaKind.VOICE
+        FfiMediaKind.AUDIO -> MediaKind.AUDIO
+        FfiMediaKind.DOCUMENT -> MediaKind.DOCUMENT
+        FfiMediaKind.STICKER -> MediaKind.STICKER
+    },
+    sizeBytes = sizeBytes.toLong(),
+    mimeType = mimeType,
+)
+
+private fun FfiGhostSettings.toDomain(): GhostSettings = GhostSettings(
+    hideOnlineStatus = hideOnlineStatus,
+    hideTyping = hideTyping,
+    hideReadReceipts = hideReadReceipts,
+    hideStoryViews = hideStoryViews,
+)
+
+private fun GhostAction.toFfi(): FfiGhostAction = when (this) {
+    GhostAction.READ_HISTORY -> FfiGhostAction.ReadHistory
+    GhostAction.READ_MENTIONS -> FfiGhostAction.ReadMentions
+    GhostAction.SET_TYPING -> FfiGhostAction.SetTyping
+    GhostAction.UPDATE_ONLINE -> FfiGhostAction.UpdateOnline(true)
+    GhostAction.READ_STORIES -> FfiGhostAction.ReadStories
+}
+
+private fun FfiLifecycleEffect.toDomain(): LifecycleEffect = when (this) {
+    FfiLifecycleEffect.ResumeSync -> LifecycleEffect.ResumeSync
+    FfiLifecycleEffect.PauseSync -> LifecycleEffect.PauseSync
+    FfiLifecycleEffect.CancelBackgroundWork -> LifecycleEffect.CancelBackgroundWork
+    FfiLifecycleEffect.ReleaseCaches -> LifecycleEffect.ReleaseCaches
+    FfiLifecycleEffect.FlushPendingWrites -> LifecycleEffect.FlushPendingWrites
+    is FfiLifecycleEffect.ScheduleReconnect -> LifecycleEffect.ScheduleReconnect(delayMs.toLong())
+    FfiLifecycleEffect.CancelReconnect -> LifecycleEffect.CancelReconnect
+    FfiLifecycleEffect.CloseNetwork -> LifecycleEffect.CloseNetwork
+}

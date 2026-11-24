@@ -1,0 +1,124 @@
+package com.ayurust.feature.chats
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.ayurust.data.model.Message
+import com.ayurust.data.repository.MessageRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class ChatUiState(
+    val messages: List<Message> = emptyList(),
+    val loading: Boolean = true,
+    val loadingOlder: Boolean = false,
+    val reachedStart: Boolean = false,
+    /** The in-memory window cap was hit; older pages are intentionally not fetched. */
+    val windowLimitReached: Boolean = false,
+    val error: String? = null,
+)
+
+/**
+ * Holds one bounded page window per open chat. Messages are stored newest-first
+ * to match `LazyColumn(reverseLayout = true)`; only ids and text are retained,
+ * media bytes never enter this list.
+ *
+ * The ViewModel is scoped to the conversation screen (see `AyuApp`), so closing
+ * a chat releases its messages immediately instead of keeping every visited
+ * dialog alive in the Activity store.
+ */
+class ChatViewModel(
+    private val repository: MessageRepository,
+    private val chatId: Long,
+    private val pageSize: Int = 50,
+    private val maxInMemory: Int = 5_000,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(ChatUiState())
+    val state: StateFlow<ChatUiState> = _state.asStateFlow()
+
+    private var nextBeforeId: Long? = null
+    private var loadingOlder = false
+    private var initialLoaded = false
+
+    init {
+        loadInitial()
+    }
+
+    fun loadInitial() {
+        initialLoaded = false
+        _state.value = ChatUiState(loading = true)
+        viewModelScope.launch {
+            try {
+                val page = repository.loadPage(chatId, null, pageSize)
+                nextBeforeId = page.messages.lastOrNull()?.id
+                initialLoaded = true
+                _state.value = ChatUiState(
+                    messages = page.messages,
+                    loading = false,
+                    reachedStart = page.reachedStart,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(loading = false, error = error.message ?: "failed to load messages")
+                }
+            }
+        }
+    }
+
+    fun retry() {
+        if (_state.value.messages.isEmpty()) loadInitial()
+    }
+
+    fun loadOlder() {
+        val current = _state.value
+        if (!initialLoaded || loadingOlder || current.reachedStart || current.windowLimitReached) return
+        if (current.messages.size >= maxInMemory) {
+            _state.update { it.copy(windowLimitReached = true) }
+            return
+        }
+        val before = nextBeforeId ?: return
+        loadingOlder = true
+        _state.update { it.copy(loadingOlder = true) }
+        viewModelScope.launch {
+            try {
+                val page = repository.loadPage(chatId, before, pageSize)
+                nextBeforeId = page.messages.lastOrNull()?.id ?: before
+                _state.update { current ->
+                    val merged = (current.messages + page.messages)
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.id }
+                    current.copy(
+                        messages = merged,
+                        loadingOlder = false,
+                        reachedStart = page.reachedStart,
+                        windowLimitReached = merged.size >= maxInMemory,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(loadingOlder = false, error = error.message ?: "failed to load older messages")
+                }
+            } finally {
+                loadingOlder = false
+            }
+        }
+    }
+
+    class Factory(
+        private val repository: MessageRepository,
+        private val chatId: Long,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+            ChatViewModel(repository, chatId) as T
+    }
+}

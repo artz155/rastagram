@@ -1,0 +1,135 @@
+package com.ayurust.data.model
+
+/** UI-facing domain models. The FFI layer is mapped into these types so the UI
+ *  never depends on generated UniFFI code and can be unit-tested on the JVM. */
+
+enum class ChatKind { PRIVATE, GROUP, CHANNEL, SAVED_MESSAGES, SECRET }
+
+data class Chat(
+    val id: Long,
+    val kind: ChatKind,
+    val title: String,
+    val lastMessagePreview: String,
+    val lastMessageTs: Long,
+    val lastMessageId: Long = 0,
+    val unreadCount: Int,
+    val pinned: Boolean,
+    val muted: Boolean,
+    val archived: Boolean,
+    val avatarColor: Int,
+) {
+    val displayTitle: String get() = title.ifBlank { "(untitled)" }
+}
+
+enum class MessageStatus { SENDING, SENT, READ, FAILED }
+
+enum class MediaKind { PHOTO, VIDEO, ANIMATION, VOICE, AUDIO, DOCUMENT, STICKER }
+
+data class MediaRef(
+    val id: String,
+    val kind: MediaKind,
+    val sizeBytes: Long,
+    val mimeType: String,
+)
+
+data class Message(
+    val id: Long,
+    val chatId: Long,
+    val senderId: Long?,
+    val sentAt: Long,
+    val text: String,
+    val outgoing: Boolean,
+    val status: MessageStatus,
+    val replyTo: Long?,
+    val media: MediaRef?,
+)
+
+data class MessagePage(
+    val messages: List<Message>,
+    val nextBeforeId: Long?,
+    val reachedStart: Boolean,
+)
+
+data class CoreStats(
+    val schemaVersion: Long,
+    val chats: Long,
+    val messages: Long,
+    val databaseBytes: Long,
+    val settings: Long,
+)
+
+data class GhostSettings(
+    val hideOnlineStatus: Boolean = false,
+    val hideTyping: Boolean = false,
+    val hideReadReceipts: Boolean = false,
+    val hideStoryViews: Boolean = false,
+) {
+    val anyEnabled: Boolean
+        get() = hideOnlineStatus || hideTyping || hideReadReceipts || hideStoryViews
+}
+
+/** Only the fields that are present are written; `null` means "leave as is". */
+data class GhostSettingsPatch(
+    val hideOnlineStatus: Boolean? = null,
+    val hideTyping: Boolean? = null,
+    val hideReadReceipts: Boolean? = null,
+    val hideStoryViews: Boolean? = null,
+)
+
+enum class GhostAction { READ_HISTORY, READ_MENTIONS, SET_TYPING, UPDATE_ONLINE, READ_STORIES }
+
+data class GhostDecision(val allowed: Boolean, val reason: String?) {
+    companion object {
+        val ALLOW = GhostDecision(true, null)
+    }
+}
+
+data class GhostAuditEntry(
+    val atUnixMs: Long,
+    val method: String,
+    val suppressed: Boolean,
+    val reason: String?,
+)
+
+enum class CoreLifecycleState { FOREGROUND, BACKGROUND, IDLE, RECONNECTING, TERMINATED }
+
+sealed interface LifecycleEffect {
+    data object ResumeSync : LifecycleEffect
+    data object PauseSync : LifecycleEffect
+    data object CancelBackgroundWork : LifecycleEffect
+    data object ReleaseCaches : LifecycleEffect
+    data object FlushPendingWrites : LifecycleEffect
+    data class ScheduleReconnect(val delayMs: Long) : LifecycleEffect
+    data object CancelReconnect : LifecycleEffect
+    data object CloseNetwork : LifecycleEffect
+}
+
+sealed interface BridgeStatus {
+    data object Idle : BridgeStatus
+    data object Loading : BridgeStatus
+    data class Ready(val coreVersion: String) : BridgeStatus
+    /** Native library or database unavailable; UI must stay usable. */
+    data class Unavailable(val reason: String) : BridgeStatus
+}
+
+enum class StartupPhase {
+    /** UI is already on screen with whatever is cached. */
+    UiVisible,
+
+    /** Rust core is opening SQLite and migrating the schema. */
+    CoreLoading,
+
+    /** First page of local dialogs is available. */
+    LocalDataReady,
+
+    /** Network sync is not part of this milestone. */
+    SyncDeferred,
+
+    Failed,
+}
+
+data class StartupState(
+    val phase: StartupPhase = StartupPhase.UiVisible,
+    val bridgeStatus: BridgeStatus = BridgeStatus.Idle,
+    val detail: String? = null,
+)

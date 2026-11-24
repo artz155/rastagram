@@ -1,0 +1,95 @@
+package com.ayurust.app
+
+import android.content.Context
+import android.util.Log
+import com.ayurust.data.bridge.AyuBridge
+import com.ayurust.data.bridge.AyuBridgeProvider
+import com.ayurust.data.bridge.NativeAyuBridge
+import com.ayurust.data.lifecycle.LifecycleCoordinator
+import com.ayurust.data.lifecycle.NetworkMonitor
+import com.ayurust.data.repository.ChatRepository
+import com.ayurust.data.repository.GhostRepository
+import com.ayurust.data.repository.MessageRepository
+import com.ayurust.data.startup.StartupCoordinator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import java.io.File
+
+/**
+ * Manual dependency graph. Deliberately no DI framework: the graph is small,
+ * explicit and constructed off the main thread where it matters.
+ */
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val bridgeProvider = AyuBridgeProvider { openBridge() }
+    val chatRepository = ChatRepository(bridgeProvider)
+    val messageRepository = MessageRepository(bridgeProvider)
+    val ghostRepository = GhostRepository(bridgeProvider)
+
+    val startup = StartupCoordinator(bridgeProvider, chatRepository, ghostRepository, scope)
+
+    val lifecycleCoordinator = LifecycleCoordinator(
+        provider = bridgeProvider,
+        chats = chatRepository,
+        scope = scope,
+        log = { message -> Log.d(TAG, message) },
+    )
+
+    val networkMonitor = NetworkMonitor(
+        context = appContext,
+        onAvailable = lifecycleCoordinator::onNetworkRestored,
+        onLost = lifecycleCoordinator::onNetworkLost,
+    )
+
+    private fun openBridge(): AyuBridge {
+        val databaseFile = appContext.getDatabasePath(DB_NAME)
+        databaseFile.parentFile?.mkdirs()
+        return try {
+            NativeAyuBridge.open(databaseFile.absolutePath)
+        } catch (error: Throwable) {
+            if (!looksLikeCorruption(error)) throw error
+            // A corrupt cache must not brick startup: move it aside once and
+            // recreate. The account can re-sync; local history is a cache.
+            quarantine(databaseFile)
+            Log.w(TAG, "Corrupt database quarantined; recreating", error)
+            NativeAyuBridge.open(databaseFile.absolutePath)
+        }
+    }
+
+    private fun looksLikeCorruption(error: Throwable): Boolean {
+        val message = generateSequence(error) { it.cause }
+            .mapNotNull { it.message }
+            .joinToString(" ")
+            .lowercase()
+        return "corrupt" in message || "malformed" in message || "not a database" in message
+    }
+
+    private fun quarantine(databaseFile: File) {
+        val stamp = System.currentTimeMillis()
+        listOf(databaseFile, File("${databaseFile.path}-wal"), File("${databaseFile.path}-shm"))
+            .filter { it.exists() }
+            .forEach { file ->
+                val target = File("${file.path}.corrupt-$stamp")
+                if (!file.renameTo(target)) {
+                    file.delete()
+                }
+            }
+    }
+
+    fun onTrimMemory() {
+        chatRepository.onMemoryPressure()
+    }
+
+    fun shutdown() {
+        networkMonitor.stop()
+        lifecycleCoordinator.onProcessTerminating()
+    }
+
+    companion object {
+        private const val TAG = "AyuRust"
+        private const val DB_NAME = "ayurust.db"
+    }
+}
