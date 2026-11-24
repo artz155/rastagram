@@ -43,7 +43,15 @@ class TelegramRepository(
         apiHash: String,
         sessionKey: ByteArray,
     ): Result<TelegramAuthState> {
-        val opened = open(apiId, apiHash, sessionKey)
+        var opened = open(apiId, apiHash, sessionKey)
+        // A regenerated Keystore key cannot decrypt the old session. The auth
+        // key is unrecoverable in that case, so drop the file and re-login
+        // instead of leaving the app permanently stuck.
+        val failure = opened.exceptionOrNull()?.message.orEmpty()
+        if (opened.isFailure && failure.contains("decrypt", ignoreCase = true)) {
+            sessionFile.delete()
+            opened = open(apiId, apiHash, sessionKey)
+        }
         opened.getOrElse { return opened }
         return call { it.telegramIsAuthorized() }
     }

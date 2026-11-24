@@ -67,7 +67,9 @@ cd android
 
 Without `-Payu.buildRust=true` the APK builds without `libayu_ffi.so`; the app
 then reports `BridgeStatus.Unavailable` and still renders its UI (graceful
-degradation, useful for UI-only work).
+degradation, useful for UI-only work). Developer credentials can be embedded
+with `-Payu.apiId=... -Payu.apiHash=...`; without them the app shows a one-time
+setup screen and stores the hash encrypted with Android Keystore.
 
 `-Payu.buildRust=true` runs `scripts/build-rust-android.ps1` (Windows) or
 `.sh` (Linux), which discovers the NDK via `ANDROID_NDK_HOME` or the newest

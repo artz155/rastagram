@@ -1,4 +1,4 @@
-﻿# AyuRust
+# AyuRust
 
 A Telegram client for Android built around one rule: **do only necessary work, only when it is necessary**.
 
@@ -40,6 +40,13 @@ data path in production code.
    password if enabled. The session file is also encrypted at rest.
 3. Dialogs and their last messages are pulled into SQLite after login. The chat
    list and history screens then read only from the local core.
+
+For a build that ships developer credentials (normal for a Telegram client),
+pass them at build time and the setup screen is skipped:
+
+```powershell
+./gradlew :app:assembleRelease -Payu.apiId=123456 -Payu.apiHash=0123456789abcdef0123456789abcdef
+```
 
 Live Telegram testing has **not** been performed in this environment: there are
 no credentials and no Android device here. The login and sync code paths are
@@ -100,15 +107,15 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 * `cargo test --workspace`: **101 tests passed** (core 35, storage 12, plugins 36, FFI 4, WASM 8, MTProto 6).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK в‰€ 27 MB
-  (two ABIs, unstripped debug Rust), release APK в‰€ 6.5 MB unsigned. Both contain
+* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~39.5 MB
+  (two ABIs, unstripped debug Rust), release APK ~19.2 MB unsigned. Both contain
   `lib/arm64-v8a/libayu_ffi.so`, `lib/x86_64/libayu_ffi.so`, `libjnidispatch.so`
   and Compose UI; no other ABIs are packaged.
-* JVM tests: 9 passed, including 2 that open a real SQLite database through the
+* JVM tests: 10 passed, including 3 that open a real SQLite database (and run a WASM plugin) through the
   generated Kotlin bindings and the Rust core.
 
 Not yet verified: execution on a physical Android device/emulator, Macrobenchmark
-numbers, Python/WASM plugin execution, and any Telegram network operation.
+numbers, Python plugin execution, and any Telegram network operation (login, sync, send).
 
 ## Known limitations (honest list)
 

@@ -16,6 +16,12 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        // Optional developer credentials for distributable builds. Local builds
+        // leave these empty and show the setup screen instead.
+        val bundledApiId = providers.gradleProperty("ayu.apiId").orNull?.toIntOrNull() ?: 0
+        val bundledApiHash = providers.gradleProperty("ayu.apiHash").orNull.orEmpty()
+        buildConfigField("int", "AYU_API_ID", bundledApiId.toString())
+        buildConfigField("String", "AYU_API_HASH", "\"$bundledApiHash\"")
         ndk {
             // Keep only ABIs with a Rust core. JNA publishes desktop/legacy
             // ABIs; installing on a device without libayu_ffi.so would crash.
@@ -77,6 +83,7 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)

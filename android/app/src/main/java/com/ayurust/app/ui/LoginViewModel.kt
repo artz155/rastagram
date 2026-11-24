@@ -3,6 +3,7 @@ package com.ayurust.app.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.ayurust.app.BuildConfig
 import com.ayurust.app.security.SecretStore
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.repository.TelegramRepository
@@ -24,10 +25,13 @@ class LoginViewModel(
     private val secrets: SecretStore,
 ) : ViewModel() {
 
+    private val bundledApiId = BuildConfig.AYU_API_ID
+    private val bundledApiHash = BuildConfig.AYU_API_HASH
+
     private val _state = MutableStateFlow(
         LoginUiState(
-            needsCredentials = !secrets.hasCredentials,
-            busy = secrets.hasCredentials,
+            needsCredentials = bundledApiId == 0 && !secrets.hasCredentials,
+            busy = bundledApiId != 0 || secrets.hasCredentials,
         ),
     )
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
@@ -80,15 +84,15 @@ class LoginViewModel(
     }
 
     fun retry() {
-        val apiId = secrets.apiId ?: return
-        val apiHash = secrets.apiHash ?: return
+        val apiId = bundledApiId.takeIf { it != 0 } ?: secrets.apiId ?: return
+        val apiHash = bundledApiHash.takeIf { it.isNotBlank() } ?: secrets.apiHash ?: return
         restore(apiId, apiHash)
     }
 
     /** The native bridge opens asynchronously; retry once it is ready. */
     fun onBridgeReady() {
-        val apiId = secrets.apiId ?: return
-        val apiHash = secrets.apiHash ?: return
+        val apiId = bundledApiId.takeIf { it != 0 } ?: secrets.apiId ?: return
+        val apiHash = bundledApiHash.takeIf { it.isNotBlank() } ?: secrets.apiHash ?: return
         if (_state.value.auth.authorized || _state.value.busy) return
         restore(apiId, apiHash)
     }
