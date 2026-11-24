@@ -72,6 +72,7 @@ import androidx.compose.ui.text.AnnotatedString
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.Message
+import com.ayurust.ui.components.formatByteSize
 import com.ayurust.ui.components.formatMessageTime
 import com.ayurust.feature.chats.media.MediaViewer
 import com.ayurust.feature.chats.media.MessageBubble
@@ -130,6 +131,7 @@ fun ChatScreen(
     var actionTarget by remember { mutableStateOf<Message?>(null) }
     var forwardTarget by remember { mutableStateOf<Message?>(null) }
     var forwardSelection by remember { mutableStateOf(false) }
+    var detailsTarget by remember { mutableStateOf<Message?>(null) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
@@ -497,6 +499,12 @@ fun ChatScreen(
                     ) { Text("Select") }
                     TextButton(
                         onClick = {
+                            detailsTarget = target
+                            actionTarget = null
+                        },
+                    ) { Text("Details") }
+                    TextButton(
+                        onClick = {
                             onDelete(target)
                             actionTarget = null
                         },
@@ -587,6 +595,32 @@ fun ChatScreen(
         )
     }
 
+    detailsTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { detailsTarget = null },
+            title = { Text("Message details") },
+            text = {
+                Column {
+                    DetailRow("ID", target.id.toString())
+                    DetailRow("Date", formatMessageTime(target.sentAt))
+                    DetailRow("Direction", if (target.outgoing) "Outgoing" else "Incoming")
+                    DetailRow("Status", target.status.name.lowercase())
+                    DetailRow("Reply to", target.replyTo?.toString() ?: "—")
+                    DetailRow("Edited", if (target.edited) "yes" else "no")
+                    DetailRow("Deleted", if (target.deleted) "yes (kept locally)" else "no")
+                    target.media?.let { media ->
+                        DetailRow("Media", media.kind.name.lowercase().replace('_', ' '))
+                        DetailRow("MIME", media.mimeType.ifBlank { "—" })
+                        DetailRow("Size", formatByteSize(media.sizeBytes))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { detailsTarget = null }) { Text("Close") }
+            },
+        )
+    }
+
     forwardTarget?.let { target ->        AlertDialog(
             onDismissRequest = { forwardTarget = null },
             title = { Text("Forward to") },
@@ -612,6 +646,21 @@ fun ChatScreen(
             confirmButton = {
                 TextButton(onClick = { forwardTarget = null }) { Text("Cancel") }
             },
+        )
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall)
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

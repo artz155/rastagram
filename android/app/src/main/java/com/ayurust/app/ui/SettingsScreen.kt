@@ -69,6 +69,12 @@ fun SettingsScreen(
     var busy by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
     var filtersText by remember { mutableStateOf("") }
+    var mediaBytes by remember { mutableStateOf(0L) }
+    var cacheNotice by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        mediaBytes = runCatching { container.cacheRepository.mediaBytes() }.getOrDefault(0L)
+    }
 
     LaunchedEffect(bridgeStatus) {
         val bridge = container.bridgeProvider.bridge ?: return@LaunchedEffect
@@ -254,6 +260,22 @@ fun SettingsScreen(
                         scope.launch {
                             filtersText = container.messageRepository.filters().orEmpty()
                             filtersOpen = true
+                        }
+                    },
+                )
+            }
+            item(key = "media-cache") {
+                SettingAction(
+                    title = "Media cache · ${formatByteSize(mediaBytes)}",
+                    description = cacheNotice ?: "Thumbnails, playback files and the outbox live in " +
+                        "the app cache. Clearing is safe; media re-downloads on demand.",
+                    onClick = {
+                        scope.launch {
+                            val freed = runCatching { container.cacheRepository.clearMedia() }
+                                .getOrDefault(0L)
+                            mediaBytes = runCatching { container.cacheRepository.mediaBytes() }
+                                .getOrDefault(0L)
+                            cacheNotice = "Cleared ${formatByteSize(freed)}"
                         }
                     },
                 )
