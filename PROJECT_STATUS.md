@@ -4,9 +4,10 @@ Last updated: 2026-11-24
 
 ## Current stage
 
-**Stage 0 (research), Stage 1-2 (foundation) are complete. Stage 3 is
-partially complete. Stage 4 has a working vertical slice: login, dialog sync,
-history fetch and text send.**
+**Stage 0 (research), Stage 1-2 (foundation) are complete. Stage 3 safety is
+substantially complete. Stage 4 has a working vertical slice: login, dialog
+sync, history paging, text send, live updates, read receipts, drafts, local
+search and background notifications.**
 
 ## Done and verified
 
@@ -15,8 +16,8 @@ history fetch and text send.**
   * Ghost Mode policy with independent switches and bounded audit log;
   * update sequencing (`pts`/`seq` gap detection) and bounded sync queue;
   * byte-budgeted LRU and paged message window;
-  * SQLite schema v1 with WAL, keyset pagination, denormalised dialog rows,
-    settings, plugin KV, additive migrations;
+  * SQLite schema v2 with WAL, keyset pagination, denormalised dialog rows,
+    settings, plugin KV, additive migrations, corruption checks;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
   * 104 tests pass; clippy `-D warnings` clean.
 * **Android**
@@ -69,14 +70,15 @@ history fetch and text send.**
 
 ## Next step (single most important)
 
-Run the Stage 4 vertical slice against a real test account, then close the
-gaps found in that run:
+Run the Stage 4 vertical slice against a real test account and device, then fix
+what that run exposes:
 
 1. Enter api_id/api_hash and log in on a device; verify code, 2FA, dialog sync,
-   history and send. Record failures and fix flood-wait/resend handling.
-2. Add the message composer with optimistic Sending/Sent/Failed states.
-3. Wire real-time updates through `SequenceGate` and `updates.getDifference`.
-4. Encrypt the session file at rest (Keystore-wrapped key) and add the
-   instrumented credential test.
+   history paging, send, updates, notifications and session restore after a
+   process kill.
+2. Verify JNA loading of `libayu_ffi.so`, Keystore session encryption and
+   foreground-service/notification permission behavior on arm64.
+3. Record failures and fix them before adding media, Python plugins or more
+   product surface.
 
-See [TODO.md](../TODO.md) for the concrete backlog.
+See [TODO.md](TODO.md) for the concrete backlog.
