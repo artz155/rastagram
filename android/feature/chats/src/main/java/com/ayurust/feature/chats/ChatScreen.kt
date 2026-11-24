@@ -1,6 +1,7 @@
 package com.ayurust.feature.chats
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +57,8 @@ fun ChatScreen(
     onRetry: () -> Unit,
     onSend: (String) -> Unit,
     onDraftChange: (String) -> Unit,
+    onReply: (Message) -> Unit,
+    onCancelReply: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -157,7 +160,13 @@ fun ChatScreen(
                             if (showSeparator) {
                                 DaySeparator(formatDaySeparator(message.sentAt))
                             }
-                            MessageBubble(message)
+                            MessageBubble(
+                                message = message,
+                                repliedTo = message.replyTo?.let { id ->
+                                    state.messages.firstOrNull { it.id == id }
+                                },
+                                onReply = { onReply(message) },
+                            )
                         }
                     }
                     if (state.loadingOlder) {
@@ -184,7 +193,9 @@ fun ChatScreen(
                 sending = state.sending,
                 error = state.sendError,
                 draft = state.draft,
+                replyingTo = state.replyingTo,
                 onDraftChange = onDraftChange,
+                onCancelReply = onCancelReply,
                 onSend = onSend,
             )
         }
@@ -196,11 +207,29 @@ private fun Composer(
     sending: Boolean,
     error: String?,
     draft: String,
+    replyingTo: Message?,
     onDraftChange: (String) -> Unit,
+    onCancelReply: () -> Unit,
     onSend: (String) -> Unit,
 ) {
     Surface(tonalElevation = 3.dp) {
         Column {
+            replyingTo?.let { target ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Reply: ${target.text.take(80).ifBlank { "message" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                    )
+                    androidx.compose.material3.TextButton(onClick = onCancelReply) {
+                        Text("Cancel")
+                    }
+                }
+            }
             error?.let {
                 Text(
                     "Not sent: $it",
@@ -258,8 +287,13 @@ private fun DaySeparator(label: String) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: Message) {
+private fun MessageBubble(
+    message: Message,
+    repliedTo: Message?,
+    onReply: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         horizontalArrangement = if (message.outgoing) Arrangement.End else Arrangement.Start,
@@ -276,9 +310,23 @@ private fun MessageBubble(message: Message) {
             } else {
                 MaterialTheme.colorScheme.surfaceVariant
             },
-            modifier = Modifier.widthIn(max = 320.dp),
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .combinedClickable(onClick = {}, onLongClick = onReply),
         ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                if (message.replyTo != null) {
+                    Text(
+                        text = "Reply: " + (
+                            repliedTo?.text?.take(80)?.ifBlank { null }
+                                ?: "message #${message.replyTo}"
+                            ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                }
                 val media = message.media
                 if (media != null) {
                     Text(

@@ -25,7 +25,7 @@ and the law allow it.
 | Plugin system: `.ayup`/`.elyx`/`.py` inspection, manifests, permissions, registry, Safe Mode, installer UI, exteraGram metadata parsing | Implemented, unit-tested |
 | WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
-| MTProto: login (code/2FA), dialog + history sync, send text, live new/edit/delete updates, Ghost-aware read receipts | Implemented in `ayu-mtproto`; media and live account testing pending |
+| MTProto: login (code/2FA), dialog + history sync, send text/replies, live new/edit/delete updates, Ghost-aware read receipts | Implemented in `ayu-mtproto`; media and live account testing pending |
 | Notifications: foreground sync service, per-chat alerts, muted dialogs skipped | Implemented; Doze/on-device verification pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
 

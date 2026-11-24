@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::session::FileSession;
+use grammers_client::message::InputMessage;
 use grammers_client::peer::Peer;
 use grammers_client::{Client, SignInError};
 use grammers_session::types::{PeerId, PeerRef};
@@ -97,6 +98,7 @@ pub struct RemoteMessage {
     pub sent_at: i64,
     pub text: String,
     pub outgoing: bool,
+    pub reply_to: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,6 +375,7 @@ impl TelegramSession {
                 sent_at: message.date().as_second(),
                 text: message.text().to_string(),
                 outgoing: message.outgoing(),
+                reply_to: message.reply_to_message_id().map(i64::from),
             });
             result.push(RemoteDialog {
                 chat_id,
@@ -417,20 +420,29 @@ impl TelegramSession {
                 sent_at: message.date().as_second(),
                 text: message.text().to_string(),
                 outgoing: message.outgoing(),
+                reply_to: message.reply_to_message_id().map(i64::from),
             });
         }
         Ok(result)
     }
 
-    pub fn send_text(&mut self, chat_id: i64, text: &str) -> Result<RemoteMessage, MtError> {
+    pub fn send_text(
+        &mut self,
+        chat_id: i64,
+        text: &str,
+        reply_to: Option<i64>,
+    ) -> Result<RemoteMessage, MtError> {
         let text = text.trim();
         if text.is_empty() {
             return Err(MtError::Config("message text is empty".into()));
         }
         let peer = self.peer_ref(chat_id)?;
+        let input = InputMessage::new()
+            .text(text)
+            .reply_to(reply_to.map(|id| id.min(i32::MAX as i64) as i32));
         let message = self
             .runtime
-            .block_on(self.client.send_message(peer, text))
+            .block_on(self.client.send_message(peer, input))
             .map_err(|error| MtError::Network(error.to_string()))?;
         Ok(RemoteMessage {
             id: i64::from(message.id()),
@@ -441,6 +453,7 @@ impl TelegramSession {
             sent_at: message.date().as_second(),
             text: message.text().to_string(),
             outgoing: message.outgoing(),
+            reply_to,
         })
     }
 
@@ -522,5 +535,6 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
         sent_at: message.date().as_second(),
         text: message.text().to_string(),
         outgoing: message.outgoing(),
+        reply_to: message.reply_to_message_id().map(i64::from),
     })
 }

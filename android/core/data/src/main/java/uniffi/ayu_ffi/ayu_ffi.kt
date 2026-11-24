@@ -891,7 +891,7 @@ internal object UniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1155,7 +1155,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code() and 0xFFFF) != 5881) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text() and 0xFFFF) != 9053) {
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text() and 0xFFFF) != 20673) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_state() and 0xFFFF) != 43238) {
@@ -1771,7 +1771,7 @@ public interface AyuCoreInterface {
     
     fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState
     
-    fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String): FfiMessage
+    fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage
     
     fun `telegramState`(): FfiTelegramState
     
@@ -2594,7 +2594,7 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
-    @Throws(AyuException::class)override fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String): FfiMessage {
+    @Throws(AyuException::class)override fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage {
             return FfiConverterTypeFfiMessage.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
@@ -2602,7 +2602,8 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         it,
         
         FfiConverterLong.lower(`chatId`),
-        FfiConverterString.lower(`text`),_status)
+        FfiConverterString.lower(`text`),
+        FfiConverterOptionalLong.lower(`replyTo`),_status)
 }
     }
     )

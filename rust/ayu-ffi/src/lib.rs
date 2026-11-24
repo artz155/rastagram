@@ -787,7 +787,7 @@ impl AyuCore {
                     text: message.text.clone(),
                     outgoing: message.outgoing,
                     status: MessageStatus::Sent,
-                    reply_to: None,
+                    reply_to: message.reply_to,
                     media: None,
                 })?;
             }
@@ -891,7 +891,7 @@ impl AyuCore {
                 text: message.text,
                 outgoing: message.outgoing,
                 status: FfiMessageStatus::Sent,
-                reply_to: None,
+                reply_to: message.reply_to,
                 media: None,
             };
             state.store.insert_message(&ffi.clone().into())?;
@@ -900,7 +900,12 @@ impl AyuCore {
         Ok(result)
     }
 
-    pub fn telegram_send_text(&self, chat_id: i64, text: String) -> AyuResult<FfiMessage> {
+    pub fn telegram_send_text(
+        &self,
+        chat_id: i64,
+        text: String,
+        reply_to: Option<i64>,
+    ) -> AyuResult<FfiMessage> {
         if text.trim().is_empty() {
             return Err(AyuError::InvalidArgument("message text is empty".into()));
         }
@@ -909,7 +914,7 @@ impl AyuCore {
             let session = guard
                 .as_mut()
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-            session.send_text(chat_id, &text)?
+            session.send_text(chat_id, &text, reply_to)?
         };
         let ffi = FfiMessage {
             id: sent.id,
@@ -919,7 +924,7 @@ impl AyuCore {
             text: sent.text,
             outgoing: true,
             status: FfiMessageStatus::Sent,
-            reply_to: None,
+            reply_to: sent.reply_to,
             media: None,
         };
         let now = now_unix_ms();
@@ -1304,7 +1309,7 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
         text: remote.text,
         outgoing: remote.outgoing,
         status,
-        reply_to: None,
+        reply_to: remote.reply_to,
         media: None,
     }
 }

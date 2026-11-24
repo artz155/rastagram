@@ -96,8 +96,11 @@ class ChatRepositoryTest {
             beforeId: Long?,
             limit: Int,
         ): List<Message> = emptyList()
-        override suspend fun telegramSendText(chatId: Long, text: String): Message =
-            error("not used")
+        override suspend fun telegramSendText(
+            chatId: Long,
+            text: String,
+            replyTo: Long?,
+        ): Message = error("not used")
         override suspend fun plugins(): List<PluginInfo> = emptyList()
         override suspend fun inspectPlugin(path: String): PluginInspection =
             error("not used")

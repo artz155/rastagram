@@ -29,6 +29,7 @@ data class ChatUiState(
     val error: String? = null,
     val sendError: String? = null,
     val draft: String = "",
+    val replyingTo: Message? = null,
 )
 
 /**
@@ -122,10 +123,19 @@ class ChatViewModel(
         }
     }
 
+    fun startReply(message: Message) {
+        _state.update { it.copy(replyingTo = message) }
+    }
+
+    fun cancelReply() {
+        _state.update { it.copy(replyingTo = null) }
+    }
+
     fun send(text: String) {
         val body = text.trim()
         if (body.isEmpty() || _state.value.sending) return
         draftJob?.cancel()
+        val replyTo = _state.value.replyingTo?.id
         val temporaryId = -System.currentTimeMillis()
         val optimistic = Message(
             id = temporaryId,
@@ -135,7 +145,7 @@ class ChatViewModel(
             text = body,
             outgoing = true,
             status = MessageStatus.SENDING,
-            replyTo = null,
+            replyTo = replyTo,
             media = null,
         )
         _state.update {
@@ -144,6 +154,7 @@ class ChatViewModel(
                 sending = true,
                 sendError = null,
                 draft = "",
+                replyingTo = null,
             )
         }
         viewModelScope.launch {
@@ -151,7 +162,7 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             try {
-                telegram.sendText(chatId, body).getOrThrow()
+                telegram.sendText(chatId, body, replyTo).getOrThrow()
                 loadInitial()
                 _state.update { it.copy(sending = false) }
             } catch (cancelled: CancellationException) {

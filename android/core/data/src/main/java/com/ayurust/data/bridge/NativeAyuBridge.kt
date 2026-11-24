@@ -266,8 +266,12 @@ class NativeAyuBridge private constructor(
         core.telegramFetchHistory(chatId, limit.toUInt(), beforeId).map(FfiMessage::toDomain)
     }
 
-    override suspend fun telegramSendText(chatId: Long, text: String): Message = call {
-        core.telegramSendText(chatId, text).toDomain()
+    override suspend fun telegramSendText(
+        chatId: Long,
+        text: String,
+        replyTo: Long?,
+    ): Message = call {
+        core.telegramSendText(chatId, text, replyTo).toDomain()
     }
 
     override suspend fun plugins(): List<PluginInfo> = call {

@@ -93,8 +93,12 @@ class TelegramRepository(
         it.telegramFetchHistory(chatId, beforeId, limit)
     }
 
-    suspend fun sendText(chatId: Long, text: String): Result<Message> = callResult {
-        it.telegramSendText(chatId, text)
+    suspend fun sendText(
+        chatId: Long,
+        text: String,
+        replyTo: Long? = null,
+    ): Result<Message> = callResult {
+        it.telegramSendText(chatId, text, replyTo)
     }
 
     private suspend fun call(
