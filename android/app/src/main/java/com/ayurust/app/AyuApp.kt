@@ -106,18 +106,23 @@ fun AyuApp(
     LaunchedEffect(telegram.authorized, lifecycleOwner) {
         if (!telegram.authorized) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            container.telegramRepository.setOnline(true)
             var ticks = 0
-            while (true) {
-                val applied = container.telegramRepository.pollUpdates().getOrDefault(0)
-                ticks += 1
-                if (applied > 0 || ticks % 30 == 0) {
-                    if (ticks % 30 == 0) {
-                        container.telegramRepository.syncDialogs()
-                        logSyncWarnings(container)
+            try {
+                while (true) {
+                    val applied = container.telegramRepository.pollUpdates().getOrDefault(0)
+                    ticks += 1
+                    if (applied > 0 || ticks % 30 == 0) {
+                        if (ticks % 30 == 0) {
+                            container.telegramRepository.syncDialogs()
+                            logSyncWarnings(container)
+                        }
+                        container.chatRepository.refresh()
                     }
-                    container.chatRepository.refresh()
+                    kotlinx.coroutines.delay(2_000)
                 }
-                kotlinx.coroutines.delay(2_000)
+            } finally {
+                container.telegramRepository.setOnline(false)
             }
         }
     }

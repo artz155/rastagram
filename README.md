@@ -26,7 +26,7 @@ and the law allow it.
 | WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
 | MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders + archive, send text/replies/photos/round videos/voice notes, edit, forward, reactions, delete, live updates, media metadata + thumbnails + download, Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
-| AyuGram-style privacy: Ghost Mode, anti-recall (recalled messages keep their text locally), edit history | Implemented, unit-tested |
+| AyuGram-style privacy: Ghost Mode (read receipts, typing, online), anti-recall with a toggle, edit history | Implemented; policies evaluated in Rust and audited |
 | Notifications: foreground sync service, per-chat alerts, muted dialogs skipped | Implemented; Doze/on-device verification pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
 
@@ -104,6 +104,8 @@ UniFFI facade (Rust: ayu-ffi)
 
 Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [docs/adr](docs/adr), [docs/PERFORMANCE_PLAN.md](docs/PERFORMANCE_PLAN.md).
+Feature parity with AyuGram/exteraGram (source-backed checklist):
+[docs/AYUGRAM_PARITY.md](docs/AYUGRAM_PARITY.md).
 
 ## Verified in this environment
 

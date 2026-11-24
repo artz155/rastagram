@@ -1,4 +1,4 @@
-﻿package com.ayurust.data.repository
+package com.ayurust.data.repository
 
 import com.ayurust.data.bridge.AyuBridgeProvider
 import com.ayurust.data.model.Message
@@ -83,6 +83,16 @@ class TelegramRepository(
     /** Applies queued real-time updates. Returns how many rows changed. */
     suspend fun pollUpdates(): Result<Int> = callResult {
         it.telegramPollUpdates()
+    }
+
+    /** Typing action, suppressed by Ghost Mode when configured. */
+    suspend fun sendTyping(chatId: Long): Result<Boolean> = callResult {
+        it.telegramSendTyping(chatId)
+    }
+
+    /** Online/offline pulse, suppressed by Ghost Mode when configured. */
+    suspend fun setOnline(online: Boolean): Result<Boolean> = callResult {
+        it.telegramSetOnline(online)
     }
 
     /** Server-side read receipt, suppressed by Ghost Mode when configured. */

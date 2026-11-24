@@ -1012,9 +1012,20 @@ impl AyuCore {
                 }
                 ayu_mtproto::RemoteUpdate::MessageDeleted { chat_id, ids } => {
                     if let Some(chat_id) = chat_id {
+                        let keep = state
+                            .store
+                            .get_setting("privacy.anti_recall")
+                            .ok()
+                            .flatten()
+                            .map(|value| value != "false")
+                            .unwrap_or(true);
                         for id in ids {
-                            // Anti-recall: keep the cached text and flag the row.
-                            state.store.mark_message_deleted(chat_id, id)?;
+                            if keep {
+                                // Anti-recall: keep the cached text and flag the row.
+                                state.store.mark_message_deleted(chat_id, id)?;
+                            } else {
+                                state.store.delete_message(chat_id, id)?;
+                            }
                             applied += 1;
                         }
                     }
@@ -1051,6 +1062,54 @@ impl AyuCore {
             .as_mut()
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
         session.mark_read(chat_id)?;
+        Ok(true)
+    }
+
+    pub fn telegram_send_typing(&self, chat_id: i64) -> AyuResult<bool> {
+        let decision = {
+            let mut state = self.lock();
+            let lifecycle_state = state.lifecycle.state();
+            let decision = state
+                .ghost
+                .decide(OutboundAction::SetTyping, lifecycle_state);
+            let now = now_unix_ms();
+            state.audit.record(now, OutboundAction::SetTyping, decision);
+            decision
+        };
+        if matches!(decision, Decision::Suppress(_)) {
+            return Ok(false);
+        }
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.set_typing(chat_id)?;
+        Ok(true)
+    }
+
+    /// Publishes online/offline. Always returns whether a request was sent; the
+    /// Ghost policy suppresses the online pulse when it is configured to.
+    pub fn telegram_set_online(&self, online: bool) -> AyuResult<bool> {
+        let decision = {
+            let mut state = self.lock();
+            let lifecycle_state = state.lifecycle.state();
+            let decision = state
+                .ghost
+                .decide(OutboundAction::UpdateOnline { online }, lifecycle_state);
+            let now = now_unix_ms();
+            state
+                .audit
+                .record(now, OutboundAction::UpdateOnline { online }, decision);
+            decision
+        };
+        if matches!(decision, Decision::Suppress(_)) {
+            return Ok(false);
+        }
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.set_online(online)?;
         Ok(true)
     }
 
@@ -1696,6 +1755,27 @@ impl AyuCore {
 
     pub fn set_setting(&self, key: String, value: String, now_unix_ms: i64) -> AyuResult<()> {
         Ok(self.lock().store.set_setting(&key, &value, now_unix_ms)?)
+    }
+
+    /// AyuGram-style anti-recall: recalled messages keep their text locally.
+    /// Enabled unless the user turned it off.
+    pub fn anti_recall_enabled(&self) -> bool {
+        self.lock()
+            .store
+            .get_setting("privacy.anti_recall")
+            .ok()
+            .flatten()
+            .map(|value| value != "false")
+            .unwrap_or(true)
+    }
+
+    pub fn set_anti_recall(&self, enabled: bool, now_unix_ms: i64) -> AyuResult<bool> {
+        let mut state = self.lock();
+        let value = if enabled { "true" } else { "false" };
+        state
+            .store
+            .set_setting("privacy.anti_recall", value, now_unix_ms)?;
+        Ok(enabled)
     }
 
     // -------------------------------------------------------- diagnostics

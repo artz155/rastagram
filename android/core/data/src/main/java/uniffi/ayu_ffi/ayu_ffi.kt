@@ -675,6 +675,8 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_anti_recall_enabled(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_chat(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_clear_ghost_audit(
@@ -743,6 +745,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_search_messages(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_set_anti_recall(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_set_draft(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_set_pinned(
@@ -785,9 +789,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_typing(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_video_note(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_voice(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_online(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_state(
     ): Int
@@ -839,6 +847,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_ayu_ffi_fn_constructor_ayucore_open(`dbPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_anti_recall_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_chat(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_clear_ghost_audit(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -907,6 +917,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_search_messages(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_set_anti_recall(`ptr`: Long,`enabled`: Byte,`nowUnixMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_set_draft(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_set_pinned(`ptr`: Long,`chatId`: Long,`pinned`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -949,10 +961,14 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_typing(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_video_note(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`width`: Int,`height`: Int,`durationSecs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_voice(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`durationSecs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_online(`ptr`: Long,`online`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_code(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1094,6 +1110,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_anti_recall_enabled() and 0xFFFF) != 62724) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_chat() and 0xFFFF) != 45367) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1196,6 +1215,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_search_messages() and 0xFFFF) != 24637) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_set_anti_recall() and 0xFFFF) != 1065) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_set_draft() and 0xFFFF) != 59995) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1259,10 +1281,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text() and 0xFFFF) != 20673) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_typing() and 0xFFFF) != 58919) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_video_note() and 0xFFFF) != 4873) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_voice() and 0xFFFF) != 5734) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_online() and 0xFFFF) != 13927) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_state() and 0xFFFF) != 43238) {
@@ -1756,6 +1784,12 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
  */
 public interface AyuCoreInterface {
     
+    /**
+     * AyuGram-style anti-recall: recalled messages keep their text locally.
+     * Enabled unless the user turned it off.
+     */
+    fun `antiRecallEnabled`(): kotlin.Boolean
+    
     fun `chat`(`chatId`: kotlin.Long): FfiChat?
     
     fun `clearGhostAudit`()
@@ -1857,6 +1891,8 @@ public interface AyuCoreInterface {
     
     fun `searchMessages`(`query`: kotlin.String, `limit`: kotlin.UInt): List<FfiMessageSearchHit>
     
+    fun `setAntiRecall`(`enabled`: kotlin.Boolean, `nowUnixMs`: kotlin.Long): kotlin.Boolean
+    
     fun `setDraft`(`chatId`: kotlin.Long, `text`: kotlin.String)
     
     fun `setPinned`(`chatId`: kotlin.Long, `pinned`: kotlin.Boolean): kotlin.Boolean
@@ -1939,6 +1975,8 @@ public interface AyuCoreInterface {
     
     fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage
     
+    fun `telegramSendTyping`(`chatId`: kotlin.Long): kotlin.Boolean
+    
     /**
      * Uploads a local square video and sends it as a round video message.
      */
@@ -1948,6 +1986,12 @@ public interface AyuCoreInterface {
      * Uploads a recorded voice message and returns the server row.
      */
     fun `telegramSendVoice`(`chatId`: kotlin.Long, `path`: kotlin.String, `durationSecs`: kotlin.UInt): FfiMessage
+    
+    /**
+     * Publishes online/offline. Always returns whether a request was sent; the
+     * Ghost policy suppresses the online pulse when it is configured to.
+     */
+    fun `telegramSetOnline`(`online`: kotlin.Boolean): kotlin.Boolean
     
     fun `telegramState`(): FfiTelegramState
     
@@ -2096,6 +2140,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
             UniffiLib.uniffi_ayu_ffi_fn_clone_ayucore(handle, status)
         }
     }
+
+    
+    /**
+     * AyuGram-style anti-recall: recalled messages keep their text locally.
+     * Enabled unless the user turned it off.
+     */override fun `antiRecallEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_anti_recall_enabled(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
 
     
     @Throws(AyuException::class)override fun `chat`(`chatId`: kotlin.Long): FfiChat? {
@@ -2632,6 +2693,22 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    @Throws(AyuException::class)override fun `setAntiRecall`(`enabled`: kotlin.Boolean, `nowUnixMs`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_set_anti_recall(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),
+        FfiConverterLong.lower(`nowUnixMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(AyuException::class)override fun `setDraft`(`chatId`: kotlin.Long, `text`: kotlin.String)
         = 
     callWithHandle {
@@ -3007,6 +3084,21 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    @Throws(AyuException::class)override fun `telegramSendTyping`(`chatId`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_typing(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     /**
      * Uploads a local square video and sends it as a round video message.
      */
@@ -3042,6 +3134,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterLong.lower(`chatId`),
         FfiConverterString.lower(`path`),
         FfiConverterUInt.lower(`durationSecs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Publishes online/offline. Always returns whether a request was sent; the
+     * Ghost policy suppresses the online pulse when it is configured to.
+     */
+    @Throws(AyuException::class)override fun `telegramSetOnline`(`online`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_set_online(
+        it,
+        
+        FfiConverterBoolean.lower(`online`),_status)
 }
     }
     )

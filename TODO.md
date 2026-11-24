@@ -80,7 +80,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 ## P4 - AyuGram feature parity
 
 - [x] Ghost Mode read receipts, anti-recall, edit history.
-- [ ] Setting to disable anti-recall and to cap the local history it keeps.
+- [x] Setting to disable anti-recall (Settings → AyuGram); a retention cap is still pending.
 - [ ] Ghost extras: hide typing, hide online while the app is open, story view suppression, "mark read on open" toggle.
 - [x] Message actions: copy text, edit own messages (with history), forward through a chat picker.
 - [x] Reactions: aggregated counts/chosen state synced into SQLite, chips under bubbles, quick reaction picker in the message menu. Sending is optimistic; server acknowledgement still needs a check in a chat that allows reactions.

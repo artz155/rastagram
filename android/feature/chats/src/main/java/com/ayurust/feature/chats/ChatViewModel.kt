@@ -120,6 +120,7 @@ class ChatViewModel(
     private var voicePlayer: android.media.MediaPlayer? = null
     private var voiceProgressJob: Job? = null
     private val mediaFileJobs = mutableMapOf<Long, Job>()
+    private var lastTypingAtMs = 0L
 
     private var nextBeforeId: Long? = null
     private var loadingOlder = false
@@ -208,6 +209,17 @@ class ChatViewModel(
         draftJob = viewModelScope.launch {
             delay(250)
             repository.setDraft(chatId, text)
+        }
+        if (text.isNotBlank()) notifyTyping()
+    }
+
+    /** Throttled typing pulse; the Rust side applies the Ghost Mode policy. */
+    private fun notifyTyping() {
+        val now = System.currentTimeMillis()
+        if (now - lastTypingAtMs < TYPING_INTERVAL_MS) return
+        lastTypingAtMs = now
+        viewModelScope.launch {
+            runCatching { telegram.sendTyping(chatId) }
         }
     }
 
@@ -982,5 +994,9 @@ class ChatViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             ChatViewModel(repository, telegram, chatId, cacheDir, context) as T
+    }
+
+    private companion object {
+        const val TYPING_INTERVAL_MS = 4_000L
     }
 }

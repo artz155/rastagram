@@ -70,6 +70,7 @@ search and background notifications.**
   picking, permission review, enable/disable, grant/revoke, uninstall and a WASM
   test-event runner; static exteraGram metadata parsing; Ed25519 signatures over
   archive entries with a signer trust store and unsigned/invalid warnings.
+* **Parity inventory**: `docs/AYUGRAM_PARITY.md` maps 43 AyuGram/exteraGram features (source paths, behaviour, our status, plan, effort) from `AyuGram/AyuGram4A`, `exteraSquad/exteraGram` and `AyuGram/AyuGramDocs`.
 * **Docs & CI**: architecture, tech stack, performance plan, exteraGram
   compatibility, security, roadmap, ADRs, GitHub Actions.
 

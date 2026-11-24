@@ -55,6 +55,7 @@ fun SettingsScreen(
 ) {
     val ghost by container.ghostRepository.settings.collectAsState()
     val audit by container.ghostRepository.audit.collectAsState()
+    val antiRecall by container.ghostRepository.antiRecall.collectAsState()
     val bridgeStatus by container.bridgeProvider.status.collectAsState()
     val startup by container.startup.state.collectAsState()
     val telegram by container.telegramRepository.state.collectAsState()
@@ -215,6 +216,22 @@ fun SettingsScreen(
                         "sessions of the same account are not affected by these switches.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            item(key = "ayugram-header") {
+                Spacer(Modifier.height(8.dp))
+                Text("AyuGram", style = MaterialTheme.typography.titleMedium)
+            }
+            item(key = "anti-recall") {
+                SettingSwitch(
+                    title = "Keep deleted messages",
+                    description = "Anti-recall: when someone deletes a message, the text stays in this " +
+                        "device's cache with a trash marker instead of disappearing. Media metadata is cleared.",
+                    checked = antiRecall,
+                    onCheckedChange = { value ->
+                        scope.launch { container.ghostRepository.setAntiRecall(value) }
+                    },
                 )
             }
 

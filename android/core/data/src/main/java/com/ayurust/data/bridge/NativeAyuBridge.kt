@@ -202,6 +202,12 @@ class NativeAyuBridge private constructor(
 
     override suspend fun clearGhostAudit(): Unit = call { core.clearGhostAudit() }
 
+    override suspend fun antiRecallEnabled(): Boolean = call { core.antiRecallEnabled() }
+
+    override suspend fun setAntiRecall(enabled: Boolean, nowUnixMs: Long): Boolean = call {
+        core.setAntiRecall(enabled, nowUnixMs)
+    }
+
     override suspend fun lifecycleState(): CoreLifecycleState = call {
         when (core.lifecycleState()) {
             FfiLifecycleState.FOREGROUND -> CoreLifecycleState.FOREGROUND
@@ -283,6 +289,14 @@ class NativeAyuBridge private constructor(
 
     override suspend fun telegramMarkRead(chatId: Long): Boolean = call {
         core.telegramMarkRead(chatId)
+    }
+
+    override suspend fun telegramSendTyping(chatId: Long): Boolean = call {
+        core.telegramSendTyping(chatId)
+    }
+
+    override suspend fun telegramSetOnline(online: Boolean): Boolean = call {
+        core.telegramSetOnline(online)
     }
 
     override suspend fun telegramFetchHistory(

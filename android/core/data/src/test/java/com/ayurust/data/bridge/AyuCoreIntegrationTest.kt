@@ -70,6 +70,7 @@ class AyuCoreIntegrationTest {
                 muted = false,
                 archived = false,
                 avatarColor = 0xFF3390ECu,
+                folderIds = emptyList(),
             ),
             updatedAt = 100,
         )

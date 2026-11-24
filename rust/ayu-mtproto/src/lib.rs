@@ -900,6 +900,32 @@ impl TelegramSession {
             .ok_or_else(|| MtError::Session(format!("message {message_id} not found")))
     }
 
+    /// Sends a one-shot typing action. The Ghost policy is applied by the FFI
+    /// facade before this method is called.
+    pub fn set_typing(&mut self, chat_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl::enums::SendMessageAction;
+        let peer = self.peer_ref(chat_id)?;
+        self.runtime
+            .block_on(
+                self.client
+                    .action(peer)
+                    .oneshot(SendMessageAction::SendMessageTypingAction),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Publishes the account's online/offline state to Telegram.
+    pub fn set_online(&mut self, online: bool) -> Result<(), MtError> {
+        use grammers_client::tl;
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::account::UpdateStatus { offline: !online }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
     fn upload(
         &mut self,
         path: &std::path::Path,

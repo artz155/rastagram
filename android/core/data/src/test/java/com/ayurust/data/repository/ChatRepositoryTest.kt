@@ -80,6 +80,8 @@ class ChatRepositoryTest {
             GhostDecision.ALLOW
         override suspend fun ghostAudit(limit: Int): List<GhostAuditEntry> = emptyList()
         override suspend fun clearGhostAudit() = Unit
+        override suspend fun antiRecallEnabled(): Boolean = true
+        override suspend fun setAntiRecall(enabled: Boolean, nowUnixMs: Long): Boolean = enabled
         override suspend fun lifecycleState(): CoreLifecycleState = CoreLifecycleState.IDLE
         override suspend fun onVisible(nowMs: Long): List<LifecycleEffect> = emptyList()
         override suspend fun onHidden(nowMs: Long): List<LifecycleEffect> = emptyList()
@@ -105,6 +107,8 @@ class ChatRepositoryTest {
         override suspend fun telegramSyncWarnings(): List<String> = emptyList()
         override suspend fun telegramPollUpdates(): Int = 0
         override suspend fun telegramMarkRead(chatId: Long): Boolean = false
+        override suspend fun telegramSendTyping(chatId: Long): Boolean = false
+        override suspend fun telegramSetOnline(online: Boolean): Boolean = false
         override suspend fun telegramFetchHistory(
             chatId: Long,
             beforeId: Long?,
@@ -299,11 +303,10 @@ class ChatRepositoryTest {
     }
 
     @Test
-    fun `selecting a folder switches to the folder query`() = runTest {
+    fun `selecting a folder only changes the filter`() = runTest {
         val bridge = FakeBridge(
             mutableListOf(
-                listOf(chat(1)),
-                listOf(chat(7)),
+                listOf(chat(1), chat(7)),
             ),
         )
         val (repository, _) = setup(bridge)
@@ -311,9 +314,11 @@ class ChatRepositoryTest {
         repository.selectFolder(42)
         val state = repository.state.value
         assertEquals(42L, state.folderId)
-        assertEquals(listOf(7L), state.chats.map { it.id })
-        assertEquals(listOf(42L), bridge.folderCalls)
-        assertEquals("the unfiltered query ran only once", 1, bridge.calls.size)
+        // The list stays unfiltered in memory; the UI filters per folder page,
+        // so switching tabs must not issue another query.
+        assertEquals(listOf(1L, 7L), state.chats.map { it.id })
+        assertTrue(bridge.folderCalls.isEmpty())
+        assertEquals(1, bridge.calls.size)
     }
 
     @Test

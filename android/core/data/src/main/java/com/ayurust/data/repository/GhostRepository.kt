@@ -30,16 +30,34 @@ class GhostRepository(
     private val _audit = MutableStateFlow<List<GhostAuditEntry>>(emptyList())
     val audit: StateFlow<List<GhostAuditEntry>> = _audit.asStateFlow()
 
+    private val _antiRecall = MutableStateFlow(true)
+    val antiRecall: StateFlow<Boolean> = _antiRecall.asStateFlow()
+
     suspend fun load() {
         val bridge = provider.bridge ?: return
         try {
             val settings = withContext(dispatcher) { bridge.ghostSettings() }
             _settings.value = settings
+            _antiRecall.value = withContext(dispatcher) { bridge.antiRecallEnabled() }
             refreshAudit()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
             // Keep defaults; the settings screen reports unavailable state.
+        }
+    }
+
+    /** AyuGram-style anti-recall switch; stored as a plain core setting. */
+    suspend fun setAntiRecall(enabled: Boolean): Boolean {
+        val bridge = provider.bridge ?: return false
+        return try {
+            val applied = withContext(dispatcher) { bridge.setAntiRecall(enabled, clock()) }
+            _antiRecall.value = applied
+            applied
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            false
         }
     }
 

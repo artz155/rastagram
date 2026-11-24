@@ -57,6 +57,8 @@ interface AyuBridge {
     suspend fun ghostDecide(action: GhostAction, nowUnixMs: Long): GhostDecision
     suspend fun ghostAudit(limit: Int = 64): List<GhostAuditEntry>
     suspend fun clearGhostAudit()
+    suspend fun antiRecallEnabled(): Boolean
+    suspend fun setAntiRecall(enabled: Boolean, nowUnixMs: Long): Boolean
 
     suspend fun lifecycleState(): CoreLifecycleState
     suspend fun onVisible(nowMs: Long): List<LifecycleEffect>
@@ -82,6 +84,8 @@ interface AyuBridge {
     suspend fun telegramSyncWarnings(): List<String>
     suspend fun telegramPollUpdates(): Int
     suspend fun telegramMarkRead(chatId: Long): Boolean
+    suspend fun telegramSendTyping(chatId: Long): Boolean
+    suspend fun telegramSetOnline(online: Boolean): Boolean
     suspend fun telegramFetchHistory(chatId: Long, beforeId: Long? = null, limit: Int = 50): List<Message>
     suspend fun telegramSendText(chatId: Long, text: String, replyTo: Long? = null): Message
     suspend fun telegramDeleteMessage(chatId: Long, messageId: Long)
