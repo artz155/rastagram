@@ -108,11 +108,11 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 * `cargo test --workspace`: **109 tests passed** (core 35, storage 15, plugins 39, FFI 4, WASM 10, MTProto 6).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~44.0 MB
-  (two ABIs, unstripped debug Rust), release APK ~19.4 MB unsigned. Both contain
+* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~44.1 MB
+  (two ABIs, unstripped debug Rust), release APK ~19.5 MB unsigned. Both contain
   `lib/arm64-v8a/libayu_ffi.so`, `lib/x86_64/libayu_ffi.so`, `libjnidispatch.so`
   and Compose UI; no other ABIs are packaged.
-* JVM tests: 10 passed, including 3 that open a real SQLite database (and run a WASM plugin) through the
+* JVM tests: 11 passed, including 4 that open a real SQLite database (and run WASM) through the
   generated Kotlin bindings and the Rust core.
 
 Not yet verified: execution on a physical Android device/emulator, Macrobenchmark
