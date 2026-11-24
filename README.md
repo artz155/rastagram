@@ -120,6 +120,11 @@ numbers, Python plugin execution, and any Telegram network operation (login, syn
 
 ## Known limitations (honest list)
 
+* Background sync uses a `dataSync` foreground service while logged in; Android
+  may stop it under Doze/Android 15 time limits, and notifications show message
+  previews. Per-chat notification settings and content hiding are not implemented.
+* Media, reactions, folders, pins and forwarding are not implemented yet; only
+  text messages are synced.
 * Telegram integration requires your own `api_id`/`api_hash` from
   <https://my.telegram.org>; no credentials are shipped.
 * Ghost Mode cannot hide state that Telegram derives server-side: while the app
