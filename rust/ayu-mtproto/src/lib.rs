@@ -995,29 +995,50 @@ impl TelegramSession {
             Media::Sticker(sticker) => sticker.document.thumbs(),
             _ => Vec::new(),
         };
-        let usable: Vec<_> = thumbs
+        // Document thumbnails (videos, stickers, GIFs) often carry `size = 0`
+        // even though the bytes are downloadable, so only unusable variants are
+        // filtered out here. Candidates are then tried largest-first: a video
+        // thumb that fails must not hide the next one.
+        let mut candidates: Vec<_> = thumbs
             .into_iter()
-            .filter(|thumb| thumb.size() > 0)
-            .collect();
-        let thumb = usable
-            .iter()
-            .filter(|thumb| thumb_width(thumb).is_some_and(|width| width >= max_width))
-            .min_by_key(|thumb| thumb_width(thumb).unwrap_or(u32::MAX))
-            .or_else(|| {
-                usable
-                    .iter()
-                    .max_by_key(|thumb| thumb_width(thumb).unwrap_or(0))
+            .filter(|thumb| {
+                !matches!(
+                    thumb,
+                    grammers_client::media::PhotoSize::Empty(_)
+                        | grammers_client::media::PhotoSize::Path(_)
+                )
             })
-            .ok_or_else(|| MtError::Config("media has no thumbnail".into()))?
-            .clone();
-        if destination.exists() {
-            std::fs::remove_file(destination)
-                .map_err(|error| MtError::Session(error.to_string()))?;
+            .collect();
+        candidates.sort_by_key(|thumb| {
+            let width = thumb_width(thumb).unwrap_or(0);
+            (width < max_width, width.abs_diff(max_width))
+        });
+        if candidates.is_empty() {
+            return Err(MtError::Config("media has no thumbnail".into()));
         }
-        self.runtime
-            .block_on(self.client.download_media(&thumb, destination))
-            .map_err(|error| MtError::Network(error.to_string()))?;
-        file_size(destination)
+        let mut last_error = None;
+        for thumb in candidates {
+            if destination.exists() {
+                if let Err(error) = std::fs::remove_file(destination) {
+                    last_error = Some(error.to_string());
+                    continue;
+                }
+            }
+            match self
+                .runtime
+                .block_on(self.client.download_media(&thumb, destination))
+            {
+                Ok(()) => match file_size(destination) {
+                    Ok(size) if size > 0 => return Ok(size),
+                    Ok(_) => last_error = Some("empty thumbnail".into()),
+                    Err(error) => last_error = Some(error.to_string()),
+                },
+                Err(error) => last_error = Some(error.to_string()),
+            }
+        }
+        Err(MtError::Network(
+            last_error.unwrap_or_else(|| "thumbnail download failed".into()),
+        ))
     }
 
     fn message_media(&mut self, chat_id: i64, message_id: i64) -> Result<Media, MtError> {

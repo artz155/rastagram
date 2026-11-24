@@ -69,6 +69,7 @@ internal fun MessageBubble(
     val media = message.media
     val outgoing = message.outgoing
     val sticker = media?.takeIf { it.kind == MediaKind.STICKER }
+    Column {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
@@ -127,6 +128,7 @@ internal fun MessageBubble(
             outgoing = outgoing,
             onReaction = onReaction,
         )
+    }
     }
 }
 

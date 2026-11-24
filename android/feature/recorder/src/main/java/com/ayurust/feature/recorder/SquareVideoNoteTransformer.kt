@@ -12,6 +12,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -58,11 +59,12 @@ internal class SquareVideoNoteTransform internal constructor(
 @OptIn(UnstableApi::class)
 internal fun startSquareVideoNoteTransform(
     context: Context,
-    input: File,
+    inputs: List<File>,
     output: File,
     onCompleted: () -> Unit,
     onFailed: (Throwable) -> Unit,
 ): SquareVideoNoteTransform {
+    require(inputs.isNotEmpty()) { "a video note needs at least one input" }
     val effects = Effects(
         emptyList<AudioProcessor>(),
         listOf<Effect>(
@@ -73,9 +75,14 @@ internal fun startSquareVideoNoteTransform(
             ),
         ),
     )
-    val editedMediaItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))
-        .setEffects(effects)
-        .build()
+    val items = inputs.map { input ->
+        EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))
+            .setEffects(effects)
+            .build()
+    }
+    // Recording across a camera switch produces one file per lens; Media3
+    // concatenates them in order, then the effects produce the square output.
+    val composition = Composition.Builder(EditedMediaItemSequence(items)).build()
     val transformer = Transformer.Builder(context)
         .setVideoMimeType(MimeTypes.VIDEO_H264)
         .setAudioMimeType(MimeTypes.AUDIO_AAC)
@@ -99,6 +106,6 @@ internal fun startSquareVideoNoteTransform(
     if (output.exists()) {
         output.delete()
     }
-    transformer.start(editedMediaItem, output.absolutePath)
+    transformer.start(composition, output.absolutePath)
     return SquareVideoNoteTransform(transformer)
 }

@@ -418,6 +418,9 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
+        let text_changed = previous
+            .as_deref()
+            .map_or(message.edited, |text| text != message.text);
         let edited_at = message.sent_at;
         match previous {
             Some(ref text) if text == &message.text => {}
@@ -438,7 +441,7 @@ impl Store {
              SET text = ?3, outgoing = ?4, status = ?5, reply_to = ?6,
                  media_id = ?7, media_kind = ?8, media_size = ?9, media_mime = ?10,
                  media_width = ?11, media_height = ?12, media_duration = ?13, media_name = ?14,
-                 edited = 1, reactions = ?15
+                 edited = CASE WHEN ?15 THEN 1 ELSE edited END, reactions = ?16
              WHERE chat_id = ?1 AND id = ?2",
             params![
                 message.chat_id,
@@ -455,6 +458,7 @@ impl Store {
                 media.and_then(|m| m.height).map(i64::from),
                 media.and_then(|m| m.duration_secs).map(i64::from),
                 media.and_then(|m| m.file_name.as_deref()),
+                text_changed as i64,
                 encode_reactions(&message.reactions),
             ],
         )? > 0)
@@ -1400,5 +1404,7 @@ mod tests {
         let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
         assert_eq!(stored.reactions.len(), 1);
         assert_eq!(stored.reactions[0].count, 3);
+        // Recording a reaction must not flag the message as text-edited.
+        assert!(!stored.edited);
     }
 }

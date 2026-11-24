@@ -18,6 +18,7 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -119,7 +121,14 @@ fun VideoNoteRecorderScreen(
     var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
     var bindAttempt by remember { mutableIntStateOf(0) }
     var isCameraBound by remember { mutableStateOf(false) }
+    var boundCamera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
     var hasMultipleCameras by remember { mutableStateOf(false) }
+
+    // Segments already finished by a mid-recording camera switch, plus the
+    // elapsed time they represent. The final note is their concatenation.
+    var segments by remember { mutableStateOf<List<File>>(emptyList()) }
+    var segmentDurationMs by remember { mutableLongStateOf(0L) }
+    var resumeSegmentAfterBind by remember { mutableStateOf(false) }
 
     var recording by remember { mutableStateOf<Recording?>(null) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
@@ -131,7 +140,7 @@ fun VideoNoteRecorderScreen(
     var transforming by remember { mutableStateOf(false) }
     var transformGeneration by remember { mutableIntStateOf(0) }
     var activeTransformer by remember { mutableStateOf<SquareVideoNoteTransform?>(null) }
-    var intermediateFile by remember { mutableStateOf<File?>(null) }
+    var intermediateFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var squareOutputFile by remember { mutableStateOf<File?>(null) }
 
     // CameraX has no 1:1 encoder: Recorder#setAspectRatio accepts only 4:3 or 16:9. 4:3 keeps
@@ -168,8 +177,11 @@ fun VideoNoteRecorderScreen(
         transforming = false
         finalizing = false
         activeTransformer = null
-        intermediateFile = null
+        intermediateFiles = emptyList()
         squareOutputFile = null
+        segments = emptyList()
+        segmentDurationMs = 0L
+        resumeSegmentAfterBind = false
         elapsedMs = 0L
     }
 
@@ -204,7 +216,12 @@ fun VideoNoteRecorderScreen(
         }
     }
 
-    fun finishSquareNote(squareFile: File, rawFile: File, recordedMs: Long, generation: Int) {
+    fun finishSquareNote(
+        squareFile: File,
+        rawFiles: List<File>,
+        recordedMs: Long,
+        generation: Int,
+    ) {
         scope.launch {
             val metadata = withContext(Dispatchers.IO) {
                 readVideoNoteMetadata(squareFile, recordedMs)
@@ -214,7 +231,7 @@ fun VideoNoteRecorderScreen(
             }
             if (!screenAlive.get()) {
                 squareFile.delete()
-                rawFile.delete()
+                rawFiles.forEach { it.delete() }
                 return@launch
             }
             if (metadata == null) {
@@ -223,10 +240,19 @@ fun VideoNoteRecorderScreen(
                     "Square video note is unreadable; falling back to the raw recording",
                 )
                 squareFile.delete()
-                finishWithRawNote(rawFile, recordedMs, generation)
+                if (rawFiles.size == 1) {
+                    finishWithRawNote(rawFiles.single(), recordedMs, generation)
+                } else {
+                    rawFiles.forEach { it.delete() }
+                    resetPreparingState()
+                    cameraFailure = RecorderFailure(
+                        message = "The video note could not be prepared. Please record again.",
+                        action = FailureAction.RetryCamera,
+                    )
+                }
                 return@launch
             }
-            rawFile.delete()
+            rawFiles.forEach { it.delete() }
             resetPreparingState()
             currentOnRecorded(
                 squareFile.absolutePath,
@@ -246,29 +272,30 @@ fun VideoNoteRecorderScreen(
         activeTransformer = null
         runCatching { transformer?.cancel() }
         squareOutputFile?.delete()
-        intermediateFile?.delete()
+        intermediateFiles.forEach { it.delete() }
         resetPreparingState()
         if (leaveScreen) {
             currentOnCancel()
         }
     }
 
-    fun startPreparingSquareNote(rawFile: File, recordedMs: Long) {
-        val squareFile = squareVideoNoteFile(rawFile)
+    fun startPreparingSquareNote(rawFiles: List<File>, recordedMs: Long) {
+        val first = rawFiles.firstOrNull() ?: return
+        val squareFile = squareVideoNoteFile(first)
         transformGeneration += 1
         val generation = transformGeneration
-        intermediateFile = rawFile
+        intermediateFiles = rawFiles
         squareOutputFile = squareFile
         transforming = true
         finalizing = true
         val transformer = try {
             startSquareVideoNoteTransform(
                 context = context,
-                input = rawFile,
+                inputs = rawFiles,
                 output = squareFile,
                 onCompleted = {
                     if (generation == transformGeneration) {
-                        finishSquareNote(squareFile, rawFile, recordedMs, generation)
+                        finishSquareNote(squareFile, rawFiles, recordedMs, generation)
                     }
                 },
                 onFailed = { error ->
@@ -279,7 +306,16 @@ fun VideoNoteRecorderScreen(
                             error,
                         )
                         squareFile.delete()
-                        finishWithRawNote(rawFile, recordedMs, generation)
+                        if (rawFiles.size == 1) {
+                            finishWithRawNote(rawFiles.single(), recordedMs, generation)
+                        } else {
+                            rawFiles.forEach { it.delete() }
+                            resetPreparingState()
+                            cameraFailure = RecorderFailure(
+                                message = "The video note could not be prepared. Please record again.",
+                                action = FailureAction.RetryCamera,
+                            )
+                        }
                     }
                 },
             )
@@ -290,7 +326,16 @@ fun VideoNoteRecorderScreen(
                 error,
             )
             squareFile.delete()
-            finishWithRawNote(rawFile, recordedMs, generation)
+            if (rawFiles.size == 1) {
+                finishWithRawNote(rawFiles.single(), recordedMs, generation)
+            } else {
+                rawFiles.forEach { it.delete() }
+                resetPreparingState()
+                cameraFailure = RecorderFailure(
+                    message = "The video note could not be prepared. Please record again.",
+                    action = FailureAction.RetryCamera,
+                )
+            }
             return
         }
         activeTransformer = transformer
@@ -306,6 +351,11 @@ fun VideoNoteRecorderScreen(
                 val cancelled = cancelRequested
                 val measuredMs = event.recordingStats.recordedDurationNanos / NANOS_PER_MILLI
                 val recordedMs = if (measuredMs > 0L) measuredMs else lastRecordedMs
+                Log.d(
+                    VIDEO_NOTE_LOG_TAG,
+                    "finalize cancelled=$cancelled error=${event.error} " +
+                        "resume=$resumeSegmentAfterBind ms=$recordedMs",
+                )
                 recording = null
                 recordingFile = null
                 recordingStartedAtMs = 0L
@@ -313,6 +363,10 @@ fun VideoNoteRecorderScreen(
                 when {
                     cancelled -> {
                         file.delete()
+                        segments.forEach { it.delete() }
+                        segments = emptyList()
+                        segmentDurationMs = 0L
+                        resumeSegmentAfterBind = false
                         finalizing = false
                         if (screenAlive.get()) {
                             currentOnCancel()
@@ -321,6 +375,10 @@ fun VideoNoteRecorderScreen(
 
                     event.hasError() -> {
                         file.delete()
+                        segments.forEach { it.delete() }
+                        segments = emptyList()
+                        segmentDurationMs = 0L
+                        resumeSegmentAfterBind = false
                         finalizing = false
                         if (screenAlive.get()) {
                             cameraFailure = RecorderFailure(
@@ -331,8 +389,24 @@ fun VideoNoteRecorderScreen(
                         }
                     }
 
+                    resumeSegmentAfterBind -> {
+                        // Camera switch mid-recording: keep this file as a
+                        // segment and continue on the new lens after the rebind.
+                        segments = segments + file
+                        segmentDurationMs += recordedMs
+                        lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                            CameraSelector.LENS_FACING_FRONT
+                        } else {
+                            CameraSelector.LENS_FACING_BACK
+                        }
+                    }
+
                     else -> {
-                        startPreparingSquareNote(file, recordedMs)
+                        val allFiles = segments + file
+                        val totalMs = segmentDurationMs + recordedMs
+                        segments = emptyList()
+                        segmentDurationMs = 0L
+                        startPreparingSquareNote(allFiles, totalMs)
                     }
                 }
             }
@@ -345,6 +419,12 @@ fun VideoNoteRecorderScreen(
         if (!permissionGranted || !isCameraBound || cameraFailure != null ||
             finalizing || recording != null
         ) {
+            Log.d(
+                VIDEO_NOTE_LOG_TAG,
+                "startRecording skipped permission=$permissionGranted bound=$isCameraBound " +
+                    "failure=${cameraFailure != null} finalizing=$finalizing " +
+                    "recording=${recording != null}",
+            )
             return
         }
         if (!context.hasAudioPermission()) {
@@ -377,7 +457,7 @@ fun VideoNoteRecorderScreen(
         }
         cancelRequested = false
         recordingFile = file
-        elapsedMs = 0L
+        elapsedMs = segmentDurationMs
         lastRecordedMs = 0L
         val started = runCatching {
             pending.start(ContextCompat.getMainExecutor(context)) { event ->
@@ -427,9 +507,47 @@ fun VideoNoteRecorderScreen(
         }
     }
 
+    fun switchCamera() {
+        if (!isCameraBound || cameraFailure != null || transforming) return
+        Log.d(
+            VIDEO_NOTE_LOG_TAG,
+            "switchCamera recording=${recording != null} finalizing=$finalizing",
+        )
+        if (recording != null && !finalizing) {
+            // CameraX cannot move an in-flight recording to another lens, so the
+            // current file is closed as a segment and the next one starts after
+            // the rebind; both are concatenated when the user stops.
+            resumeSegmentAfterBind = true
+            finalizing = true
+            runCatching { recording?.stop() }.onFailure {
+                resumeSegmentAfterBind = false
+                finalizing = false
+                cameraFailure = RecorderFailure(
+                    message = "The camera could not be switched. Please try again.",
+                    action = FailureAction.RetryCamera,
+                )
+            }
+        } else if (recording == null && !finalizing) {
+            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                CameraSelector.LENS_FACING_FRONT
+            } else {
+                CameraSelector.LENS_FACING_BACK
+            }
+        }
+    }
+
     val onClose: () -> Unit = {
         when {
             transforming -> cancelPreparation(leaveScreen = true)
+            resumeSegmentAfterBind && recording == null -> {
+                segments.forEach { it.delete() }
+                segments = emptyList()
+                segmentDurationMs = 0L
+                resumeSegmentAfterBind = false
+                finalizing = false
+                currentOnCancel()
+            }
+
             finalizing -> Unit
             recording != null -> stopRecording(discard = true)
             else -> currentOnCancel()
@@ -494,11 +612,30 @@ fun VideoNoteRecorderScreen(
                         .requireLensFacing(facing)
                         .build()
                     provider.unbindAll()
-                    provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                    boundCamera = provider.bindToLifecycle(
+                        lifecycleOwner,
+                        selector,
+                        preview,
+                        videoCapture,
+                    )
                     cameraFailure = null
                     isCameraBound = true
+                    Log.d(VIDEO_NOTE_LOG_TAG, "camera bound resume=$resumeSegmentAfterBind")
+                    if (resumeSegmentAfterBind) {
+                        resumeSegmentAfterBind = false
+                        finalizing = false
+                        startRecording()
+                    }
                 } catch (error: Exception) {
                     isCameraBound = false
+                    boundCamera = null
+                    if (resumeSegmentAfterBind) {
+                        resumeSegmentAfterBind = false
+                        finalizing = false
+                        segments.forEach { it.delete() }
+                        segments = emptyList()
+                        segmentDurationMs = 0L
+                    }
                     cameraFailure = RecorderFailure(
                         message = "The camera could not be opened. Close other camera apps " +
                             "and try again.",
@@ -511,6 +648,7 @@ fun VideoNoteRecorderScreen(
         onDispose {
             disposed = true
             isCameraBound = false
+            boundCamera = null
             runCatching { boundProvider?.unbindAll() }
         }
     }
@@ -525,7 +663,7 @@ fun VideoNoteRecorderScreen(
             }
             val startedAt = recordingStartedAtMs
             if (startedAt != 0L) {
-                val elapsed = SystemClock.elapsedRealtime() - startedAt
+                val elapsed = segmentDurationMs + (SystemClock.elapsedRealtime() - startedAt)
                 elapsedMs = elapsed
                 if (elapsed >= maxDurationMs) {
                     stopRecording(discard = false)
@@ -548,7 +686,8 @@ fun VideoNoteRecorderScreen(
             val transformer = activeTransformer
             activeTransformer = null
             runCatching { transformer?.cancel() }
-            intermediateFile?.delete()
+            intermediateFiles.forEach { it.delete() }
+            segments.forEach { it.delete() }
             squareOutputFile?.delete()
         }
     }
@@ -578,15 +717,9 @@ fun VideoNoteRecorderScreen(
             RecorderTopBar(
                 title = title,
                 canSwitchCamera = hasMultipleCameras && isCameraBound && failure == null &&
-                    recording == null && !finalizing,
+                    !finalizing,
                 onClose = onClose,
-                onSwitchCamera = {
-                    lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                        CameraSelector.LENS_FACING_FRONT
-                    } else {
-                        CameraSelector.LENS_FACING_BACK
-                    }
-                },
+                onSwitchCamera = { switchCamera() },
             )
             Box(
                 modifier = Modifier
@@ -607,6 +740,20 @@ fun VideoNoteRecorderScreen(
                                 videoCapture = videoCapture,
                                 modifier = Modifier
                                     .size(previewSize)
+                                    .pointerInput(boundCamera) {
+                                        detectTransformGestures { _, _, zoom, _ ->
+                                            val camera = boundCamera ?: return@detectTransformGestures
+                                            val state = camera.cameraInfo.zoomState.value
+                                                ?: return@detectTransformGestures
+                                            val target = (state.zoomRatio * zoom).coerceIn(
+                                                state.minZoomRatio,
+                                                state.maxZoomRatio,
+                                            )
+                                            runCatching {
+                                                camera.cameraControl.setZoomRatio(target)
+                                            }
+                                        }
+                                    }
                                     .clip(CircleShape),
                             )
                             Spacer(modifier = Modifier.height(20.dp))

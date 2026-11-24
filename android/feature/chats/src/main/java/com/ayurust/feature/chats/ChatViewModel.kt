@@ -250,8 +250,15 @@ class ChatViewModel(
         viewModelScope.launch {
             try {
                 val updated = telegram.sendReaction(chatId, message.id, target).getOrThrow()
+                // Some chats acknowledge the reaction before their aggregate
+                // catches up; keep the local chips rather than flashing empty.
+                val merged = if (updated.reactions.isEmpty()) {
+                    updated.copy(reactions = optimistic.reactions)
+                } else {
+                    updated
+                }
                 _state.update { current ->
-                    current.copy(messages = current.messages.map { if (it.id == updated.id) updated else it })
+                    current.copy(messages = current.messages.map { if (it.id == merged.id) merged else it })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

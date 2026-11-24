@@ -1183,7 +1183,17 @@ impl AyuCore {
                 .as_mut()
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
             session.send_reaction(chat_id, message_id, emoticon.as_deref())?;
-            session.fetch_message(chat_id, message_id)?
+            // The aggregate often lags the acknowledgement by a moment; poll a
+            // few times so the returned chips match what the server stored.
+            let mut message = session.fetch_message(chat_id, message_id)?;
+            for _ in 0..3 {
+                if reaction_settled(&message, emoticon.as_deref()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                message = session.fetch_message(chat_id, message_id)?;
+            }
+            message
         };
         let message = remote_to_message(refreshed, MessageStatus::Sent);
         let mut state = self.lock();
@@ -1748,6 +1758,17 @@ fn now_unix_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or(0)
+}
+
+/// True when the server aggregate already reflects the requested reaction.
+fn reaction_settled(message: &ayu_mtproto::RemoteMessage, emoticon: Option<&str>) -> bool {
+    match emoticon {
+        Some(target) => message
+            .reactions
+            .iter()
+            .any(|reaction| reaction.chosen && reaction.emoticon == target),
+        None => !message.reactions.iter().any(|reaction| reaction.chosen),
+    }
 }
 
 fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) -> Message {
