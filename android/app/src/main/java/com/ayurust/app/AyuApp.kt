@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ayurust.app.ui.DeletedMessagesScreen
 import com.ayurust.app.ui.LoginScreen
 import com.ayurust.app.ui.LoginViewModel
 import com.ayurust.app.ui.PluginsScreen
@@ -47,6 +48,7 @@ private sealed interface Screen {
     data object Plugins : Screen
     data object Search : Screen
     data object Profile : Screen
+    data object Deleted : Screen
 }
 
 /**
@@ -147,6 +149,7 @@ fun AyuApp(
     var showPlugins by rememberSaveable { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showProfile by rememberSaveable { mutableStateOf(false) }
+    var showDeleted by rememberSaveable { mutableStateOf(false) }
     var searchSeed by rememberSaveable { mutableStateOf("") }
 
     val screen: Screen = when {
@@ -154,6 +157,7 @@ fun AyuApp(
         showPlugins -> Screen.Plugins
         showSettings -> Screen.Settings
         showProfile -> Screen.Profile
+        showDeleted -> Screen.Deleted
         chatId != 0L -> Screen.Conversation(chatId, chatTitle)
         else -> Screen.Chats
     }
@@ -165,6 +169,7 @@ fun AyuApp(
             Screen.Plugins -> showPlugins = false
             Screen.Search -> showSearch = false
             Screen.Profile -> showProfile = false
+            Screen.Deleted -> showDeleted = false
             Screen.Chats -> Unit
         }
     }
@@ -298,6 +303,8 @@ fun AyuApp(
                     onRepeat = viewModel::repeatMessage,
                     onSaveToGallery = viewModel::saveToGallery,
                     onDeleteLocally = viewModel::deleteLocally,
+                    onShowEdits = viewModel::showEditHistory,
+                    onCloseEdits = viewModel::closeEditHistory,
                 )
             }
         }
@@ -306,6 +313,17 @@ fun AyuApp(
             container = container,
             onBack = { showSettings = false },
             onOpenPlugins = { showPlugins = true },
+            onOpenDeleted = { showDeleted = true },
+        )
+
+        Screen.Deleted -> DeletedMessagesScreen(
+            container = container,
+            onBack = { showDeleted = false },
+            onOpenChat = { id, title ->
+                showDeleted = false
+                chatTitle = title.ifBlank { "Chat" }
+                chatId = id
+            },
         )
 
         Screen.Plugins -> PluginsScreen(

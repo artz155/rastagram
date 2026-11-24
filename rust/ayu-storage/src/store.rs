@@ -526,6 +526,32 @@ impl Store {
         })
     }
 
+    /// Recalled messages kept by anti-recall, newest first, with chat titles.
+    pub fn deleted_messages(&self, limit: u16) -> StorageResult<Vec<(String, Message)>> {
+        let limit = limit.clamp(1, 500) as i64;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT m.id, m.chat_id, m.sender_id, m.sent_at, m.text, m.outgoing,
+                    m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
+                    m.media_mime, m.media_width, m.media_height, m.media_duration,
+                    m.media_name, m.deleted, m.edited, m.reactions, c.title
+             FROM messages m
+             JOIN chats c ON c.id = m.chat_id
+             WHERE m.deleted = 1
+             ORDER BY m.sent_at DESC, m.id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit], |row| {
+            let message = map_message(row)?;
+            let chat_title: String = row.get(19)?;
+            Ok(message.map(|message| (chat_title, message)))
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row??);
+        }
+        Ok(result)
+    }
+
     /// Local substring search across message text. The UI keeps queries short;
     /// this is a bounded scan over the messages table, not a full-text index.
     pub fn search_messages(&self, query: &str, limit: u16) -> StorageResult<Vec<MessageSearchHit>> {

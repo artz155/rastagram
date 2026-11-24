@@ -69,6 +69,16 @@ data class Message(
     val reactions: List<Reaction> = emptyList(),
 )
 
+/** A message kept locally after being deleted on the server (anti-recall). */
+data class DeletedMessage(
+    val chatId: Long,
+    val chatTitle: String,
+    val message: Message,
+)
+
+/** One previous revision of an edited message. */
+data class MessageEdit(val text: String, val editedAt: Long)
+
 data class MessagePage(
     val messages: List<Message>,
     val nextBeforeId: Long?,

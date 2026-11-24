@@ -685,6 +685,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_delete_message(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_deleted_messages(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_draft(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_folders(
@@ -712,6 +714,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_mark_locally_read(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_message_count(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_message_edits(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_on_hidden(
     ): Int
@@ -857,6 +861,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_delete_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_ayu_ffi_fn_method_ayucore_deleted_messages(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_draft(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_folders(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -885,6 +891,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_message_count(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_message_edits(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_on_hidden(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_on_network_lost(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1125,6 +1133,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_delete_message() and 0xFFFF) != 41989) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_deleted_messages() and 0xFFFF) != 41149) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_draft() and 0xFFFF) != 20482) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1165,6 +1176,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_message_count() and 0xFFFF) != 40554) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_message_edits() and 0xFFFF) != 39389) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_on_hidden() and 0xFFFF) != 27979) {
@@ -1799,6 +1813,11 @@ public interface AyuCoreInterface {
     fun `deleteMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long): kotlin.Boolean
     
     /**
+     * Messages kept locally after being deleted on the server (anti-recall).
+     */
+    fun `deletedMessages`(`limit`: kotlin.UInt): List<FfiDeletedMessage>
+    
+    /**
      * Per-chat composer draft. Stored locally only; empty text clears it.
      */
     fun `draft`(`chatId`: kotlin.Long): kotlin.String?
@@ -1845,6 +1864,11 @@ public interface AyuCoreInterface {
     fun `markLocallyRead`(`chatId`: kotlin.Long): kotlin.Boolean
     
     fun `messageCount`(`chatId`: kotlin.Long): kotlin.Long
+    
+    /**
+     * Previous revisions of one edited message, newest first.
+     */
+    fun `messageEdits`(`chatId`: kotlin.Long, `messageId`: kotlin.Long): List<FfiMessageEdit>
     
     fun `onHidden`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
     
@@ -2216,6 +2240,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * Messages kept locally after being deleted on the server (anti-recall).
+     */
+    @Throws(AyuException::class)override fun `deletedMessages`(`limit`: kotlin.UInt): List<FfiDeletedMessage> {
+            return FfiConverterSequenceTypeFfiDeletedMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_deleted_messages(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Per-chat composer draft. Stored locally only; empty text clears it.
      */
     @Throws(AyuException::class)override fun `draft`(`chatId`: kotlin.Long): kotlin.String? {
@@ -2437,6 +2479,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         it,
         
         FfiConverterLong.lower(`chatId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Previous revisions of one edited message, newest first.
+     */
+    @Throws(AyuException::class)override fun `messageEdits`(`chatId`: kotlin.Long, `messageId`: kotlin.Long): List<FfiMessageEdit> {
+            return FfiConverterSequenceTypeFfiMessageEdit.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_message_edits(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`messageId`),_status)
 }
     }
     )
@@ -3478,6 +3539,49 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
 
 
 
+data class FfiDeletedMessage (
+    var `chatId`: kotlin.Long
+    , 
+    var `chatTitle`: kotlin.String
+    , 
+    var `message`: FfiMessage
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiDeletedMessage: FfiConverterRustBuffer<FfiDeletedMessage> {
+    override fun read(buf: ByteBuffer): FfiDeletedMessage {
+        return FfiDeletedMessage(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeFfiMessage.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiDeletedMessage) = (
+            FfiConverterLong.allocationSize(value.`chatId`) +
+            FfiConverterString.allocationSize(value.`chatTitle`) +
+            FfiConverterTypeFfiMessage.allocationSize(value.`message`)
+    )
+
+    override fun write(value: FfiDeletedMessage, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`chatId`, buf)
+            FfiConverterString.write(value.`chatTitle`, buf)
+            FfiConverterTypeFfiMessage.write(value.`message`, buf)
+    }
+}
+
+
+
 data class FfiFolder (
     var `id`: kotlin.Long
     , 
@@ -3827,6 +3931,44 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterBoolean.write(value.`deleted`, buf)
             FfiConverterBoolean.write(value.`edited`, buf)
             FfiConverterSequenceTypeFfiReaction.write(value.`reactions`, buf)
+    }
+}
+
+
+
+data class FfiMessageEdit (
+    var `text`: kotlin.String
+    , 
+    var `editedAt`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMessageEdit: FfiConverterRustBuffer<FfiMessageEdit> {
+    override fun read(buf: ByteBuffer): FfiMessageEdit {
+        return FfiMessageEdit(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiMessageEdit) = (
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterLong.allocationSize(value.`editedAt`)
+    )
+
+    override fun write(value: FfiMessageEdit, buf: ByteBuffer) {
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterLong.write(value.`editedAt`, buf)
     }
 }
 
@@ -5221,6 +5363,34 @@ public object FfiConverterSequenceTypeFfiChat: FfiConverterRustBuffer<List<FfiCh
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeFfiDeletedMessage: FfiConverterRustBuffer<List<FfiDeletedMessage>> {
+    override fun read(buf: ByteBuffer): List<FfiDeletedMessage> {
+        val len = buf.getInt()
+        return List<FfiDeletedMessage>(len) {
+            FfiConverterTypeFfiDeletedMessage.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiDeletedMessage>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiDeletedMessage.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiDeletedMessage>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiDeletedMessage.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFfiFolder: FfiConverterRustBuffer<List<FfiFolder>> {
     override fun read(buf: ByteBuffer): List<FfiFolder> {
         val len = buf.getInt()
@@ -5295,6 +5465,34 @@ public object FfiConverterSequenceTypeFfiMessage: FfiConverterRustBuffer<List<Ff
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiMessage.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiMessageEdit: FfiConverterRustBuffer<List<FfiMessageEdit>> {
+    override fun read(buf: ByteBuffer): List<FfiMessageEdit> {
+        val len = buf.getInt()
+        return List<FfiMessageEdit>(len) {
+            FfiConverterTypeFfiMessageEdit.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiMessageEdit>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiMessageEdit.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiMessageEdit>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiMessageEdit.write(it, buf)
         }
     }
 }

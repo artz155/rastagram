@@ -91,6 +91,10 @@ data class ChatUiState(
     val voicePlayback: VoicePlayback? = null,
     /** Cached full-size media files, keyed by message id. */
     val mediaFiles: Map<Long, String> = emptyMap(),
+    /** Previous revisions of the message whose history is open. */
+    val editHistory: List<com.ayurust.data.model.MessageEdit>? = null,
+    /** Message id the history belongs to; `null` when the dialog is closed. */
+    val editHistoryMessageId: Long? = null,
 )
 
 /**
@@ -727,8 +731,28 @@ class ChatViewModel(
         }
     }
 
-    /** Puts a message's text back into the composer (AyuGram "Repeat"). */
-    fun repeatMessage(message: Message) {
+    fun showEditHistory(message: Message) {
+        if (message.id <= 0) return
+        viewModelScope.launch {
+            try {
+                val history = repository.edits(chatId, message.id)
+                _state.update {
+                    it.copy(
+                        editHistory = history.reversed(),
+                        editHistoryMessageId = message.id,
+                    )
+                }
+            } catch (_: Throwable) {
+                _state.update { it.copy(editHistory = emptyList(), editHistoryMessageId = message.id) }
+            }
+        }
+    }
+
+    fun closeEditHistory() {
+        _state.update { it.copy(editHistory = null, editHistoryMessageId = null) }
+    }
+
+    /** Puts a message's text back into the composer (AyuGram "Repeat"). */    fun repeatMessage(message: Message) {
         if (message.text.isBlank()) return
         _state.update { it.copy(draft = message.text, editing = null) }
     }

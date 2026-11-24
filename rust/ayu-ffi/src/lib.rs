@@ -117,6 +117,19 @@ pub struct FfiChat {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDeletedMessage {
+    pub chat_id: i64,
+    pub chat_title: String,
+    pub message: FfiMessage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMessageEdit {
+    pub text: String,
+    pub edited_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiFolder {
     pub id: i64,
     pub title: String,
@@ -662,6 +675,32 @@ impl AyuCore {
             .list_dialogs(archived, offset, limit)?
             .into_iter()
             .map(FfiChat::from)
+            .collect())
+    }
+
+    /// Messages kept locally after being deleted on the server (anti-recall).
+    pub fn deleted_messages(&self, limit: u32) -> AyuResult<Vec<FfiDeletedMessage>> {
+        let state = self.lock();
+        Ok(state
+            .store
+            .deleted_messages(limit.clamp(1, 500) as u16)?
+            .into_iter()
+            .map(|(chat_title, message)| FfiDeletedMessage {
+                chat_id: message.chat_id,
+                chat_title,
+                message: message.into(),
+            })
+            .collect())
+    }
+
+    /// Previous revisions of one edited message, newest first.
+    pub fn message_edits(&self, chat_id: i64, message_id: i64) -> AyuResult<Vec<FfiMessageEdit>> {
+        let state = self.lock();
+        Ok(state
+            .store
+            .message_edits(chat_id, message_id)?
+            .into_iter()
+            .map(|(edited_at, text)| FfiMessageEdit { text, edited_at })
             .collect())
     }
 

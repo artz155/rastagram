@@ -70,6 +70,9 @@ class ChatRepositoryTest {
         override suspend fun recordIncoming(message: Message, incrementUnread: Boolean): Boolean = false
         override suspend fun deleteMessage(chatId: Long, messageId: Long): Boolean = false
         override suspend fun messageCount(chatId: Long): Long = 0
+        override suspend fun deletedMessages(limit: Int) = emptyList<com.ayurust.data.model.DeletedMessage>()
+        override suspend fun messageEdits(chatId: Long, messageId: Long) =
+            emptyList<com.ayurust.data.model.MessageEdit>()
         override suspend fun stats(): CoreStats = CoreStats(1, 0, 0, 0, 0)
         override suspend fun quickCheck(): Boolean = true
         override suspend fun maintenance() = Unit

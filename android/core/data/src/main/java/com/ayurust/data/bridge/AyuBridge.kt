@@ -47,6 +47,8 @@ interface AyuBridge {
     suspend fun recordIncoming(message: Message, incrementUnread: Boolean): Boolean
     suspend fun deleteMessage(chatId: Long, messageId: Long): Boolean
     suspend fun messageCount(chatId: Long): Long
+    suspend fun deletedMessages(limit: Int = 200): List<com.ayurust.data.model.DeletedMessage>
+    suspend fun messageEdits(chatId: Long, messageId: Long): List<com.ayurust.data.model.MessageEdit>
 
     suspend fun stats(): CoreStats
     suspend fun quickCheck(): Boolean

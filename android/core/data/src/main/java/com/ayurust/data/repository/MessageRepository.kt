@@ -47,4 +47,14 @@ class MessageRepository(
         val bridge = provider.bridge ?: return false
         return withContext(dispatcher) { bridge.deleteMessage(chatId, messageId) }
     }
+
+    suspend fun edits(chatId: Long, messageId: Long): List<com.ayurust.data.model.MessageEdit> {
+        val bridge = provider.bridge ?: return emptyList()
+        return withContext(dispatcher) { bridge.messageEdits(chatId, messageId) }
+    }
+
+    suspend fun deleted(limit: Int = 200): List<com.ayurust.data.model.DeletedMessage> {
+        val bridge = provider.bridge ?: return emptyList()
+        return withContext(dispatcher) { bridge.deletedMessages(limit) }
+    }
 }

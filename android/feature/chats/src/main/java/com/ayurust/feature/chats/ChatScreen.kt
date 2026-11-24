@@ -67,6 +67,7 @@ import androidx.compose.ui.text.AnnotatedString
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.Message
+import com.ayurust.ui.components.formatMessageTime
 import com.ayurust.feature.chats.media.MediaViewer
 import com.ayurust.feature.chats.media.MessageBubble
 import com.ayurust.ui.components.formatDaySeparator
@@ -109,6 +110,8 @@ fun ChatScreen(
     onRepeat: (Message) -> Unit = {},
     onSaveToGallery: (Message) -> Unit = {},
     onDeleteLocally: (Message) -> Unit = {},
+    onShowEdits: (Message) -> Unit = {},
+    onCloseEdits: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
@@ -407,6 +410,14 @@ fun ChatScreen(
                             },
                         ) { Text("Edit") }
                     }
+                    if (target.edited) {
+                        TextButton(
+                            onClick = {
+                                onShowEdits(target)
+                                actionTarget = null
+                            },
+                        ) { Text("Edit history") }
+                    }
                     TextButton(
                         onClick = {
                             forwardTarget = target
@@ -443,8 +454,41 @@ fun ChatScreen(
         )
     }
 
-    forwardTarget?.let { target ->
+    state.editHistoryMessageId?.let { _ ->
         AlertDialog(
+            onDismissRequest = onCloseEdits,
+            title = { Text("Edit history") },
+            text = {
+                val history = state.editHistory
+                if (history == null) {
+                    Text("Loading…", style = MaterialTheme.typography.bodySmall)
+                } else if (history.isEmpty()) {
+                    Text("No earlier revisions stored.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                        items(history) { edit ->
+                            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                Text(
+                                    text = edit.text.ifBlank { "(empty)" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    text = formatMessageTime(edit.editedAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onCloseEdits) { Text("Close") }
+            },
+        )
+    }
+
+    forwardTarget?.let { target ->        AlertDialog(
             onDismissRequest = { forwardTarget = null },
             title = { Text("Forward to") },
             text = {

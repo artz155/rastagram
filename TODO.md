@@ -85,7 +85,8 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Message actions: copy text, edit own messages (with history), forward through a chat picker.
 - [x] Reactions: aggregated counts/chosen state synced into SQLite, chips under bubbles, quick reaction picker in the message menu. Sending is optimistic; server acknowledgement still needs a check in a chat that allows reactions.
 - [x] Message menu extras: Repeat, Save to gallery (MediaStore), Delete for everyone vs Delete here.
-- [ ] Multi-select, copy link, message details.
+- [ ] Multi-select, copy link, message details; edit history shows text revisions only (no media revisions).
+- [x] Deleted-messages viewer (Settings → AyuGram) listing anti-recall rows with chat titles.
 - [x] Voice message recording and upload (tap the mic, timer, cancel/send).
 - [x] Round-video recorder: pinch-to-zoom on the preview and lens switching mid-recording (segments concatenated by Media3); verified on device with a two-segment round video.
 - [ ] Inline voice/video playback with a seek bar; today a voice note opens through `Download`.

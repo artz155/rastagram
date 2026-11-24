@@ -148,6 +148,22 @@ class NativeAyuBridge private constructor(
         core.messageCount(chatId)
     }
 
+    override suspend fun deletedMessages(limit: Int): List<com.ayurust.data.model.DeletedMessage> = call {
+        core.deletedMessages(limit.toUInt()).map { item ->
+            com.ayurust.data.model.DeletedMessage(
+                chatId = item.chatId,
+                chatTitle = item.chatTitle,
+                message = item.message.toDomain(),
+            )
+        }
+    }
+
+    override suspend fun messageEdits(chatId: Long, messageId: Long): List<com.ayurust.data.model.MessageEdit> = call {
+        core.messageEdits(chatId, messageId).map { edit ->
+            com.ayurust.data.model.MessageEdit(text = edit.text, editedAt = edit.editedAt)
+        }
+    }
+
     override suspend fun stats(): CoreStats = call {
         val stats = core.stats()
         CoreStats(

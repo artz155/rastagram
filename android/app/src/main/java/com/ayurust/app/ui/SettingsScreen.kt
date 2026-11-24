@@ -1,5 +1,6 @@
 package com.ayurust.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,6 +53,7 @@ fun SettingsScreen(
     container: AppContainer,
     onBack: () -> Unit,
     onOpenPlugins: () -> Unit,
+    onOpenDeleted: () -> Unit = {},
 ) {
     val ghost by container.ghostRepository.settings.collectAsState()
     val audit by container.ghostRepository.audit.collectAsState()
@@ -234,6 +236,13 @@ fun SettingsScreen(
                     },
                 )
             }
+            item(key = "deleted-viewer") {
+                SettingAction(
+                    title = "Deleted messages",
+                    description = "Browse everything kept by anti-recall, newest first.",
+                    onClick = onOpenDeleted,
+                )
+            }
 
             item(key = "diag-header") {
                 Spacer(Modifier.height(8.dp))
@@ -368,6 +377,31 @@ private fun SettingSwitch(
             )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SettingAction(
+    title: String,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
