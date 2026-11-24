@@ -133,6 +133,7 @@ pub struct RemoteSelfProfile {
     pub name: String,
     pub username: Option<String>,
     pub phone: Option<String>,
+    pub premium: bool,
 }
 
 /// One story item, flattened for the UI.
@@ -160,6 +161,23 @@ pub struct RemoteStoryPeer {
     pub stories: Vec<RemoteStory>,
 }
 
+/// One recent sticker, flattened for the picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteSticker {
+    pub id: i64,
+    /// Emoji the sticker is bound to (shown when a preview cannot be loaded).
+    pub emoji: String,
+    pub mime_type: String,
+    pub animated: bool,
+}
+
+/// Cached sticker document: needed to send and to preview it.
+#[derive(Clone)]
+struct StickerEntry {
+    input: grammers_client::tl::enums::InputDocument,
+    thumbs: Vec<grammers_client::media::PhotoSize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteUpdate {
     NewMessage(RemoteMessage),
@@ -180,6 +198,8 @@ pub struct TelegramSession {
     peers: BTreeMap<i64, PeerRef>,
     /// Resolved peer objects, kept only for profile-photo download.
     peer_objects: BTreeMap<i64, Peer>,
+    /// Recent stickers with everything needed to send and preview them.
+    stickers: BTreeMap<i64, StickerEntry>,
     me: Option<String>,
     updates: Arc<Mutex<VecDeque<RemoteUpdate>>>,
     updates_start: Arc<Notify>,
@@ -255,6 +275,7 @@ impl TelegramSession {
             password_token: None,
             peers: BTreeMap::new(),
             peer_objects: BTreeMap::new(),
+            stickers: BTreeMap::new(),
             me: None,
             updates,
             updates_start: start,
@@ -945,7 +966,137 @@ impl TelegramSession {
             name: user.full_name(),
             username: user.username().map(str::to_string),
             phone: user.phone().map(str::to_string),
+            premium: match &user.raw {
+                grammers_client::tl::enums::User::User(raw) => raw.premium,
+                grammers_client::tl::enums::User::Empty(_) => false,
+            },
         })
+    }
+
+    /// Recent stickers of the account, with cached send information.
+    pub fn fetch_recent_stickers(&mut self) -> Result<Vec<RemoteSticker>, MtError> {
+        use grammers_client::tl;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::GetRecentStickers {
+                        attached: false,
+                        hash: 0,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::messages::RecentStickers::Stickers(recent) = response else {
+            return Ok(Vec::new());
+        };
+        let mut result = Vec::new();
+        for document in recent.stickers {
+            let tl::enums::Document::Document(document) = document else {
+                continue;
+            };
+            let emoji = document
+                .attributes
+                .iter()
+                .find_map(|attribute| match attribute {
+                    tl::enums::DocumentAttribute::Sticker(sticker) => Some(sticker.alt.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| "\u{1F642}".to_string());
+            let animated = document
+                .attributes
+                .iter()
+                .any(|attribute| matches!(attribute, tl::enums::DocumentAttribute::Animated));
+            let mime_type = document.mime_type.clone();
+            let input = tl::enums::InputDocument::Document(tl::types::InputDocument {
+                id: document.id,
+                access_hash: document.access_hash,
+                file_reference: document.file_reference.clone(),
+            });
+            let thumbs = grammers_client::media::Document {
+                raw: tl::types::MessageMediaDocument {
+                    nopremium: false,
+                    spoiler: false,
+                    video: false,
+                    round: false,
+                    voice: false,
+                    document: Some(tl::enums::Document::Document(document.clone())),
+                    alt_documents: None,
+                    video_cover: None,
+                    video_timestamp: None,
+                    ttl_seconds: None,
+                },
+            }
+            .thumbs();
+            self.stickers
+                .insert(document.id, StickerEntry { input, thumbs });
+            result.push(RemoteSticker {
+                id: document.id,
+                emoji,
+                mime_type,
+                animated,
+            });
+        }
+        Ok(result)
+    }
+
+    /// Downloads a static preview of a recent sticker.
+    pub fn download_sticker_thumb(
+        &mut self,
+        sticker_id: i64,
+        destination: &std::path::Path,
+    ) -> Result<u64, MtError> {
+        let thumb = {
+            let entry = self
+                .stickers
+                .get(&sticker_id)
+                .ok_or_else(|| MtError::Config("sticker is not loaded".into()))?;
+            entry
+                .thumbs
+                .iter()
+                .rev()
+                .find(|thumb| thumb.size() > 0)
+                .cloned()
+                .ok_or_else(|| MtError::Config("sticker has no preview".into()))?
+        };
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        self.runtime
+            .block_on(self.client.download_media(&thumb, destination))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        file_size(destination)
+    }
+
+    /// Sends a sticker that was previously loaded by [`Self::fetch_recent_stickers`].
+    pub fn send_sticker(
+        &mut self,
+        chat_id: i64,
+        sticker_id: i64,
+    ) -> Result<RemoteMessage, MtError> {
+        use grammers_client::tl;
+        let input = self
+            .stickers
+            .get(&sticker_id)
+            .map(|entry| entry.input.clone())
+            .ok_or_else(|| MtError::Config("sticker is not loaded".into()))?;
+        let peer = self.peer_ref(chat_id)?;
+        let media = tl::enums::InputMedia::Document(tl::types::InputMediaDocument {
+            spoiler: false,
+            id: input,
+            video_cover: None,
+            video_timestamp: None,
+            ttl_seconds: None,
+            query: None,
+        });
+        let message = self
+            .runtime
+            .block_on(
+                self.client
+                    .send_message(peer, InputMessage::new().media(media)),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
     }
 
     /// Publishes a photo or video story to the account's own profile. Privacy is

@@ -113,6 +113,9 @@ interface AyuBridge {
     suspend fun telegramDownloadStoryMedia(peerId: Long, storyId: Long, path: String): Long
     suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean
     suspend fun telegramReactStory(peerId: Long, storyId: Long, emoticon: String?)
+    suspend fun telegramRecentStickers(): List<com.ayurust.data.model.Sticker>
+    suspend fun telegramDownloadStickerThumb(stickerId: Long, path: String): Long
+    suspend fun telegramSendSticker(chatId: Long, stickerId: Long): Message
     suspend fun telegramSendStory(
         path: String,
         isVideo: Boolean,

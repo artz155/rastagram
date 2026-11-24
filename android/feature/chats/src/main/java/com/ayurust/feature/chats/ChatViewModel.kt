@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -105,6 +106,11 @@ data class ChatUiState(
     val pinned: Message? = null,
     /** Server translations keyed by message id. */
     val translations: Map<Long, String> = emptyMap(),
+    val stickers: List<com.ayurust.data.model.Sticker> = emptyList(),
+    val stickerThumbs: Map<Long, String> = emptyMap(),
+    val stickerPanelOpen: Boolean = false,
+    val stickersLoading: Boolean = false,
+    val stickerError: String? = null,
 )
 
 /**
@@ -192,6 +198,8 @@ class ChatViewModel(
             filterRegexes = _state.value.filterRegexes,
             voicePlayback = _state.value.voicePlayback,
             translations = _state.value.translations,
+            stickers = _state.value.stickers,
+            stickerThumbs = _state.value.stickerThumbs,
         )
         viewModelScope.launch {
             try {
@@ -209,6 +217,8 @@ class ChatViewModel(
                     filterRegexes = _state.value.filterRegexes,
                     voicePlayback = _state.value.voicePlayback,
                     translations = _state.value.translations,
+                    stickers = _state.value.stickers,
+                    stickerThumbs = _state.value.stickerThumbs,
                 )
                 prefetchThumbnails(page.messages)
             } catch (cancelled: CancellationException) {
@@ -988,6 +998,78 @@ class ChatViewModel(
             } catch (error: Throwable) {
                 _state.update {
                     it.copy(error = error.message ?: "translation failed")
+                }
+            }
+        }
+    }
+
+    fun toggleStickerPanel() {
+        val opening = !_state.value.stickerPanelOpen
+        _state.update { it.copy(stickerPanelOpen = opening) }
+        if (opening && _state.value.stickers.isEmpty() && !_state.value.stickersLoading) {
+            loadStickers()
+        }
+    }
+
+    /** Loads recent stickers once and fetches static previews with a small pool. */
+    private fun loadStickers() {
+        _state.update { it.copy(stickersLoading = true, stickerError = null) }
+        viewModelScope.launch {
+            try {
+                val stickers = telegram.recentStickers().getOrThrow()
+                _state.update { it.copy(stickers = stickers, stickersLoading = false) }
+                val directory = File(cacheDir, "stickers").apply { mkdirs() }
+                val permits = kotlinx.coroutines.sync.Semaphore(4)
+                stickers.forEach { sticker ->
+                    val target = File(directory, "${sticker.id}.webp")
+                    if (target.isFile && target.length() > 0) {
+                        _state.update {
+                            it.copy(stickerThumbs = it.stickerThumbs + (sticker.id to target.absolutePath))
+                        }
+                    } else if (!sticker.animated) {
+                        viewModelScope.launch {
+                            permits.withPermit {
+                                val downloaded = telegram
+                                    .downloadStickerThumb(sticker.id, target.absolutePath)
+                                    .isSuccess
+                                if (downloaded) {
+                                    _state.update {
+                                        it.copy(
+                                            stickerThumbs = it.stickerThumbs +
+                                                (sticker.id to target.absolutePath),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        stickersLoading = false,
+                        stickerError = error.message ?: "could not load stickers",
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendSticker(sticker: com.ayurust.data.model.Sticker) {
+        if (_state.value.sending) return
+        _state.update { it.copy(sending = true, stickerPanelOpen = false, sendError = null) }
+        viewModelScope.launch {
+            try {
+                telegram.sendSticker(chatId, sticker.id).getOrThrow()
+                loadInitial()
+                _state.update { it.copy(sending = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(sending = false, sendError = error.message ?: "sticker was not sent")
                 }
             }
         }

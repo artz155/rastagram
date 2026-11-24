@@ -199,6 +199,14 @@ data class SelfProfile(
     val name: String,
     val username: String?,
     val phone: String?,
+    val premium: Boolean = false,
+)
+
+data class Sticker(
+    val id: Long,
+    val emoji: String,
+    val mimeType: String,
+    val animated: Boolean,
 )
 
 data class TelegramAuthState(    val step: TelegramLoginStep = TelegramLoginStep.IDLE,

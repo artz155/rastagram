@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -159,6 +160,8 @@ fun ChatScreen(
     onToggleMuted: () -> Unit = {},
     onSchedule: (String, Long) -> Unit = { _, _ -> },
     onTranslate: (Message) -> Unit = {},
+    onToggleStickers: () -> Unit = {},
+    onSendSticker: (com.ayurust.data.model.Sticker) -> Unit = {},
     active: Boolean = true,
 ) {
     val listState = rememberLazyListState()
@@ -498,6 +501,15 @@ fun ChatScreen(
                         }
                     }
                 }
+                if (state.stickerPanelOpen) {
+                    StickerPanel(
+                        stickers = state.stickers,
+                        thumbs = state.stickerThumbs,
+                        loading = state.stickersLoading,
+                        error = state.stickerError,
+                        onSend = onSendSticker,
+                    )
+                }
                 Composer(
                     sending = state.sending,
                     error = state.sendError,
@@ -512,6 +524,7 @@ fun ChatScreen(
                     },
                     onPhotoPicked = onSendPhoto,
                     onRecordVideoNote = onRecordVideoNote,
+                    onToggleStickers = onToggleStickers,
                     voice = state.voice,
                     onStartVoice = onStartVoice,
                     onCancelVoice = onCancelVoice,
@@ -851,6 +864,7 @@ private fun Composer(
     onCancelVoice: () -> Unit = {},
     onSendVoice: () -> Unit = {},
     onSchedule: (String, Long) -> Unit = { _, _ -> },
+    onToggleStickers: () -> Unit = {},
 ) {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onPhotoPicked(uri)
@@ -968,6 +982,11 @@ private fun Composer(
                                 innerTextField()
                             }
                         },
+                    )
+                    ComposerIcon(
+                        icon = Icons.Filled.Face,
+                        description = "Stickers",
+                        onClick = onToggleStickers,
                     )
                     var scheduleMenu by remember { mutableStateOf(false) }
                     Box {

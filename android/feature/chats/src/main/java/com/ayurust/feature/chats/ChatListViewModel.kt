@@ -15,7 +15,7 @@ import java.io.File
 
 class ChatListViewModel(
     private val repository: ChatRepository,
-    telegram: TelegramRepository,
+    private val telegram: TelegramRepository,
     cacheDir: File,
 ) : ViewModel() {
 
@@ -65,6 +65,25 @@ class ChatListViewModel(
 
     fun selectFolder(folderId: Long?) {
         viewModelScope.launch { repository.selectFolder(folderId) }
+    }
+
+    fun toggleMute(chat: Chat) {
+        viewModelScope.launch {
+            telegram.setMuted(chat.id, !chat.muted)
+            repository.refresh()
+        }
+    }
+
+    fun togglePin(chat: Chat) {
+        viewModelScope.launch { repository.setPinned(chat.id, !chat.pinned) }
+    }
+
+    fun markRead(chat: Chat) {
+        viewModelScope.launch { repository.markRead(chat.id) }
+    }
+
+    fun deleteChat(chat: Chat) {
+        viewModelScope.launch { repository.delete(chat.id) }
     }
 
     class Factory(

@@ -769,6 +769,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_sticker_thumb(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_story_media(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_thumbnail(
@@ -795,6 +797,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_stories(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_recent_stickers(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_schedule_message(
@@ -806,6 +810,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_photo(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_reaction(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_sticker(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_story(
     ): Int
@@ -969,6 +975,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_media(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_sticker_thumb(`ptr`: Long,`stickerId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_story_media(`ptr`: Long,`peerId`: Long,`storyId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_thumbnail(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,`maxWidth`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -995,6 +1003,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_read_stories(`ptr`: Long,`peerId`: Long,`maxId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_recent_stickers(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_schedule_message(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`sendAt`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1006,6 +1016,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_photo(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_reaction(`ptr`: Long,`chatId`: Long,`messageId`: Long,`emoticon`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_sticker(`ptr`: Long,`chatId`: Long,`stickerId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_story(`ptr`: Long,`path`: RustBuffer.ByValue,`isVideo`: Byte,`caption`: RustBuffer.ByValue,`durationSecs`: Int,`width`: Int,`height`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1307,6 +1319,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media() and 0xFFFF) != 3005) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_sticker_thumb() and 0xFFFF) != 17745) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_story_media() and 0xFFFF) != 14123) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1346,6 +1361,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_stories() and 0xFFFF) != 13910) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_recent_stickers() and 0xFFFF) != 11037) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code() and 0xFFFF) != 5881) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1362,6 +1380,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_reaction() and 0xFFFF) != 20855) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_sticker() and 0xFFFF) != 13601) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_story() and 0xFFFF) != 56612) {
@@ -2023,6 +2044,8 @@ public interface AyuCoreInterface {
     
     fun `telegramDownloadMedia`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
     
+    fun `telegramDownloadStickerThumb`(`stickerId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
+    
     /**
      * Downloads one story's media into an app-owned path.
      */
@@ -2091,6 +2114,11 @@ public interface AyuCoreInterface {
      */
     fun `telegramReadStories`(`peerId`: kotlin.Long, `maxId`: kotlin.Long): kotlin.Boolean
     
+    /**
+     * Recent stickers, used by the picker.
+     */
+    fun `telegramRecentStickers`(): List<FfiSticker>
+    
     fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState
     
     /**
@@ -2118,6 +2146,8 @@ public interface AyuCoreInterface {
      * cached aggregate matches the server.
      */
     fun `telegramSendReaction`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `emoticon`: kotlin.String?): FfiMessage
+    
+    fun `telegramSendSticker`(`chatId`: kotlin.Long, `stickerId`: kotlin.Long): FfiMessage
     
     /**
      * Publishes a story on the signed-in account.
@@ -3056,6 +3086,22 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    @Throws(AyuException::class)override fun `telegramDownloadStickerThumb`(`stickerId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_download_sticker_thumb(
+        it,
+        
+        FfiConverterLong.lower(`stickerId`),
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     /**
      * Downloads one story's media into an app-owned path.
      */
@@ -3306,6 +3352,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    /**
+     * Recent stickers, used by the picker.
+     */
+    @Throws(AyuException::class)override fun `telegramRecentStickers`(): List<FfiSticker> {
+            return FfiConverterSequenceTypeFfiSticker.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_recent_stickers(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(AyuException::class)override fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState {
             return FfiConverterTypeFfiTelegramState.lift(
     callWithHandle {
@@ -3413,6 +3476,22 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterLong.lower(`chatId`),
         FfiConverterLong.lower(`messageId`),
         FfiConverterOptionalString.lower(`emoticon`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(AyuException::class)override fun `telegramSendSticker`(`chatId`: kotlin.Long, `stickerId`: kotlin.Long): FfiMessage {
+            return FfiConverterTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_sticker(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`stickerId`),_status)
 }
     }
     )
@@ -4772,6 +4851,8 @@ data class FfiSelfProfile (
     var `username`: kotlin.String?
     , 
     var `phone`: kotlin.String?
+    , 
+    var `premium`: kotlin.Boolean
     
 ){
     
@@ -4792,6 +4873,7 @@ public object FfiConverterTypeFfiSelfProfile: FfiConverterRustBuffer<FfiSelfProf
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -4799,7 +4881,8 @@ public object FfiConverterTypeFfiSelfProfile: FfiConverterRustBuffer<FfiSelfProf
             FfiConverterLong.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterOptionalString.allocationSize(value.`username`) +
-            FfiConverterOptionalString.allocationSize(value.`phone`)
+            FfiConverterOptionalString.allocationSize(value.`phone`) +
+            FfiConverterBoolean.allocationSize(value.`premium`)
     )
 
     override fun write(value: FfiSelfProfile, buf: ByteBuffer) {
@@ -4807,6 +4890,55 @@ public object FfiConverterTypeFfiSelfProfile: FfiConverterRustBuffer<FfiSelfProf
             FfiConverterString.write(value.`name`, buf)
             FfiConverterOptionalString.write(value.`username`, buf)
             FfiConverterOptionalString.write(value.`phone`, buf)
+            FfiConverterBoolean.write(value.`premium`, buf)
+    }
+}
+
+
+
+data class FfiSticker (
+    var `id`: kotlin.Long
+    , 
+    var `emoji`: kotlin.String
+    , 
+    var `mimeType`: kotlin.String
+    , 
+    var `animated`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSticker: FfiConverterRustBuffer<FfiSticker> {
+    override fun read(buf: ByteBuffer): FfiSticker {
+        return FfiSticker(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiSticker) = (
+            FfiConverterLong.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`emoji`) +
+            FfiConverterString.allocationSize(value.`mimeType`) +
+            FfiConverterBoolean.allocationSize(value.`animated`)
+    )
+
+    override fun write(value: FfiSticker, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`id`, buf)
+            FfiConverterString.write(value.`emoji`, buf)
+            FfiConverterString.write(value.`mimeType`, buf)
+            FfiConverterBoolean.write(value.`animated`, buf)
     }
 }
 
@@ -6250,6 +6382,34 @@ public object FfiConverterSequenceTypeFfiReaction: FfiConverterRustBuffer<List<F
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiReaction.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiSticker: FfiConverterRustBuffer<List<FfiSticker>> {
+    override fun read(buf: ByteBuffer): List<FfiSticker> {
+        val len = buf.getInt()
+        return List<FfiSticker>(len) {
+            FfiConverterTypeFfiSticker.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiSticker>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiSticker.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiSticker>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiSticker.write(it, buf)
         }
     }
 }

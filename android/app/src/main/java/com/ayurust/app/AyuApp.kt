@@ -293,6 +293,10 @@ fun AyuApp(
                     },
                     onAddStory = storiesViewModel::addStory,
                     onDismissStoriesError = storiesViewModel::clearAddError,
+                    onToggleMute = chatListViewModel::toggleMute,
+                    onTogglePin = chatListViewModel::togglePin,
+                    onMarkRead = chatListViewModel::markRead,
+                    onDeleteChat = chatListViewModel::deleteChat,
                 )
             }
 
@@ -575,6 +579,8 @@ private fun ConversationRoute(
             },
             onSchedule = viewModel::scheduleSend,
             onTranslate = viewModel::translate,
+            onToggleStickers = viewModel::toggleStickerPanel,
+            onSendSticker = viewModel::sendSticker,
             active = active,
         )
     }

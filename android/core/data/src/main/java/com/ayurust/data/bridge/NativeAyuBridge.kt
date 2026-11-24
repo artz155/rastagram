@@ -391,6 +391,28 @@ class NativeAyuBridge private constructor(
         core.telegramReactStory(peerId, storyId, emoticon)
     }
 
+    override suspend fun telegramRecentStickers(): List<com.ayurust.data.model.Sticker> = call {
+        core.telegramRecentStickers().map { sticker ->
+            com.ayurust.data.model.Sticker(
+                id = sticker.id,
+                emoji = sticker.emoji,
+                mimeType = sticker.mimeType,
+                animated = sticker.animated,
+            )
+        }
+    }
+
+    override suspend fun telegramDownloadStickerThumb(
+        stickerId: Long,
+        path: String,
+    ): Long = call {
+        core.telegramDownloadStickerThumb(stickerId, path).toLong()
+    }
+
+    override suspend fun telegramSendSticker(chatId: Long, stickerId: Long): Message = call {
+        core.telegramSendSticker(chatId, stickerId).toDomain()
+    }
+
     override suspend fun telegramSendStory(
         path: String,
         isVideo: Boolean,
@@ -478,6 +500,7 @@ class NativeAyuBridge private constructor(
                 name = profile.name,
                 username = profile.username,
                 phone = profile.phone,
+                premium = profile.premium,
             )
         }
     }

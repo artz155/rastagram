@@ -205,6 +205,18 @@ class TelegramRepository(
         it.telegramReadStories(peerId, maxId)
     }
 
+    suspend fun recentStickers(): Result<List<com.ayurust.data.model.Sticker>> = callResult {
+        it.telegramRecentStickers()
+    }
+
+    suspend fun downloadStickerThumb(stickerId: Long, path: String): Result<Long> = callResult {
+        it.telegramDownloadStickerThumb(stickerId, path)
+    }
+
+    suspend fun sendSticker(chatId: Long, stickerId: Long): Result<Message> = callResult {
+        it.telegramSendSticker(chatId, stickerId)
+    }
+
     suspend fun reactToStory(peerId: Long, storyId: Long, emoticon: String?): Result<Unit> =
         callResult {
             it.telegramReactStory(peerId, storyId, emoticon)

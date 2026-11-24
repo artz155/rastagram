@@ -124,6 +124,14 @@ pub struct FfiDeletedMessage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSticker {
+    pub id: i64,
+    pub emoji: String,
+    pub mime_type: String,
+    pub animated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiStory {
     pub id: i64,
     pub date: i64,
@@ -158,6 +166,7 @@ pub struct FfiSelfProfile {
     pub name: String,
     pub username: Option<String>,
     pub phone: Option<String>,
+    pub premium: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1509,6 +1518,48 @@ impl AyuCore {
         Ok(true)
     }
 
+    /// Recent stickers, used by the picker.
+    pub fn telegram_recent_stickers(&self) -> AyuResult<Vec<FfiSticker>> {
+        let stickers = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.fetch_recent_stickers()?
+        };
+        Ok(stickers
+            .into_iter()
+            .map(|sticker| FfiSticker {
+                id: sticker.id,
+                emoji: sticker.emoji,
+                mime_type: sticker.mime_type,
+                animated: sticker.animated,
+            })
+            .collect())
+    }
+
+    pub fn telegram_download_sticker_thumb(&self, sticker_id: i64, path: String) -> AyuResult<u64> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.download_sticker_thumb(sticker_id, std::path::Path::new(&path))?)
+    }
+
+    pub fn telegram_send_sticker(&self, chat_id: i64, sticker_id: i64) -> AyuResult<FfiMessage> {
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_sticker(chat_id, sticker_id)?
+        };
+        let message = remote_to_message(sent, MessageStatus::Sent);
+        let mut state = self.lock();
+        state.store.insert_message(&message)?;
+        Ok(message.into())
+    }
+
     /// Name, username and phone of the signed-in account.
     pub fn telegram_self_profile(&self) -> AyuResult<FfiSelfProfile> {
         let mut guard = self.lock_telegram();
@@ -1521,6 +1572,7 @@ impl AyuCore {
             name: profile.name,
             username: profile.username,
             phone: profile.phone,
+            premium: profile.premium,
         })
     }
 

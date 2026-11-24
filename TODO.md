@@ -91,6 +91,8 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Stories: rings above the chat list, full-screen photo/video viewer with auto-advance, per-story tap navigation, download cache, retry states, and read receipts suppressed by Ghost Mode (`hide_story_views`).
 - [x] Story posting: "Your story" ring with photo/video pickers, cache copy, metadata probe for videos and `stories.sendStory` upload.
 - [x] Story reactions: server-side `stories.sendReaction`, optimistic toggle with rollback and a reaction bar in the viewer.
+- [x] Premium status from the user profile (badge on the Profile tab), recent-sticker picker with previews and sending, and a chat long-press menu (pin, mute, mark read, delete).
+- [ ] Custom emoji rendering in message text (`MessageEntity::CustomEmoji`) and sticker-set browsing.
 - [x] Message menu extras: Repeat, Save to gallery (MediaStore), Delete for everyone vs Delete here.
 - [x] Multi-select: long-press → Select, tap to add, action bar with forward/copy/delete.
 - [x] Scheduled messages: Rust send_message with schedule_date, API surfaced through FFI/repository (composer menu pending).

@@ -5,6 +5,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -122,9 +123,14 @@ fun ChatListScreen(
     onOpenStories: (Long) -> Unit = {},
     onAddStory: (android.net.Uri, Boolean) -> Unit = { _, _ -> },
     onDismissStoriesError: () -> Unit = {},
+    onToggleMute: (Chat) -> Unit = {},
+    onTogglePin: (Chat) -> Unit = {},
+    onMarkRead: (Chat) -> Unit = {},
+    onDeleteChat: (Chat) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var actionChat by remember { mutableStateOf<Chat?>(null) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -252,12 +258,71 @@ fun ChatListScreen(
                     avatars = avatars,
                     onNeedAvatar = onNeedAvatar,
                     onChatClick = onChatClick,
+                    onChatLongClick = { chat -> actionChat = chat },
                     onLoadMore = onLoadMore,
                     startupPhase = startupPhase,
                     bridgeStatus = bridgeStatus,
                 )
             }
         }
+    }
+
+    actionChat?.let { target ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { actionChat = null },
+            title = {
+                Text(
+                    text = target.displayTitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onTogglePin(target)
+                            actionChat = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (target.pinned) "Unpin" else "Pin")
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onToggleMute(target)
+                            actionChat = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (target.muted) "Unmute" else "Mute")
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onMarkRead(target)
+                            actionChat = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Mark as read")
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onDeleteChat(target)
+                            actionChat = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Delete chat", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { actionChat = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 
@@ -273,6 +338,7 @@ private fun ChatPage(
     avatars: Map<Long, String>,
     onNeedAvatar: (Long) -> Unit,
     onChatClick: (Chat) -> Unit,
+    onChatLongClick: (Chat) -> Unit,
     onLoadMore: () -> Unit,
     startupPhase: StartupPhase,
     bridgeStatus: BridgeStatus,
@@ -341,6 +407,7 @@ private fun ChatPage(
                             avatarPath = avatars[chat.id],
                             onNeedAvatar = onNeedAvatar,
                             onClick = { onChatClick(chat) },
+                            onLongClick = { onChatLongClick(chat) },
                             modifier = chatItemMotion(motionEnabled),
                         )
                     }
@@ -363,6 +430,7 @@ private fun ChatPage(
                         avatarPath = avatars[chat.id],
                         onNeedAvatar = onNeedAvatar,
                         onClick = { onChatClick(chat) },
+                        onLongClick = { onChatLongClick(chat) },
                         modifier = chatItemMotion(motionEnabled),
                     )
                 }
@@ -598,13 +666,14 @@ private fun ChatListItem(
     avatarPath: String?,
     onNeedAvatar: (Long) -> Unit,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(chat.id, avatarPath) {
         if (avatarPath == null) onNeedAvatar(chat.id)
     }
     Column(modifier) {
-        ChatRow(chat = chat, avatarPath = avatarPath, onClick = onClick)
+        ChatRow(chat = chat, avatarPath = avatarPath, onClick = onClick, onLongClick = onLongClick)
         HorizontalDivider(
             modifier = Modifier.padding(start = 78.dp),
             thickness = 0.5.dp,
@@ -613,14 +682,20 @@ private fun ChatListItem(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRow(chat: Chat, avatarPath: String?, onClick: () -> Unit) {
+private fun ChatRow(
+    chat: Chat,
+    avatarPath: String?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+) {
     val unread = chat.unreadCount > 0
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(start = 12.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

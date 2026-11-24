@@ -138,6 +138,11 @@ class ChatRepositoryTest {
         ): Long = 0L
         override suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean = false
         override suspend fun telegramReactStory(peerId: Long, storyId: Long, emoticon: String?) = Unit
+        override suspend fun telegramRecentStickers() =
+            emptyList<com.ayurust.data.model.Sticker>()
+        override suspend fun telegramDownloadStickerThumb(stickerId: Long, path: String) = 0L
+        override suspend fun telegramSendSticker(chatId: Long, stickerId: Long): Message =
+            error("not used")
         override suspend fun telegramSendStory(
             path: String,
             isVideo: Boolean,

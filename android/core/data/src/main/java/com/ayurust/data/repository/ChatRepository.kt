@@ -177,6 +177,23 @@ class ChatRepository(
         }
     }
 
+    suspend fun delete(chatId: Long): Boolean {
+        val bridge = provider.bridge ?: return false
+        return try {
+            val removed = withContext(dispatcher) { bridge.deleteChat(chatId) }
+            if (removed) {
+                _state.update { state ->
+                    state.copy(chats = state.chats.filterNot { it.id == chatId })
+                }
+            }
+            removed
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     /** Called when the process is trimmed; keeps the visible list, drops nothing
      *  else because message pages are owned by screen ViewModels. */
     fun onMemoryPressure() {

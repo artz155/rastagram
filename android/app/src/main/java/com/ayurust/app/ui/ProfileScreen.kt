@@ -83,6 +83,25 @@ fun ProfileScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                     }
+                    if (profile?.premium == true) {
+                        androidx.compose.foundation.layout.Row(
+                            modifier = Modifier.padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.Surface(
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                            ) {
+                                Text(
+                                    text = "Premium",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = "AyuRust · Rust core",
