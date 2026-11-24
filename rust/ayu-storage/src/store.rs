@@ -1,0 +1,767 @@
+use std::path::Path;
+
+use ayu_core::model::{
+    ChatKind, ChatSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
+};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use std::time::Duration;
+
+use crate::error::{StorageError, StorageResult};
+use crate::migrations;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreStats {
+    pub schema_version: i64,
+    pub chats: i64,
+    pub messages: i64,
+    pub database_bytes: i64,
+    pub settings: i64,
+}
+
+/// Sole owner of the SQLite connection. Not `Sync`: the FFI facade serialises
+/// access on a dedicated dispatcher. This is deliberate вЂ” a single writer keeps
+/// SQLite contention at zero.
+pub struct Store {
+    conn: Connection,
+    schema_version: i64,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> StorageResult<Self> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let conn = Connection::open(path)?;
+        Self::from_connection(conn)
+    }
+
+    /// In-memory database used by tests and by the "no local data yet" startup
+    /// path. Never used for a real account.
+    pub fn open_in_memory() -> StorageResult<Self> {
+        Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    fn from_connection(mut conn: Connection) -> StorageResult<Self> {
+        conn.busy_timeout(Duration::from_secs(5))?;
+        // `execute_batch` also accepts pragmas that return a row.
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA foreign_keys = ON;
+             PRAGMA cache_size = -8192;",
+        )?;
+        let schema_version = migrations::migrate(&mut conn)?;
+        Ok(Self {
+            conn,
+            schema_version,
+        })
+    }
+
+    pub fn schema_version(&self) -> i64 {
+        self.schema_version
+    }
+
+    /// Cheap consistency check used by the diagnostics screen and after a
+    /// suspected crash. Not run on every start: `quick_check` scans pages.
+    pub fn quick_check(&self) -> StorageResult<bool> {
+        let result: String = self
+            .conn
+            .query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+        Ok(result == "ok")
+    }
+
+    pub fn stats(&self) -> StorageResult<StoreStats> {
+        let chats = self.count("chats")?;
+        let messages = self.count("messages")?;
+        let settings = self.count("settings")?;
+        let page_count: i64 = self
+            .conn
+            .query_row("PRAGMA page_count", [], |row| row.get(0))?;
+        let page_size: i64 = self
+            .conn
+            .query_row("PRAGMA page_size", [], |row| row.get(0))?;
+        Ok(StoreStats {
+            schema_version: self.schema_version,
+            chats,
+            messages,
+            database_bytes: page_count.saturating_mul(page_size),
+            settings,
+        })
+    }
+
+    fn count(&self, table: &str) -> StorageResult<i64> {
+        // `table` is a compile-time literal from this module only.
+        let sql = format!("SELECT COUNT(*) FROM {table}");
+        Ok(self.conn.query_row(&sql, [], |row| row.get(0))?)
+    }
+
+    // ---------------------------------------------------------------- chats
+
+    pub fn upsert_chat(&mut self, chat: &ChatSummary, updated_at: i64) -> StorageResult<()> {
+        self.conn.execute(
+            "INSERT INTO chats (id, kind, title, last_message_preview, last_message_ts,
+                                last_message_id, unread_count, pinned, muted, archived,
+                                avatar_color, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET
+                kind = excluded.kind,
+                title = excluded.title,
+                last_message_preview = excluded.last_message_preview,
+                last_message_ts = excluded.last_message_ts,
+                last_message_id = excluded.last_message_id,
+                unread_count = excluded.unread_count,
+                pinned = excluded.pinned,
+                muted = excluded.muted,
+                archived = excluded.archived,
+                avatar_color = excluded.avatar_color,
+                updated_at = excluded.updated_at",
+            params![
+                chat.id,
+                chat.kind.as_str(),
+                chat.title,
+                chat.last_message_preview,
+                chat.last_message_ts,
+                chat.last_message_id,
+                chat.unread_count,
+                chat.pinned as i64,
+                chat.muted as i64,
+                chat.archived as i64,
+                chat.avatar_color,
+                updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn chat(&self, id: i64) -> StorageResult<Option<ChatSummary>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
+                    unread_count, pinned, muted, archived, avatar_color
+             FROM chats WHERE id = ?1",
+        )?;
+        let chat = stmt.query_row(params![id], map_chat).optional()?;
+        chat.transpose()
+    }
+
+    /// One indexed query, no joins. `offset` paging is acceptable because the
+    /// dialog list is small (thousands at most) and the index covers ordering.
+    pub fn list_dialogs(
+        &self,
+        archived: bool,
+        offset: u32,
+        limit: u32,
+    ) -> StorageResult<Vec<ChatSummary>> {
+        let limit = limit.clamp(1, 200) as i64;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
+                    unread_count, pinned, muted, archived, avatar_color
+             FROM chats
+             WHERE archived = ?1
+             ORDER BY pinned DESC, last_message_ts DESC, last_message_id DESC, id DESC
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let rows = stmt.query_map(params![archived as i64, limit, offset as i64], map_chat)?;
+        let mut result = Vec::with_capacity(limit as usize);
+        for row in rows {
+            result.push(row??);
+        }
+        Ok(result)
+    }
+
+    pub fn count_dialogs(&self) -> StorageResult<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chats", [], |row| row.get(0))?)
+    }
+
+    pub fn set_unread(&mut self, chat_id: i64, unread: u32) -> StorageResult<bool> {
+        let changed = self.conn.execute(
+            "UPDATE chats SET unread_count = ?2 WHERE id = ?1",
+            params![chat_id, unread],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Clears the local unread counter. The network layer decides separately
+    /// whether `messages.readHistory` is sent (Ghost Mode policy).
+    pub fn mark_locally_read(&mut self, chat_id: i64) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "UPDATE chats SET unread_count = 0 WHERE id = ?1",
+            params![chat_id],
+        )? > 0)
+    }
+
+    pub fn set_pinned(&mut self, chat_id: i64, pinned: bool) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "UPDATE chats SET pinned = ?2 WHERE id = ?1",
+            params![chat_id, pinned as i64],
+        )? > 0)
+    }
+
+    pub fn set_archived(&mut self, chat_id: i64, archived: bool) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "UPDATE chats SET archived = ?2 WHERE id = ?1",
+            params![chat_id, archived as i64],
+        )? > 0)
+    }
+
+    pub fn delete_chat(&mut self, chat_id: i64) -> StorageResult<bool> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM chats WHERE id = ?1", params![chat_id])?
+            > 0)
+    }
+
+    // ------------------------------------------------------------- messages
+
+    /// Inserts a message idempotently and updates the dialog denormalisation.
+    /// Returns `true` when the row was new.
+    pub fn insert_message(&mut self, message: &Message) -> StorageResult<bool> {
+        let tx = self.conn.transaction()?;
+        let inserted = insert_message_tx(&tx, message)?;
+        tx.commit()?;
+        Ok(inserted)
+    }
+
+    /// Incoming-message path: inserts and increments the unread counter once.
+    /// Duplicate deliveries (same chat/message id) never double count.
+    pub fn record_incoming(
+        &mut self,
+        message: &Message,
+        increment_unread: bool,
+    ) -> StorageResult<bool> {
+        let tx = self.conn.transaction()?;
+        let inserted = insert_message_tx(&tx, message)?;
+        if inserted && increment_unread {
+            tx.execute(
+                "UPDATE chats
+                 SET unread_count = unread_count + 1
+                 WHERE id = ?1 AND archived = 0",
+                params![message.chat_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(inserted)
+    }
+
+    pub fn update_message_status(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        status: MessageStatus,
+    ) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "UPDATE messages SET status = ?3 WHERE chat_id = ?1 AND id = ?2",
+            params![chat_id, message_id, status.as_str()],
+        )? > 0)
+    }
+
+    pub fn delete_message(&mut self, chat_id: i64, message_id: i64) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "DELETE FROM messages WHERE chat_id = ?1 AND id = ?2",
+            params![chat_id, message_id],
+        )? > 0)
+    }
+
+    /// Keyset pagination, newest first. Fetches `limit + 1` rows to decide
+    /// whether more local history exists without a second query.
+    pub fn load_messages(
+        &self,
+        chat_id: i64,
+        before_id: Option<i64>,
+        limit: u16,
+    ) -> StorageResult<MessagePage> {
+        let limit = limit.clamp(1, ayu_core::pagination::MAX_PAGE_SIZE) as i64;
+        let fetch = limit + 1;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, chat_id, sender_id, sent_at, text, outgoing, status, reply_to,
+                    media_id, media_kind, media_size, media_mime
+             FROM messages
+             WHERE chat_id = ?1 AND (?2 IS NULL OR id < ?2)
+             ORDER BY id DESC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![chat_id, before_id, fetch], map_message)?;
+        let mut messages = Vec::with_capacity(limit as usize);
+        for row in rows {
+            messages.push(row??);
+        }
+        let has_more = messages.len() as i64 > limit;
+        if has_more {
+            messages.truncate(limit as usize);
+        }
+        let next_before_id = if has_more {
+            messages.last().map(|message| message.id)
+        } else {
+            None
+        };
+        Ok(MessagePage {
+            messages,
+            next_before_id,
+            reached_start: !has_more,
+        })
+    }
+
+    pub fn message_count(&self, chat_id: i64) -> StorageResult<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE chat_id = ?1",
+            params![chat_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    // ------------------------------------------------------------- settings
+
+    pub fn get_setting(&self, key: &str) -> StorageResult<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_setting(&mut self, key: &str, value: &str, updated_at: i64) -> StorageResult<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![key, value, updated_at],
+        )?;
+        Ok(())
+    }
+
+    /// Persists several settings atomically. Used by Ghost Mode so a crash
+    /// cannot leave the UI and the persisted policy disagreeing.
+    pub fn set_settings(&mut self, entries: &[(&str, &str)], updated_at: i64) -> StorageResult<()> {
+        let tx = self.conn.transaction()?;
+        for (key, value) in entries {
+            tx.execute(
+                "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![key, value, updated_at],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------ plugin storage
+
+    pub fn plugin_get(&self, plugin_id: &str, key: &str) -> StorageResult<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT value FROM plugin_kv WHERE plugin_id = ?1 AND key = ?2",
+                params![plugin_id, key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn plugin_set(&mut self, plugin_id: &str, key: &str, value: &str) -> StorageResult<()> {
+        self.conn.execute(
+            "INSERT INTO plugin_kv (plugin_id, key, value) VALUES (?1, ?2, ?3)
+             ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value",
+            params![plugin_id, key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn plugin_delete(&mut self, plugin_id: &str, key: &str) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "DELETE FROM plugin_kv WHERE plugin_id = ?1 AND key = ?2",
+            params![plugin_id, key],
+        )? > 0)
+    }
+
+    /// Removes all data owned by an uninstalled plugin. Never touches settings
+    /// or message tables.
+    pub fn plugin_clear(&mut self, plugin_id: &str) -> StorageResult<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM plugin_kv WHERE plugin_id = ?1",
+            params![plugin_id],
+        )?)
+    }
+
+    // ----------------------------------------------------------- maintenance
+
+    /// Runs at most once while the app is idle. `PRAGMA optimize` is cheap and
+    /// keeps the query planner statistics fresh without a full VACUUM.
+    pub fn optimize(&self) -> StorageResult<()> {
+        self.conn.execute_batch("PRAGMA optimize;")?;
+        Ok(())
+    }
+
+    /// Folds the WAL back into the main database. Only called on explicit
+    /// user action or when the app is idle and charging.
+    pub fn checkpoint(&self) -> StorageResult<()> {
+        self.conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        Ok(())
+    }
+}
+
+fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> StorageResult<bool> {
+    let media = message.media.as_ref();
+    let inserted = tx.execute(
+        "INSERT OR IGNORE INTO messages
+            (chat_id, id, sender_id, sent_at, text, outgoing, status, reply_to,
+             media_id, media_kind, media_size, media_mime)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            message.chat_id,
+            message.id,
+            message.sender_id,
+            message.sent_at,
+            message.text,
+            message.outgoing as i64,
+            message.status.as_str(),
+            message.reply_to,
+            media.map(|m| m.id.as_str()),
+            media.map(|m| m.kind.as_str()),
+            media.map(|m| m.size_bytes as i64),
+            media.map(|m| m.mime_type.as_str()),
+        ],
+    )? > 0;
+    if inserted {
+        // Preview/denormalisation moves only forward in time; inserting an old
+        // history page must not rewrite the visible dialog row.
+        tx.execute(
+            "UPDATE chats
+             SET last_message_preview = CASE
+                     WHEN ?2 > last_message_ts
+                       OR (?2 = last_message_ts AND ?4 > last_message_id)
+                     THEN ?3 ELSE last_message_preview END,
+                 last_message_ts = CASE WHEN ?2 > last_message_ts THEN ?2 ELSE last_message_ts END,
+                 last_message_id = CASE
+                     WHEN ?2 > last_message_ts
+                       OR (?2 = last_message_ts AND ?4 > last_message_id)
+                     THEN ?4 ELSE last_message_id END,
+                 updated_at = CASE WHEN ?2 > updated_at THEN ?2 ELSE updated_at END
+             WHERE id = ?1",
+            params![message.chat_id, message.sent_at, message.text, message.id],
+        )?;
+    }
+    Ok(inserted)
+}
+
+fn map_chat(row: &Row<'_>) -> rusqlite::Result<Result<ChatSummary, StorageError>> {
+    let kind: String = row.get(1)?;
+    let Some(kind) = ChatKind::from_code(&kind) else {
+        return Ok(Err(StorageError::InvalidData(format!(
+            "unknown chat kind {kind:?}"
+        ))));
+    };
+    let unread: i64 = row.get(6)?;
+    Ok(Ok(ChatSummary {
+        id: row.get(0)?,
+        kind,
+        title: row.get(2)?,
+        last_message_preview: row.get(3)?,
+        last_message_ts: row.get(4)?,
+        last_message_id: row.get(5)?,
+        unread_count: unread.clamp(0, u32::MAX as i64) as u32,
+        pinned: row.get::<_, i64>(7)? != 0,
+        muted: row.get::<_, i64>(8)? != 0,
+        archived: row.get::<_, i64>(9)? != 0,
+        avatar_color: row.get(10)?,
+    }))
+}
+
+fn map_message(row: &Row<'_>) -> rusqlite::Result<Result<Message, StorageError>> {
+    let status: String = row.get(6)?;
+    let Some(status) = MessageStatus::from_code(&status) else {
+        return Ok(Err(StorageError::InvalidData(format!(
+            "unknown message status {status:?}"
+        ))));
+    };
+    let media_id: Option<String> = row.get(8)?;
+    let media = match media_id {
+        None => None,
+        Some(id) => {
+            let kind: String = row.get(9)?;
+            let Some(kind) = MediaKind::from_code(&kind) else {
+                return Ok(Err(StorageError::InvalidData(format!(
+                    "unknown media kind {kind:?}"
+                ))));
+            };
+            Some(MediaRef {
+                id,
+                kind,
+                size_bytes: row.get::<_, Option<i64>>(10)?.unwrap_or(0).max(0) as u64,
+                mime_type: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+            })
+        }
+    };
+    Ok(Ok(Message {
+        id: row.get(0)?,
+        chat_id: row.get(1)?,
+        sender_id: row.get(2)?,
+        sent_at: row.get(3)?,
+        text: row.get(4)?,
+        outgoing: row.get::<_, i64>(5)? != 0,
+        status,
+        reply_to: row.get(7)?,
+        media,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDb(PathBuf);
+
+    impl TempDb {
+        fn path() -> Self {
+            let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "ayurust-test-{}-{unique}.sqlite",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_file(&path);
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDb {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(self.0.with_extension("sqlite-wal"));
+            let _ = std::fs::remove_file(self.0.with_extension("sqlite-shm"));
+        }
+    }
+
+    fn chat(id: i64, title: &str) -> ChatSummary {
+        ChatSummary {
+            id,
+            kind: ChatKind::Private,
+            title: title.to_string(),
+            last_message_preview: String::new(),
+            last_message_ts: 0,
+            last_message_id: 0,
+            unread_count: 0,
+            pinned: false,
+            muted: false,
+            archived: false,
+            avatar_color: 0xFF00_0000,
+        }
+    }
+
+    fn message(chat_id: i64, id: i64, text: &str, sent_at: i64, outgoing: bool) -> Message {
+        Message {
+            id,
+            chat_id,
+            sender_id: Some(7),
+            sent_at,
+            text: text.to_string(),
+            outgoing,
+            status: MessageStatus::Sent,
+            reply_to: None,
+            media: None,
+        }
+    }
+
+    #[test]
+    fn opens_and_migrates() {
+        let db = TempDb::path();
+        let store = Store::open(&db.0).unwrap();
+        assert_eq!(store.schema_version(), 2);
+        assert!(store.quick_check().unwrap());
+    }
+
+    #[test]
+    fn dialogs_are_ordered_and_paginated() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(1, "one"), 100).unwrap();
+        store.upsert_chat(&chat(2, "two"), 100).unwrap();
+        store.upsert_chat(&chat(3, "three"), 100).unwrap();
+        store.set_pinned(2, true).unwrap();
+        let page = store.list_dialogs(false, 0, 2).unwrap();
+        assert_eq!(page.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2, 3]);
+        let next = store.list_dialogs(false, 2, 2).unwrap();
+        assert_eq!(next.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn incoming_messages_update_preview_and_unread_once() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        assert!(store
+            .record_incoming(&message(10, 1, "hello", 100, false), true)
+            .unwrap());
+        assert!(!store
+            .record_incoming(&message(10, 1, "hello", 100, false), true)
+            .unwrap());
+        let stored = store.chat(10).unwrap().unwrap();
+        assert_eq!(stored.last_message_preview, "hello");
+        assert_eq!(stored.last_message_ts, 100);
+        assert_eq!(stored.unread_count, 1);
+
+        assert!(store
+            .record_incoming(&message(10, 2, "older", 50, false), true)
+            .unwrap());
+        let stored = store.chat(10).unwrap().unwrap();
+        assert_eq!(stored.last_message_preview, "hello");
+        assert_eq!(stored.last_message_ts, 100);
+        assert_eq!(stored.unread_count, 2);
+    }
+
+    #[test]
+    fn message_pages_use_keyset_cursor() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        for id in 1..=5 {
+            store
+                .insert_message(&message(10, id, &format!("m{id}"), id, false))
+                .unwrap();
+        }
+        let first = store.load_messages(10, None, 2).unwrap();
+        assert_eq!(
+            first.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+            vec![5, 4]
+        );
+        assert_eq!(first.next_before_id, Some(4));
+        assert!(!first.reached_start);
+
+        let second = store.load_messages(10, first.next_before_id, 2).unwrap();
+        assert_eq!(
+            second.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+            vec![3, 2]
+        );
+        let last = store.load_messages(10, second.next_before_id, 2).unwrap();
+        assert_eq!(
+            last.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert!(last.reached_start);
+        assert_eq!(last.next_before_id, None);
+    }
+
+    #[test]
+    fn media_metadata_roundtrips_without_bytes() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut msg = message(10, 1, "photo", 100, false);
+        msg.media = Some(MediaRef {
+            id: "123".into(),
+            kind: MediaKind::Photo,
+            size_bytes: 4096,
+            mime_type: "image/jpeg".into(),
+        });
+        store.insert_message(&msg).unwrap();
+        let page = store.load_messages(10, None, 10).unwrap();
+        let stored = &page.messages[0];
+        assert_eq!(stored.media.as_ref().unwrap().id, "123");
+        assert_eq!(stored.media.as_ref().unwrap().size_bytes, 4096);
+    }
+
+    #[test]
+    fn deleting_chat_cascades_messages() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        store
+            .insert_message(&message(10, 1, "a", 1, false))
+            .unwrap();
+        assert_eq!(store.message_count(10).unwrap(), 1);
+        assert!(store.delete_chat(10).unwrap());
+        assert_eq!(store.message_count(10).unwrap(), 0);
+    }
+
+    #[test]
+    fn settings_and_plugin_storage_are_isolated() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.set_setting("ghost.hide_typing", "true", 1).unwrap();
+        assert_eq!(
+            store.get_setting("ghost.hide_typing").unwrap().as_deref(),
+            Some("true")
+        );
+        store.plugin_set("plugin.a", "token", "1").unwrap();
+        store.plugin_set("plugin.b", "token", "2").unwrap();
+        assert_eq!(
+            store.plugin_get("plugin.a", "token").unwrap().as_deref(),
+            Some("1")
+        );
+        assert_eq!(store.plugin_clear("plugin.a").unwrap(), 1);
+        assert_eq!(
+            store.plugin_get("plugin.b", "token").unwrap().as_deref(),
+            Some("2")
+        );
+    }
+
+    #[test]
+    fn same_second_messages_order_by_id() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        store
+            .insert_message(&message(10, 2, "newer", 100, false))
+            .unwrap();
+        store
+            .insert_message(&message(10, 1, "older", 100, false))
+            .unwrap();
+        let stored = store.chat(10).unwrap().unwrap();
+        assert_eq!(stored.last_message_preview, "newer");
+        assert_eq!(stored.last_message_id, 2);
+
+        store
+            .insert_message(&message(10, 3, "newest", 100, false))
+            .unwrap();
+        let stored = store.chat(10).unwrap().unwrap();
+        assert_eq!(stored.last_message_preview, "newest");
+        assert_eq!(stored.last_message_id, 3);
+    }
+
+    #[test]
+    fn v1_database_is_migrated_to_v2() {
+        let db = TempDb::path();
+        {
+            let store = Store::open(&db.0).unwrap();
+            store
+                .conn
+                .execute_batch(
+                    "ALTER TABLE chats DROP COLUMN last_message_id;
+                     PRAGMA user_version = 1;",
+                )
+                .unwrap();
+        }
+        let store = Store::open(&db.0).unwrap();
+        assert_eq!(store.schema_version(), 2);
+        assert!(store.quick_check().unwrap());
+    }
+
+    #[test]
+    fn data_survives_reopen() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "persisted"), 10).unwrap();
+            store.insert_message(&message(1, 5, "hi", 5, true)).unwrap();
+        }
+        {
+            let store = Store::open(&db.0).unwrap();
+            assert_eq!(store.count_dialogs().unwrap(), 1);
+            let page = store.load_messages(1, None, 10).unwrap();
+            assert_eq!(page.messages.len(), 1);
+        }
+    }
+
+    #[test]
+    fn stats_reflect_data() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(1, "a"), 0).unwrap();
+        store.insert_message(&message(1, 2, "x", 2, false)).unwrap();
+        let stats = store.stats().unwrap();
+        assert_eq!(stats.chats, 1);
+        assert_eq!(stats.messages, 1);
+        assert!(stats.database_bytes > 0);
+    }
+}

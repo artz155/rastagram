@@ -1,0 +1,15 @@
+[package]
+name = "ayu-plugins"
+description = "AyuRust plugin manifest, permission model, packaging and registry (transport-agnostic)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]

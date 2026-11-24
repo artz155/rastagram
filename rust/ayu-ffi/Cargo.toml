@@ -1,0 +1,21 @@
+[package]
+name = "ayu-ffi"
+description = "UniFFI facade exposing AyuRust core and storage to Kotlin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "ayu_ffi"
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[dependencies]
+ayu-core.workspace = true
+ayu-storage.workspace = true
+thiserror.workspace = true
+uniffi = { version = "0.32.2", features = ["cli"] }
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"

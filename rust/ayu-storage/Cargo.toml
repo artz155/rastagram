@@ -1,0 +1,15 @@
+[package]
+name = "ayu-storage"
+description = "SQLite persistence for AyuRust: dialogs, messages, settings, plugin storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ayu-core.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

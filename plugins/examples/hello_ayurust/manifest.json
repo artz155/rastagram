@@ -1,0 +1,18 @@
+{
+  "id": "hello_ayurust",
+  "name": "Hello AyuRust",
+  "version": "1.0.0",
+  "author": "AyuRust contributors",
+  "description": "Minimal example plugin: logs events and demonstrates explicit permissions.",
+  "runtime": "python",
+  "entry_point": "python/main.py",
+  "api_version": 1,
+  "permissions": ["messages.read", "ui"],
+  "dependencies": [],
+  "compatibility": {
+    "min_ayu_version": "0.1.0"
+  },
+  "icon": null,
+  "categories": ["tools"],
+  "python_requirements": []
+}

@@ -1,0 +1,105 @@
+//! Forward-only schema migrations.
+//!
+//! Every migration is applied inside one transaction together with the
+//! `user_version` bump. A failed migration leaves the database at the previous
+//! version, so the next start retries instead of running against a half-applied
+//! schema.
+
+use rusqlite::Connection;
+
+use crate::error::StorageResult;
+
+pub const SCHEMA_VERSION: i64 = 2;
+
+const MIGRATION_1: &str = r#"
+CREATE TABLE IF NOT EXISTS chats (
+    id                   INTEGER PRIMARY KEY,
+    kind                 TEXT    NOT NULL,
+    title                TEXT    NOT NULL DEFAULT '',
+    last_message_preview TEXT    NOT NULL DEFAULT '',
+    last_message_ts      INTEGER NOT NULL DEFAULT 0,
+    unread_count         INTEGER NOT NULL DEFAULT 0,
+    pinned               INTEGER NOT NULL DEFAULT 0,
+    muted                INTEGER NOT NULL DEFAULT 0,
+    archived             INTEGER NOT NULL DEFAULT 0,
+    avatar_color         INTEGER NOT NULL DEFAULT 0,
+    updated_at           INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_chats_dialog_order
+    ON chats (archived, pinned DESC, last_message_ts DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS messages (
+    chat_id     INTEGER NOT NULL REFERENCES chats (id) ON DELETE CASCADE,
+    id          INTEGER NOT NULL,
+    sender_id   INTEGER,
+    sent_at     INTEGER NOT NULL,
+    text        TEXT    NOT NULL DEFAULT '',
+    outgoing    INTEGER NOT NULL DEFAULT 0,
+    status      TEXT    NOT NULL DEFAULT 'sent',
+    reply_to    INTEGER,
+    media_id    TEXT,
+    media_kind  TEXT,
+    media_size  INTEGER,
+    media_mime  TEXT,
+    PRIMARY KEY (chat_id, id)
+) WITHOUT ROWID;
+
+-- Keyset pagination for one chat: (chat_id, id DESC) is served by the primary
+-- key scanned backwards, but the explicit index keeps plans stable.
+CREATE INDEX IF NOT EXISTS idx_messages_chat_id_desc
+    ON messages (chat_id, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_messages_media
+    ON messages (media_id) WHERE media_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS plugin_kv (
+    plugin_id TEXT NOT NULL,
+    key       TEXT NOT NULL,
+    value     TEXT NOT NULL,
+    PRIMARY KEY (plugin_id, key)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS accounts (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER,
+    dc_id      INTEGER NOT NULL DEFAULT 0,
+    phone      TEXT,
+    authorized INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
+pub fn migrate(conn: &mut Connection) -> StorageResult<i64> {
+    let mut version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(crate::StorageError::InvalidData(format!(
+            "database schema {version} is newer than supported {SCHEMA_VERSION}"
+        )));
+    }
+    if version < 1 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_1)?;
+        tx.pragma_update(None, "user_version", 1)?;
+        tx.commit()?;
+        version = 1;
+    }
+    if version < 2 {
+        // Needed to order same-second messages by server id instead of
+        // overwriting the dialog preview with an older backfilled message.
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE chats ADD COLUMN last_message_id INTEGER NOT NULL DEFAULT 0;",
+        )?;
+        tx.pragma_update(None, "user_version", 2)?;
+        tx.commit()?;
+        version = 2;
+    }
+    Ok(version)
+}

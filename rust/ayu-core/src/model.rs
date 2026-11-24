@@ -1,0 +1,236 @@
+﻿//! Plain data structures shared by storage, sync and the UI layer.
+//!
+//! The types deliberately avoid Telegram-specific wire formats: the MTProto
+//! adapter translates wire entities into these structures. That keeps the
+//! storage schema and the UI stable while the network layer evolves.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatKind {
+    Private,
+    Group,
+    Channel,
+    SavedMessages,
+    Secret,
+}
+
+impl ChatKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ChatKind::Private => "private",
+            ChatKind::Group => "group",
+            ChatKind::Channel => "channel",
+            ChatKind::SavedMessages => "saved",
+            ChatKind::Secret => "secret",
+        }
+    }
+
+    pub fn from_code(value: &str) -> Option<Self> {
+        match value {
+            "private" => Some(ChatKind::Private),
+            "group" => Some(ChatKind::Group),
+            "channel" => Some(ChatKind::Channel),
+            "saved" => Some(ChatKind::SavedMessages),
+            "secret" => Some(ChatKind::Secret),
+            _ => None,
+        }
+    }
+}
+
+/// A dialog row as rendered by the chat list. `last_message_preview` and
+/// `last_message_ts` are denormalised by storage so the list can be built with a
+/// single indexed query and never touches the message table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSummary {
+    pub id: i64,
+    pub kind: ChatKind,
+    pub title: String,
+    pub last_message_preview: String,
+    /// Unix seconds of the last activity; `0` when the chat has no messages.
+    pub last_message_ts: i64,
+    /// Server id of the message that produced the preview. Together with
+    /// `last_message_ts` it defines "newer" without depending on wall-clock
+    /// granularity (two messages can share a second).
+    pub last_message_id: i64,
+    pub unread_count: u32,
+    pub pinned: bool,
+    pub muted: bool,
+    pub archived: bool,
+    /// ARGB colour derived from the chat id; computed once by the UI layer and
+    /// persisted so list scrolling allocates nothing extra.
+    pub avatar_color: u32,
+}
+
+impl ChatSummary {
+    pub fn display_title(&self) -> &str {
+        if self.title.is_empty() {
+            "(untitled)"
+        } else {
+            &self.title
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageStatus {
+    Sending,
+    Sent,
+    Read,
+    Failed,
+}
+
+impl MessageStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MessageStatus::Sending => "sending",
+            MessageStatus::Sent => "sent",
+            MessageStatus::Read => "read",
+            MessageStatus::Failed => "failed",
+        }
+    }
+
+    pub fn from_code(value: &str) -> Option<Self> {
+        match value {
+            "sending" => Some(MessageStatus::Sending),
+            "sent" => Some(MessageStatus::Sent),
+            "read" => Some(MessageStatus::Read),
+            "failed" => Some(MessageStatus::Failed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Photo,
+    Video,
+    Animation,
+    Voice,
+    Audio,
+    Document,
+    Sticker,
+}
+
+impl MediaKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MediaKind::Photo => "photo",
+            MediaKind::Video => "video",
+            MediaKind::Animation => "animation",
+            MediaKind::Voice => "voice",
+            MediaKind::Audio => "audio",
+            MediaKind::Document => "document",
+            MediaKind::Sticker => "sticker",
+        }
+    }
+
+    pub fn from_code(value: &str) -> Option<Self> {
+        match value {
+            "photo" => Some(MediaKind::Photo),
+            "video" => Some(MediaKind::Video),
+            "animation" => Some(MediaKind::Animation),
+            "voice" => Some(MediaKind::Voice),
+            "audio" => Some(MediaKind::Audio),
+            "document" => Some(MediaKind::Document),
+            "sticker" => Some(MediaKind::Sticker),
+            _ => None,
+        }
+    }
+}
+
+/// Metadata of a downloadable media object. Bytes live in the media cache and
+/// are never loaded with the message row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaRef {
+    pub id: String,
+    pub kind: MediaKind,
+    pub size_bytes: u64,
+    pub mime_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: i64,
+    pub chat_id: i64,
+    pub sender_id: Option<i64>,
+    /// Unix seconds, server time.
+    pub sent_at: i64,
+    pub text: String,
+    pub outgoing: bool,
+    pub status: MessageStatus,
+    pub reply_to: Option<i64>,
+    pub media: Option<MediaRef>,
+}
+
+/// One page of history, ordered newest first (`messages[0]` is the newest).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessagePage {
+    pub messages: Vec<Message>,
+    /// Id to pass as `before_id` for the next older page; `None` at the end of
+    /// locally cached history.
+    pub next_before_id: Option<i64>,
+    pub reached_start: bool,
+}
+
+impl MessagePage {
+    pub fn empty() -> Self {
+        Self {
+            messages: Vec::new(),
+            next_before_id: None,
+            reached_start: true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kind_roundtrip_is_total() {
+        for kind in [
+            ChatKind::Private,
+            ChatKind::Group,
+            ChatKind::Channel,
+            ChatKind::SavedMessages,
+            ChatKind::Secret,
+        ] {
+            assert_eq!(ChatKind::from_code(kind.as_str()), Some(kind));
+        }
+        assert_eq!(ChatKind::from_code("nope"), None);
+    }
+
+    #[test]
+    fn message_status_roundtrip() {
+        for status in [
+            MessageStatus::Sending,
+            MessageStatus::Sent,
+            MessageStatus::Read,
+            MessageStatus::Failed,
+        ] {
+            assert_eq!(MessageStatus::from_code(status.as_str()), Some(status));
+        }
+    }
+
+    #[test]
+    fn empty_title_is_readable() {
+        let chat = ChatSummary {
+            id: 1,
+            kind: ChatKind::Private,
+            title: String::new(),
+            last_message_preview: String::new(),
+            last_message_ts: 0,
+            last_message_id: 0,
+            unread_count: 0,
+            pinned: false,
+            muted: false,
+            archived: false,
+            avatar_color: 0xFF54_9BE8,
+        };
+        assert_eq!(chat.display_title(), "(untitled)");
+    }
+}

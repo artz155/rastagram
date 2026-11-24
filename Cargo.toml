@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "rust/ayu-core",
+    "rust/ayu-storage",
+    "rust/ayu-ffi",
+    "rust/ayu-plugins",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.82"
+
+[workspace.dependencies]
+ayu-core = { path = "rust/ayu-core" }
+ayu-storage = { path = "rust/ayu-storage" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.140"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+thiserror = "2.0.17"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[profile.bench]
+inherits = "release"
