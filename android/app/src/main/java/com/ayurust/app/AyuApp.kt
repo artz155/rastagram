@@ -167,6 +167,7 @@ fun AyuApp(container: AppContainer) {
                 onLoadOlder = viewModel::loadOlder,
                 onRetry = viewModel::retry,
                 onSend = viewModel::send,
+                onDraftChange = viewModel::updateDraft,
                 onRefresh = viewModel::refreshLocal,
             )
         }

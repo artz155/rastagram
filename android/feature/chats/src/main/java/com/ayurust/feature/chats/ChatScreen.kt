@@ -55,6 +55,7 @@ fun ChatScreen(
     onLoadOlder: () -> Unit,
     onRetry: () -> Unit,
     onSend: (String) -> Unit,
+    onDraftChange: (String) -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -182,6 +183,8 @@ fun ChatScreen(
             Composer(
                 sending = state.sending,
                 error = state.sendError,
+                draft = state.draft,
+                onDraftChange = onDraftChange,
                 onSend = onSend,
             )
         }
@@ -192,11 +195,10 @@ fun ChatScreen(
 private fun Composer(
     sending: Boolean,
     error: String?,
+    draft: String,
+    onDraftChange: (String) -> Unit,
     onSend: (String) -> Unit,
 ) {
-    var text by androidx.compose.runtime.saveable.rememberSaveable {
-        androidx.compose.runtime.mutableStateOf("")
-    }
     Surface(tonalElevation = 3.dp) {
         Column {
             error?.let {
@@ -212,8 +214,8 @@ private fun Composer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 androidx.compose.material3.OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
+                    value = draft,
+                    onValueChange = onDraftChange,
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("Message") },
                     maxLines = 5,
@@ -222,13 +224,12 @@ private fun Composer(
                 Spacer(Modifier.padding(horizontal = 4.dp))
                 androidx.compose.material3.Button(
                     onClick = {
-                        val body = text.trim()
+                        val body = draft.trim()
                         if (body.isNotEmpty()) {
-                            text = ""
                             onSend(body)
                         }
                     },
-                    enabled = !sending && text.isNotBlank(),
+                    enabled = !sending && draft.isNotBlank(),
                 ) {
                     Text(if (sending) "Sending" else "Send")
                 }

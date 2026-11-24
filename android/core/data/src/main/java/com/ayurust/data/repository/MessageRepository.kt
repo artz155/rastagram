@@ -25,4 +25,14 @@ class MessageRepository(
         val bridge = provider.bridge ?: return 0
         return withContext(dispatcher) { bridge.messageCount(chatId) }
     }
+
+    suspend fun draft(chatId: Long): String? {
+        val bridge = provider.bridge ?: return null
+        return withContext(dispatcher) { bridge.draft(chatId) }
+    }
+
+    suspend fun setDraft(chatId: Long, text: String) {
+        val bridge = provider.bridge ?: return
+        withContext(dispatcher) { bridge.setDraft(chatId, text) }
+    }
 }

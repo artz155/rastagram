@@ -8,6 +8,8 @@ import com.ayurust.data.model.MessageStatus
 import com.ayurust.data.repository.MessageRepository
 import com.ayurust.data.repository.TelegramRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +28,7 @@ data class ChatUiState(
     val sending: Boolean = false,
     val error: String? = null,
     val sendError: String? = null,
+    val draft: String = "",
 )
 
 /**
@@ -51,8 +54,16 @@ class ChatViewModel(
     private var nextBeforeId: Long? = null
     private var loadingOlder = false
     private var initialLoaded = false
+    private var draftJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            repository.draft(chatId)?.let { draft ->
+                _state.update { current ->
+                    if (current.draft.isEmpty()) current.copy(draft = draft) else current
+                }
+            }
+        }
         viewModelScope.launch {
             // Pull the latest server page before the first local read, so a
             // freshly synced dialog has more than its last message. Offline
@@ -66,7 +77,11 @@ class ChatViewModel(
 
     fun loadInitial(remoteExhausted: Boolean = _state.value.remoteExhausted) {
         initialLoaded = false
-        _state.value = ChatUiState(loading = true, remoteExhausted = remoteExhausted)
+        _state.value = ChatUiState(
+            loading = true,
+            remoteExhausted = remoteExhausted,
+            draft = _state.value.draft,
+        )
         viewModelScope.launch {
             try {
                 val page = repository.loadPage(chatId, null, pageSize)
@@ -77,6 +92,7 @@ class ChatViewModel(
                     loading = false,
                     reachedStart = page.reachedStart,
                     remoteExhausted = remoteExhausted,
+                    draft = _state.value.draft,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -97,9 +113,19 @@ class ChatViewModel(
         }
     }
 
+    fun updateDraft(text: String) {
+        _state.update { it.copy(draft = text) }
+        draftJob?.cancel()
+        draftJob = viewModelScope.launch {
+            delay(250)
+            repository.setDraft(chatId, text)
+        }
+    }
+
     fun send(text: String) {
         val body = text.trim()
         if (body.isEmpty() || _state.value.sending) return
+        draftJob?.cancel()
         val temporaryId = -System.currentTimeMillis()
         val optimistic = Message(
             id = temporaryId,
@@ -117,7 +143,11 @@ class ChatViewModel(
                 messages = (listOf(optimistic) + it.messages).take(maxInMemory),
                 sending = true,
                 sendError = null,
+                draft = "",
             )
+        }
+        viewModelScope.launch {
+            repository.setDraft(chatId, "")
         }
         viewModelScope.launch {
             try {

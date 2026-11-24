@@ -38,7 +38,8 @@ Only current, actionable work. Completed items are removed rather than archived.
 ## P2 — Product surface
 
 - [ ] Notifications pipeline with per-chat settings and Doze-safe delivery.
-- [ ] Folders/archive UI, drafts, read state, reactions, pins, forwarding.
+- [x] Per-chat drafts persisted locally and restored in the composer.
+- [ ] Folders/archive UI, read state, reactions, pins, forwarding.
 - [ ] Media pipeline (thumbnails, lazy download queue, disk quota).
 - [ ] Theme parity, tablet/landscape layouts, keyboard insets polish.
 - [ ] Settings sync between devices (optional, versioned).

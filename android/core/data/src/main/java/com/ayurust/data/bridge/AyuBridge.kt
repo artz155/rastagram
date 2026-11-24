@@ -83,4 +83,7 @@ interface AyuBridge {
     suspend fun setPluginGrant(id: String, permission: String, granted: Boolean): PluginInfo
     suspend fun uninstallPlugin(id: String)
     suspend fun pluginRun(id: String, eventJson: String): String
+
+    suspend fun draft(chatId: Long): String?
+    suspend fun setDraft(chatId: Long, text: String)
 }

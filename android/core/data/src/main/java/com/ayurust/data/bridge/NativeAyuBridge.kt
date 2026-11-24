@@ -304,6 +304,14 @@ class NativeAyuBridge private constructor(
         core.pluginRun(id, eventJson)
     }
 
+    override suspend fun draft(chatId: Long): String? = call {
+        core.draft(chatId)
+    }
+
+    override suspend fun setDraft(chatId: Long, text: String): Unit = call {
+        core.setDraft(chatId, text)
+    }
+
     private suspend fun <T> call(block: () -> T): T = withContext(dispatcher) { block() }
 
     companion object {

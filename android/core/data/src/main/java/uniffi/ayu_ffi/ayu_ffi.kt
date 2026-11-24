@@ -683,6 +683,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_delete_message(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_draft(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_get_setting(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_ghost_audit(
@@ -732,6 +734,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_quick_check(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_record_incoming(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_set_draft(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_set_pinned(
     ): Int
@@ -807,6 +811,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_delete_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_ayu_ffi_fn_method_ayucore_draft(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_get_setting(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_ghost_audit(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -857,6 +863,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_record_incoming(`ptr`: Long,`message`: RustBuffer.ByValue,`incrementUnread`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_ayu_ffi_fn_method_ayucore_set_draft(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_set_pinned(`ptr`: Long,`chatId`: Long,`pinned`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_set_setting(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`nowUnixMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1026,6 +1034,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_delete_message() and 0xFFFF) != 41989) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_draft() and 0xFFFF) != 20482) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_get_setting() and 0xFFFF) != 9230) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1099,6 +1110,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_record_incoming() and 0xFFFF) != 6880) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_set_draft() and 0xFFFF) != 59995) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_set_pinned() and 0xFFFF) != 17170) {
@@ -1624,6 +1638,11 @@ public interface AyuCoreInterface {
     
     fun `deleteMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long): kotlin.Boolean
     
+    /**
+     * Per-chat composer draft. Stored locally only; empty text clears it.
+     */
+    fun `draft`(`chatId`: kotlin.Long): kotlin.String?
+    
     fun `getSetting`(`key`: kotlin.String): kotlin.String?
     
     fun `ghostAudit`(`limit`: kotlin.UInt): List<FfiGhostAuditEntry>
@@ -1697,6 +1716,8 @@ public interface AyuCoreInterface {
     fun `quickCheck`(): kotlin.Boolean
     
     fun `recordIncoming`(`message`: FfiMessage, `incrementUnread`: kotlin.Boolean): kotlin.Boolean
+    
+    fun `setDraft`(`chatId`: kotlin.Long, `text`: kotlin.String)
     
     fun `setPinned`(`chatId`: kotlin.Long, `pinned`: kotlin.Boolean): kotlin.Boolean
     
@@ -1926,6 +1947,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         
         FfiConverterLong.lower(`chatId`),
         FfiConverterLong.lower(`messageId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Per-chat composer draft. Stored locally only; empty text clears it.
+     */
+    @Throws(AyuException::class)override fun `draft`(`chatId`: kotlin.Long): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_draft(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),_status)
 }
     }
     )
@@ -2322,6 +2361,21 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
+
+    
+    @Throws(AyuException::class)override fun `setDraft`(`chatId`: kotlin.Long, `text`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_set_draft(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterString.lower(`text`),_status)
+}
+    }
+    
     
 
     

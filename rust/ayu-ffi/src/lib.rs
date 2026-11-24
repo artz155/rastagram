@@ -1025,15 +1025,28 @@ impl AyuCore {
         let requested = PermissionSet::parse_all(grants.iter().map(String::as_str))?;
         let id = package.manifest.id.clone();
         let mut state = self.lock();
-        state.plugins.install(
-            package.manifest,
+        if state.plugins.get(&id).is_some() {
+            state.plugins.update(package.manifest)?;
             if approved {
-                TrustLevel::Approved
-            } else {
-                TrustLevel::Untrusted
-            },
-            requested,
-        )?;
+                state.plugins.set_trust(&id, TrustLevel::Approved)?;
+            }
+            for permission in requested.iter() {
+                if state.plugins.grant(&id, permission).is_err() {
+                    // High-risk grants are refused for untrusted updates; the
+                    // existing narrowed grants remain valid.
+                }
+            }
+        } else {
+            state.plugins.install(
+                package.manifest,
+                if approved {
+                    TrustLevel::Approved
+                } else {
+                    TrustLevel::Untrusted
+                },
+                requested,
+            )?;
+        }
         state.plugins.set_package_path(&id, path)?;
         persist_plugins(&mut state)?;
         state
@@ -1144,6 +1157,23 @@ impl AyuCore {
     }
 
     // ------------------------------------------------------------- settings
+
+    /// Per-chat composer draft. Stored locally only; empty text clears it.
+    pub fn draft(&self, chat_id: i64) -> AyuResult<Option<String>> {
+        Ok(self
+            .lock()
+            .store
+            .get_setting(&format!("draft.{chat_id}"))?
+            .filter(|value| !value.trim().is_empty()))
+    }
+
+    pub fn set_draft(&self, chat_id: i64, text: String) -> AyuResult<()> {
+        let mut state = self.lock();
+        state
+            .store
+            .set_setting(&format!("draft.{chat_id}"), text.trim_end(), now_unix_ms())?;
+        Ok(())
+    }
 
     pub fn get_setting(&self, key: String) -> AyuResult<Option<String>> {
         Ok(self.lock().store.get_setting(&key)?)

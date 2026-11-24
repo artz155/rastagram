@@ -76,6 +76,10 @@ class AyuCoreIntegrationTest {
         assertEquals("Alice", dialogs.single().title)
         assertEquals(42L, core.chat(42)?.id)
         assertTrue(core.quickCheck())
+        core.setDraft(42, "half-written")
+        assertEquals("half-written", core.draft(42))
+        core.setDraft(42, "")
+        assertEquals(null, core.draft(42))
     }
 
     @Test
@@ -156,6 +160,15 @@ class AyuCoreIntegrationTest {
         )
         assertEquals(2, installed.granted.size)
         assertTrue(!installed.enabled)
+
+        // Re-importing the same id updates in place instead of failing.
+        val updated = active.pluginInstall(
+            packageFile.absolutePath,
+            approved = true,
+            grants = listOf("messages.read", "network"),
+        )
+        assertEquals("demo_plugin", updated.id)
+        assertEquals("approved", updated.trust)
 
         active.pluginSetEnabled("demo_plugin", true)
         assertEquals("{}", active.pluginRun("demo_plugin", "{}"))

@@ -223,6 +223,17 @@ impl PluginRegistry {
         let plugin = self.plugins.get_mut(&manifest.id).expect("checked above");
         plugin.manifest = manifest;
         plugin.granted = granted;
+        plugin.crash_count = 0;
+        plugin.last_failure = None;
+        Ok(())
+    }
+
+    pub fn set_trust(&mut self, id: &str, trust: TrustLevel) -> PluginResult<()> {
+        let plugin = self
+            .plugins
+            .get_mut(id)
+            .ok_or_else(|| PluginError::NotInstalled(id.to_string()))?;
+        plugin.trust = trust;
         Ok(())
     }
 
