@@ -73,6 +73,9 @@ class ChatRepositoryTest {
         override suspend fun deletedMessages(limit: Int) = emptyList<com.ayurust.data.model.DeletedMessage>()
         override suspend fun messageEdits(chatId: Long, messageId: Long) =
             emptyList<com.ayurust.data.model.MessageEdit>()
+        override suspend fun getSetting(key: String): String? = null
+        override suspend fun setSetting(key: String, value: String, nowUnixMs: Long) = Unit
+
         override suspend fun stats(): CoreStats = CoreStats(1, 0, 0, 0, 0)
         override suspend fun quickCheck(): Boolean = true
         override suspend fun maintenance() = Unit

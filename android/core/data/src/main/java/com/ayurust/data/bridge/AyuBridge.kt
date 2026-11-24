@@ -50,6 +50,9 @@ interface AyuBridge {
     suspend fun deletedMessages(limit: Int = 200): List<com.ayurust.data.model.DeletedMessage>
     suspend fun messageEdits(chatId: Long, messageId: Long): List<com.ayurust.data.model.MessageEdit>
 
+    suspend fun getSetting(key: String): String?
+    suspend fun setSetting(key: String, value: String, nowUnixMs: Long)
+
     suspend fun stats(): CoreStats
     suspend fun quickCheck(): Boolean
     suspend fun maintenance()

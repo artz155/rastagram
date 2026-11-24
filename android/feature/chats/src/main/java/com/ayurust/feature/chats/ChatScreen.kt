@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -121,6 +123,7 @@ fun ChatScreen(
     onDeleteSelected: () -> Unit = {},
     onForwardSelected: (Long) -> Unit = {},
     selectedText: () -> String = { "" },
+    onRevealFiltered: (Message) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
@@ -290,38 +293,48 @@ fun ChatScreen(
                                 val older = state.messages.getOrNull(index + 1)
                                 val showSeparator = older == null ||
                                     dayKey(older.sentAt, zone) != dayKey(message.sentAt, zone)
+                                val filtered = message.id !in state.revealedFiltered &&
+                                    message.text.isNotBlank() &&
+                                    state.filterRegexes.any { it.containsMatchIn(message.text) }
                                 Column(Modifier.fillMaxWidth()) {
                                     if (showSeparator) {
                                         DaySeparator(formatDaySeparator(message.sentAt))
                                     }
-                                    MessageBubble(
-                                        message = message,
-                                        repliedTo = message.replyTo?.let { id ->
-                                            state.messages.firstOrNull { it.id == id }
-                                        },
-                                        thumbnailPath = state.thumbnails[message.id],
-                                        onTap = {
-                                            if (state.selectedIds.isNotEmpty()) {
-                                                onToggleSelected(message)
-                                            } else {
-                                                when (message.media?.kind) {
-                                                    MediaKind.STICKER, null -> Unit
-                                                    else -> onDownload(message)
+                                    if (filtered) {
+                                        FilteredMessageRow(
+                                            message = message,
+                                            onReveal = { onRevealFiltered(message) },
+                                        )
+                                    } else {
+                                        MessageBubble(
+                                            message = message,
+                                            repliedTo = message.replyTo?.let { id ->
+                                                state.messages.firstOrNull { it.id == id }
+                                            },
+                                            thumbnailPath = state.thumbnails[message.id],
+                                            onTap = {
+                                                if (state.selectedIds.isNotEmpty()) {
+                                                    onToggleSelected(message)
+                                                } else {
+                                                    when (message.media?.kind) {
+                                                        MediaKind.STICKER, null -> Unit
+                                                        else -> onDownload(message)
+                                                    }
                                                 }
-                                            }
-                                        },
-                                        onLongPress = {
-                                            if (state.selectedIds.isNotEmpty()) {
-                                                onToggleSelected(message)
-                                            } else {
-                                                actionTarget = message
-                                            }
-                                        },
-                                        selected = message.id in state.selectedIds,
-                                        onReaction = onReaction,
-                                        voicePlayback = state.voicePlayback,
-                                        onVoiceToggle = onToggleVoice,
-                                    )
+                                            },
+                                            onLongPress = {
+                                                if (state.selectedIds.isNotEmpty()) {
+                                                    onToggleSelected(message)
+                                                } else {
+                                                    actionTarget = message
+                                                }
+                                            },
+                                            selected = message.id in state.selectedIds,
+                                            onReaction = onReaction,
+                                            voicePlayback = state.voicePlayback,
+                                            onVoiceToggle = onToggleVoice,
+                                        )
+                                    }
                                 }
                             }
                             if (state.loadingOlder) {
@@ -600,6 +613,30 @@ fun ChatScreen(
                 TextButton(onClick = { forwardTarget = null }) { Text("Cancel") }
             },
         )
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun FilteredMessageRow(message: Message, onReveal: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = if (message.outgoing) Arrangement.End else Arrangement.Start,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier
+                .widthIn(max = 280.dp)
+                .combinedClickable(onClick = onReveal, onLongClick = onReveal),
+        ) {
+            Text(
+                text = "Filtered message · tap to show",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
     }
 }
 

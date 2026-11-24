@@ -57,4 +57,17 @@ class MessageRepository(
         val bridge = provider.bridge ?: return emptyList()
         return withContext(dispatcher) { bridge.deletedMessages(limit) }
     }
+
+    /** Newline-separated regex filters (AyuGram-style message filters). */
+    suspend fun filters(): String? {
+        val bridge = provider.bridge ?: return null
+        return withContext(dispatcher) { bridge.getSetting("filters.regex") }
+    }
+
+    suspend fun saveFilters(text: String) {
+        val bridge = provider.bridge ?: return
+        withContext(dispatcher) {
+            bridge.setSetting("filters.regex", text, System.currentTimeMillis())
+        }
+    }
 }

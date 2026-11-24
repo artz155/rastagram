@@ -67,6 +67,8 @@ fun SettingsScreen(
     var lifecycle by remember { mutableStateOf<CoreLifecycleState?>(null) }
     var checkResult by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var filtersOpen by remember { mutableStateOf(false) }
+    var filtersText by remember { mutableStateOf("") }
 
     LaunchedEffect(bridgeStatus) {
         val bridge = container.bridgeProvider.bridge ?: return@LaunchedEffect
@@ -243,6 +245,19 @@ fun SettingsScreen(
                     onClick = onOpenDeleted,
                 )
             }
+            item(key = "filters") {
+                SettingAction(
+                    title = "Message filters",
+                    description = "One regular expression per line. Matching messages are collapsed " +
+                        "in the chat and can be revealed with a tap.",
+                    onClick = {
+                        scope.launch {
+                            filtersText = container.messageRepository.filters().orEmpty()
+                            filtersOpen = true
+                        }
+                    },
+                )
+            }
 
             item(key = "diag-header") {
                 Spacer(Modifier.height(8.dp))
@@ -353,6 +368,46 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (filtersOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { filtersOpen = false },
+            title = { Text("Message filters") },
+            text = {
+                Column {
+                    Text(
+                        "One regular expression per line. Lines starting with # are ignored.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = filtersText,
+                        onValueChange = { filtersText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 5,
+                        maxLines = 10,
+                        placeholder = { Text("(?i)giveaway\n# comments are ignored") },
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        scope.launch {
+                            container.messageRepository.saveFilters(filtersText)
+                            filtersOpen = false
+                        }
+                    },
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { filtersOpen = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

@@ -164,6 +164,12 @@ class NativeAyuBridge private constructor(
         }
     }
 
+    override suspend fun getSetting(key: String): String? = call { core.getSetting(key) }
+
+    override suspend fun setSetting(key: String, value: String, nowUnixMs: Long): Unit = call {
+        core.setSetting(key, value, nowUnixMs)
+    }
+
     override suspend fun stats(): CoreStats = call {
         val stats = core.stats()
         CoreStats(

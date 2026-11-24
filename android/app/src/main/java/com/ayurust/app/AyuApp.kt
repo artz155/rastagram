@@ -311,6 +311,7 @@ fun AyuApp(
                     onDeleteSelected = viewModel::deleteSelected,
                     onForwardSelected = viewModel::forwardSelected,
                     selectedText = viewModel::selectedText,
+                    onRevealFiltered = viewModel::revealFiltered,
                 )
             }
         }

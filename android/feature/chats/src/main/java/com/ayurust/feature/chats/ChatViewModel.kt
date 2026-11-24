@@ -97,6 +97,10 @@ data class ChatUiState(
     val editHistoryMessageId: Long? = null,
     /** Multi-select mode; empty means normal browsing. */
     val selectedIds: Set<Long> = emptySet(),
+    /** Regex filters from settings; matching messages are collapsed. */
+    val filterRegexes: List<Regex> = emptyList(),
+    /** Filtered messages the user chose to reveal in this session. */
+    val revealedFiltered: Set<Long> = emptySet(),
 )
 
 /**
@@ -144,6 +148,9 @@ class ChatViewModel(
     )
 
     init {
+        viewModelScope.launch {
+            loadFilters()
+        }
         viewModelScope.launch {
             repository.draft(chatId)?.let { draft ->
                 _state.update { current ->
@@ -731,6 +738,22 @@ class ChatViewModel(
                 _state.update { it.copy(error = error.message ?: "voice message failed") }
             }
         }
+    }
+
+    private suspend fun loadFilters() {
+        val raw = repository.filters() ?: return
+        val regexes = raw.lineSequence()
+            .map(String::trim)
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { pattern ->
+                runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
+            }
+            .toList()
+        _state.update { it.copy(filterRegexes = regexes) }
+    }
+
+    fun revealFiltered(message: Message) {
+        _state.update { it.copy(revealedFiltered = it.revealedFiltered + message.id) }
     }
 
     fun startSelection(message: Message) {
