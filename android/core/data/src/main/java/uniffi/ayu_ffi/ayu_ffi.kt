@@ -3298,6 +3298,11 @@ data class FfiChat (
     var `archived`: kotlin.Boolean
     , 
     var `avatarColor`: kotlin.UInt
+    , 
+    /**
+     * Dialog folder ids that contain this chat.
+     */
+    var `folderIds`: List<kotlin.Long>
     
 ){
     
@@ -3325,6 +3330,7 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterSequenceLong.read(buf),
         )
     }
 
@@ -3339,7 +3345,8 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
             FfiConverterBoolean.allocationSize(value.`pinned`) +
             FfiConverterBoolean.allocationSize(value.`muted`) +
             FfiConverterBoolean.allocationSize(value.`archived`) +
-            FfiConverterUInt.allocationSize(value.`avatarColor`)
+            FfiConverterUInt.allocationSize(value.`avatarColor`) +
+            FfiConverterSequenceLong.allocationSize(value.`folderIds`)
     )
 
     override fun write(value: FfiChat, buf: ByteBuffer) {
@@ -3354,6 +3361,7 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
             FfiConverterBoolean.write(value.`muted`, buf)
             FfiConverterBoolean.write(value.`archived`, buf)
             FfiConverterUInt.write(value.`avatarColor`, buf)
+            FfiConverterSequenceLong.write(value.`folderIds`, buf)
     }
 }
 

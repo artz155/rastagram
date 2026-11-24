@@ -17,6 +17,8 @@ data class Chat(
     val muted: Boolean,
     val archived: Boolean,
     val avatarColor: Int,
+    /** Dialog folders containing this chat (server membership). */
+    val folderIds: List<Long> = emptyList(),
 ) {
     val displayTitle: String get() = title.ifBlank { "(untitled)" }
 }

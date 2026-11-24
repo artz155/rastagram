@@ -53,18 +53,10 @@ class ChatRepository(
         _state.update { it.copy(loading = true, error = null) }
         try {
             val archived = _state.value.archived
-            val folderId = _state.value.folderId
+            // Always load the unfiltered list: folder pages are rendered from
+            // one in-memory list so horizontal paging never waits for a query.
             val page = withContext(dispatcher) {
-                if (folderId == null) {
-                    bridge.listDialogs(archived = archived, offset = 0, limit = pageSize)
-                } else {
-                    bridge.listDialogsInFolder(
-                        folderId = folderId,
-                        archived = archived,
-                        offset = 0,
-                        limit = pageSize,
-                    )
-                }
+                bridge.listDialogs(archived = archived, offset = 0, limit = pageSize)
             }
             val folders = withContext(dispatcher) { bridge.folders() }
             offset = page.size
@@ -92,12 +84,7 @@ class ChatRepository(
         _state.update { it.copy(loadingMore = true) }
         try {
             val page = withContext(dispatcher) {
-                val folderId = current.folderId
-                if (folderId == null) {
-                    bridge.listDialogs(current.archived, offset, pageSize)
-                } else {
-                    bridge.listDialogsInFolder(folderId, current.archived, offset, pageSize)
-                }
+                bridge.listDialogs(current.archived, offset, pageSize)
             }
             offset += page.size
             _state.update {
@@ -139,25 +126,13 @@ class ChatRepository(
     }
 
     /**
-     * Switches the folder tab. `null` restores the unfiltered list. The list is
-     * cleared immediately so stale chats from the previous folder never flash.
+     * Selects the folder tab. The list itself is not reloaded: the chat list
+     * renders one unfiltered list and filters per page, so swiping between
+     * folders is instant.
      */
     suspend fun selectFolder(folderId: Long?) {
-        val changed = mutex.withLock {
-            if (_state.value.folderId == folderId) return@withLock false
-            offset = 0
-            _state.update {
-                it.copy(
-                    folderId = folderId,
-                    chats = emptyList(),
-                    loading = true,
-                    endReached = false,
-                    error = null,
-                )
-            }
-            true
-        }
-        if (changed) refresh()
+        if (_state.value.folderId == folderId) return
+        _state.update { it.copy(folderId = folderId) }
     }
 
     suspend fun markRead(chatId: Long) {

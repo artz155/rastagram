@@ -478,6 +478,7 @@ private fun FfiChat.toDomain(): Chat = Chat(
     muted = muted,
     archived = archived,
     avatarColor = avatarColor.toInt(),
+    folderIds = folderIds,
 )
 
 private fun Chat.toFfi(): FfiChat = FfiChat(
@@ -498,6 +499,7 @@ private fun Chat.toFfi(): FfiChat = FfiChat(
     muted = muted,
     archived = archived,
     avatarColor = avatarColor.toUInt(),
+    folderIds = folderIds,
 )
 
 private fun FfiMessage.toDomain(): Message = Message(

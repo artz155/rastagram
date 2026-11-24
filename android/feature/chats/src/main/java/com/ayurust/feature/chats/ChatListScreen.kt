@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -77,6 +80,7 @@ import com.ayurust.ui.components.SectionHeader
 import com.ayurust.ui.components.UiFolder
 import com.ayurust.ui.components.formatListTimestamp
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -98,32 +102,52 @@ fun ChatListScreen(
     onSearchMessages: (String) -> Unit,
     onToggleArchived: () -> Unit,
     onLoadMore: () -> Unit,
-    folders: List<UiFolder> = emptyList(),
-    onAllFoldersClick: () -> Unit = {},
+    folders: List<com.ayurust.data.model.Folder> = emptyList(),
+    selectedFolderId: Long? = null,
+    onSelectFolder: (Long?) -> Unit = {},
     avatars: Map<Long, String> = emptyMap(),
     onNeedAvatar: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var searchActive by rememberSaveable { mutableStateOf(false) }
-    val listState = rememberLazyListState()
     val searchFocus = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
-    val filtered = remember(state.chats, query) {
-        if (query.isBlank()) {
-            state.chats
-        } else {
-            state.chats.filter { chat ->
-                chat.title.contains(query, ignoreCase = true) ||
-                    chat.lastMessagePreview.contains(query, ignoreCase = true)
+    val scope = rememberCoroutineScope()
+
+    // Page 0 is "All chats"; the rest follow the server folder order.
+    val pages = remember(folders) { listOf<Long?>(null) + folders.map { it.id } }
+    val pagerState = rememberPagerState(pageCount = { pages.size })
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                onSelectFolder(pages.getOrNull(page))
             }
+    }
+
+    // Keep the pager and the external selection (e.g. after a notification
+    // opens a chat, or on first composition) in sync.
+    LaunchedEffect(selectedFolderId, pages) {
+        val target = pages.indexOf(selectedFolderId)
+        if (target >= 0 && target != pagerState.currentPage) {
+            pagerState.animateScrollToPage(target)
         }
     }
-    val pinned = remember(filtered, query) {
-        if (query.isBlank()) filtered.filter { it.pinned } else emptyList()
-    }
-    val rest = remember(filtered, query) {
-        if (query.isBlank()) filtered.filterNot { it.pinned } else filtered
+
+    val uiFolders = remember(folders, pagerState.currentPage) {
+        folders.mapIndexed { index, folder ->
+            UiFolder(
+                id = folder.id,
+                title = folder.emoticon?.let { "$it ${folder.title}" } ?: folder.title,
+                unread = folder.unreadCount,
+                selected = pagerState.currentPage == index + 1,
+                onClick = {
+                    scope.launch { pagerState.animateScrollToPage(index + 1) }
+                },
+            )
+        }
     }
 
     LaunchedEffect(searchActive) {
@@ -133,16 +157,6 @@ fun ChatListScreen(
         } else {
             keyboardController?.hide()
         }
-    }
-
-    LaunchedEffect(listState, filtered.size, state.endReached) {
-        if (filtered.isEmpty() || state.endReached) return@LaunchedEffect
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-            .distinctUntilChanged()
-            .collect { lastVisible ->
-                val total = listState.layoutInfo.totalItemsCount
-                if (total > 0 && lastVisible >= total - 9) onLoadMore()
-            }
     }
 
     Scaffold(
@@ -160,8 +174,10 @@ fun ChatListScreen(
                     query = ""
                 },
                 focusRequester = searchFocus,
-                folders = folders,
-                onAllFoldersClick = onAllFoldersClick,
+                folders = uiFolders,
+                onAllFoldersClick = {
+                    scope.launch { pagerState.animateScrollToPage(0) }
+                },
                 onToggleArchived = onToggleArchived,
                 onOpenSettings = onOpenSettings,
             )
@@ -188,62 +204,130 @@ fun ChatListScreen(
                 )
             }
 
-            when {
-                state.loading && state.chats.isEmpty() -> ChatListSkeleton()
-                filtered.isEmpty() && state.chats.isNotEmpty() -> NoMatches(query)
-                filtered.isEmpty() && state.error != null -> ErrorState(state.error.orEmpty())
-                filtered.isEmpty() -> EmptyChats(
-                    archived = state.archived,
-                    syncDeferred = startupPhase == StartupPhase.SyncDeferred,
-                    unavailableReason = (bridgeStatus as? BridgeStatus.Unavailable)?.reason,
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+                key = { page -> pages.getOrNull(page) ?: 0L },
+            ) { page ->
+                ChatPage(
+                    pageFolderId = pages.getOrNull(page),
+                    state = state,
+                    query = query,
+                    avatars = avatars,
+                    onNeedAvatar = onNeedAvatar,
+                    onChatClick = onChatClick,
+                    onLoadMore = onLoadMore,
+                    startupPhase = startupPhase,
+                    bridgeStatus = bridgeStatus,
                 )
-                else -> LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                ) {
-                    if (query.isBlank() && pinned.isNotEmpty()) {
-                        items(
-                            items = pinned,
-                            key = { chat -> "chat-${chat.id}" },
-                            contentType = { "chat" },
-                        ) { chat ->
-                            ChatListItem(
-                                chat = chat,
-                                avatarPath = avatars[chat.id],
-                                onNeedAvatar = onNeedAvatar,
-                                onClick = { onChatClick(chat) },
-                            )
-                        }
-                        if (rest.isNotEmpty()) {
-                            item(key = "header-all-chats", contentType = "header") {
-                                SectionHeader(title = "All chats")
-                            }
-                        }
+            }
+        }
+    }
+}
+
+/**
+ * One folder page: pinned section, the rest of the chats and the paging
+ * triggers. Each page owns its scroll position, so swiping back restores it.
+ */
+@Composable
+private fun ChatPage(
+    pageFolderId: Long?,
+    state: ChatListState,
+    query: String,
+    avatars: Map<Long, String>,
+    onNeedAvatar: (Long) -> Unit,
+    onChatClick: (Chat) -> Unit,
+    onLoadMore: () -> Unit,
+    startupPhase: StartupPhase,
+    bridgeStatus: BridgeStatus,
+) {
+    val listState = rememberLazyListState()
+    val filtered = remember(state.chats, query, pageFolderId) {
+        val inFolder = if (pageFolderId == null) {
+            state.chats
+        } else {
+            state.chats.filter { pageFolderId in it.folderIds }
+        }
+        if (query.isBlank()) {
+            inFolder
+        } else {
+            inFolder.filter { chat ->
+                chat.title.contains(query, ignoreCase = true) ||
+                    chat.lastMessagePreview.contains(query, ignoreCase = true)
+            }
+        }
+    }
+    val pinned = remember(filtered, query) {
+        if (query.isBlank()) filtered.filter { it.pinned } else emptyList()
+    }
+    val rest = remember(filtered, query) {
+        if (query.isBlank()) filtered.filterNot { it.pinned } else filtered
+    }
+
+    LaunchedEffect(listState, filtered.size, state.endReached) {
+        if (filtered.isEmpty() || state.endReached) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                val total = listState.layoutInfo.totalItemsCount
+                if (total > 0 && lastVisible >= total - 9) onLoadMore()
+            }
+    }
+
+    when {
+        state.loading && state.chats.isEmpty() -> ChatListSkeleton()
+        filtered.isEmpty() && state.chats.isNotEmpty() -> NoMatches(query)
+        filtered.isEmpty() && state.error != null -> ErrorState(state.error.orEmpty())
+        filtered.isEmpty() -> EmptyChats(
+            archived = state.archived,
+            syncDeferred = startupPhase == StartupPhase.SyncDeferred,
+            unavailableReason = (bridgeStatus as? BridgeStatus.Unavailable)?.reason,
+        )
+        else -> LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            if (query.isBlank() && pinned.isNotEmpty()) {
+                items(
+                    items = pinned,
+                    key = { chat -> "chat-${chat.id}" },
+                    contentType = { "chat" },
+                ) { chat ->
+                    ChatListItem(
+                        chat = chat,
+                        avatarPath = avatars[chat.id],
+                        onNeedAvatar = onNeedAvatar,
+                        onClick = { onChatClick(chat) },
+                    )
+                }
+                if (rest.isNotEmpty()) {
+                    item(key = "header-all-chats", contentType = "header") {
+                        SectionHeader(title = "All chats")
                     }
-                    items(
-                        items = rest,
-                        key = { chat -> "chat-${chat.id}" },
-                        contentType = { "chat" },
-                    ) { chat ->
-                        ChatListItem(
-                                chat = chat,
-                                avatarPath = avatars[chat.id],
-                                onNeedAvatar = onNeedAvatar,
-                                onClick = { onChatClick(chat) },
-                            )
-                    }
-                    if (state.loadingMore) {
-                        item(key = "loading-more", contentType = "footer") {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            }
-                        }
+                }
+            }
+            items(
+                items = rest,
+                key = { chat -> "chat-${chat.id}" },
+                contentType = { "chat" },
+            ) { chat ->
+                ChatListItem(
+                    chat = chat,
+                    avatarPath = avatars[chat.id],
+                    onNeedAvatar = onNeedAvatar,
+                    onClick = { onChatClick(chat) },
+                )
+            }
+            if (state.loadingMore) {
+                item(key = "loading-more", contentType = "footer") {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     }
                 }
             }

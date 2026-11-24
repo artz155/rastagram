@@ -52,6 +52,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Edit history: edited messages keep previous versions in `message_edits`; the bubble shows an "изм." marker.
 - [ ] Reaction, forwarding, message editing UI, swipe-to-reply, in-chat search.
 - [ ] Media cache: disk quota and eviction; downloads currently grow `cacheDir` until Android reclaims it.
+- [x] Folder paging: horizontal swipe between folder pages with the chip strip synced to the pager.
 - [ ] Theme parity: chat list and conversation are Telegram-shaped; tablet/landscape layouts and keyboard insets still need work.
 - [ ] Settings sync between devices (optional, versioned).
 

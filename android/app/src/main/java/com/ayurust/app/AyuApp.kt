@@ -214,20 +214,9 @@ fun AyuApp(
                 },
                 onToggleArchived = { viewModel.showArchived(!state.archived) },
                 onLoadMore = viewModel::loadMore,
-                folders = if (state.archived) {
-                    emptyList()
-                } else {
-                    state.folders.map { folder ->
-                        com.ayurust.ui.components.UiFolder(
-                            id = folder.id,
-                            title = folder.emoticon?.let { "$it ${folder.title}" } ?: folder.title,
-                            unread = folder.unreadCount,
-                            selected = state.folderId == folder.id,
-                            onClick = { viewModel.selectFolder(folder.id) },
-                        )
-                    }
-                },
-                onAllFoldersClick = { viewModel.selectFolder(null) },
+                folders = if (state.archived) emptyList() else state.folders,
+                selectedFolderId = state.folderId,
+                onSelectFolder = viewModel::selectFolder,
                 avatars = avatars,
                 onNeedAvatar = viewModel::requestAvatar,
             )

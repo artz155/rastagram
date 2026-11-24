@@ -112,6 +112,8 @@ pub struct FfiChat {
     pub muted: bool,
     pub archived: bool,
     pub avatar_color: u32,
+    /// Dialog folder ids that contain this chat.
+    pub folder_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -394,6 +396,7 @@ impl From<ChatSummary> for FfiChat {
             muted: value.muted,
             archived: value.archived,
             avatar_color: value.avatar_color,
+            folder_ids: value.folder_ids,
         }
     }
 }
@@ -412,6 +415,7 @@ impl From<FfiChat> for ChatSummary {
             muted: value.muted,
             archived: value.archived,
             avatar_color: value.avatar_color,
+            folder_ids: value.folder_ids,
         }
     }
 }
@@ -925,6 +929,7 @@ impl AyuCore {
                 muted: dialog.muted,
                 archived: dialog.archived,
                 avatar_color: avatar_color(dialog.chat_id),
+                folder_ids: folder_ids.clone(),
             };
             state.store.upsert_chat(&chat.clone().into(), now)?;
             state.store.set_chat_folders(dialog.chat_id, &folder_ids)?;
@@ -2037,6 +2042,7 @@ mod tests {
             muted: false,
             archived: false,
             avatar_color: 0xFF11_2233,
+            folder_ids: Vec::new(),
         }
     }
 

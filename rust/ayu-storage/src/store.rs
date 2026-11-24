@@ -164,7 +164,7 @@ impl Store {
     pub fn chat(&self, id: i64) -> StorageResult<Option<ChatSummary>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
-                    unread_count, pinned, muted, archived, avatar_color
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids
              FROM chats WHERE id = ?1",
         )?;
         let chat = stmt.query_row(params![id], map_chat).optional()?;
@@ -182,7 +182,7 @@ impl Store {
         let limit = limit.clamp(1, 200) as i64;
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
-                    unread_count, pinned, muted, archived, avatar_color
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids
              FROM chats
              WHERE archived = ?1
              ORDER BY pinned DESC, pin_order ASC, last_message_ts DESC,
@@ -321,7 +321,7 @@ impl Store {
         let limit = limit.clamp(1, 200) as i64;
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
-                    unread_count, pinned, muted, archived, avatar_color
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids
              FROM chats
              WHERE archived = ?1 AND folder_ids LIKE '%,' || ?2 || ',%'
              ORDER BY pinned DESC, pin_order ASC, last_message_ts DESC,
@@ -690,6 +690,13 @@ fn encode_folder_ids(ids: &[i64]) -> String {
     encoded
 }
 
+fn parse_folder_ids(raw: &str) -> Vec<i64> {
+    raw.split(',')
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse().ok())
+        .collect()
+}
+
 fn is_busy(error: &StorageError) -> bool {
     matches!(
         error,
@@ -775,6 +782,7 @@ fn map_chat(row: &Row<'_>) -> rusqlite::Result<Result<ChatSummary, StorageError>
         muted: row.get::<_, i64>(8)? != 0,
         archived: row.get::<_, i64>(9)? != 0,
         avatar_color: row.get(10)?,
+        folder_ids: parse_folder_ids(&row.get::<_, String>(11)?),
     }))
 }
 
@@ -902,6 +910,7 @@ mod tests {
             last_message_ts: 0,
             last_message_id: 0,
             unread_count: 0,
+            folder_ids: Vec::new(),
             pinned: false,
             muted: false,
             archived: false,
@@ -1266,6 +1275,16 @@ mod tests {
         // Only non-archived chats contribute to the badge.
         assert_eq!(folders[0].unread_count, 5);
         assert_eq!(folders[1].unread_count, 0);
+
+        // Membership is also exposed on the unfiltered list so the UI can page
+        // between folders without another query.
+        let all = store.list_dialogs(false, 0, 10).unwrap();
+        let with_folders: Vec<(i64, Vec<i64>)> = all
+            .into_iter()
+            .map(|chat| (chat.id, chat.folder_ids))
+            .collect();
+        assert!(with_folders.contains(&(1, vec![2])));
+        assert!(with_folders.contains(&(3, vec![3])));
     }
 
     #[test]
