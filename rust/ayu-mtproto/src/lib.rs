@@ -19,7 +19,7 @@ use std::sync::Arc;
 use crate::session::FileSession;
 use grammers_client::peer::Peer;
 use grammers_client::{Client, SignInError};
-use grammers_session::types::PeerRef;
+use grammers_session::types::{PeerId, PeerRef};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::runtime::Runtime;
@@ -337,10 +337,7 @@ impl TelegramSession {
         chat_id: i64,
         limit: usize,
     ) -> Result<Vec<RemoteMessage>, MtError> {
-        let peer = *self
-            .peers
-            .get(&chat_id)
-            .ok_or(MtError::UnknownChat(chat_id))?;
+        let peer = self.peer_ref(chat_id)?;
         let mut messages = self.client.iter_messages(peer).limit(limit);
         let mut result = Vec::new();
         while let Some(message) = self
@@ -367,10 +364,7 @@ impl TelegramSession {
         if text.is_empty() {
             return Err(MtError::Config("message text is empty".into()));
         }
-        let peer = *self
-            .peers
-            .get(&chat_id)
-            .ok_or(MtError::UnknownChat(chat_id))?;
+        let peer = self.peer_ref(chat_id)?;
         let message = self
             .runtime
             .block_on(self.client.send_message(peer, text))
@@ -385,6 +379,24 @@ impl TelegramSession {
             text: message.text().to_string(),
             outgoing: message.outgoing(),
         })
+    }
+
+    fn peer_ref(&mut self, chat_id: i64) -> Result<PeerRef, MtError> {
+        if let Some(peer) = self.peers.get(&chat_id) {
+            return Ok(*peer);
+        }
+        let id = PeerId::from_bot_api_dialog_id(chat_id).ok_or(MtError::UnknownChat(chat_id))?;
+        let peer = self
+            .runtime
+            .block_on(self.client.resolve_peer(id.to_ambient_ref()))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let reference = self
+            .runtime
+            .block_on(peer.to_ref())
+            .map_err(|error| MtError::Network(error.to_string()))?
+            .ok_or_else(|| MtError::Session("peer has no cached authority".into()))?;
+        self.peers.insert(chat_id, reference);
+        Ok(reference)
     }
 }
 

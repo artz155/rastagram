@@ -28,7 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +53,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onLoadOlder: () -> Unit,
     onRetry: () -> Unit,
+    onSend: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -164,6 +167,60 @@ fun ChatScreen(
                 }
             }
             }
+            Composer(
+                sending = state.sending,
+                error = state.sendError,
+                onSend = onSend,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Composer(
+    sending: Boolean,
+    error: String?,
+    onSend: (String) -> Unit,
+) {
+    var text by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf("")
+    }
+    Surface(tonalElevation = 3.dp) {
+        Column {
+            error?.let {
+                Text(
+                    "Not sent: $it",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Message") },
+                    maxLines = 5,
+                    enabled = !sending,
+                )
+                Spacer(Modifier.padding(horizontal = 4.dp))
+                androidx.compose.material3.Button(
+                    onClick = {
+                        val body = text.trim()
+                        if (body.isNotEmpty()) {
+                            text = ""
+                            onSend(body)
+                        }
+                    },
+                    enabled = !sending && text.isNotBlank(),
+                ) {
+                    Text(if (sending) "Sending" else "Send")
+                }
+            }
         }
     }
 }
@@ -274,9 +331,9 @@ private fun EmptyMessages(error: String?, onRetry: () -> Unit) {
 }
 
 private fun statusGlyph(status: MessageStatus): String = when (status) {
-    MessageStatus.SENDING -> "…"
-    MessageStatus.SENT -> "✓"
-    MessageStatus.READ -> "✓✓"
+    MessageStatus.SENDING -> "\u2026"
+    MessageStatus.SENT -> "\u2713"
+    MessageStatus.READ -> "\u2713\u2713"
     MessageStatus.FAILED -> "!"
 }
 

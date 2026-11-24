@@ -116,7 +116,11 @@ fun AyuApp(container: AppContainer) {
                 onDispose { storeOwner.viewModelStore.clear() }
             }
             val factory = remember(container, current.chatId) {
-                ChatViewModel.Factory(container.messageRepository, current.chatId)
+                ChatViewModel.Factory(
+                    container.messageRepository,
+                    container.telegramRepository,
+                    current.chatId,
+                )
             }
             val viewModel: ChatViewModel = viewModel(
                 key = "chat-${current.chatId}",
@@ -130,6 +134,7 @@ fun AyuApp(container: AppContainer) {
                 onBack = { chatId = 0L },
                 onLoadOlder = viewModel::loadOlder,
                 onRetry = viewModel::retry,
+                onSend = viewModel::send,
             )
         }
 

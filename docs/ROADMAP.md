@@ -56,11 +56,11 @@ session or main DB. Safe Mode verified by an instrumented test.
 
 Done: `rust/ayu-mtproto` with grammers 0.12 (one runtime + sender pool), login
 phone/code/2FA, file-backed session storage, dialog/last-message sync, history
-fetch, text send, UniFFI surface and Compose login gate.
+fetch, text send, UniFFI surface, Compose login gate and message composer.
 
 Remaining: live-device test, resend/flood-wait UX, Keystore encryption of the
-session file, composer with optimistic statuses, real-time updates through
-`SequenceGate`, process-death/reconnect verification.
+session file, optimistic statuses, real-time updates through `SequenceGate`,
+process-death/reconnect verification.
 
 Exit criteria: the seven-step vertical slice works on a physical device, survives
 process death and restart, and reconnects after network loss without duplicate

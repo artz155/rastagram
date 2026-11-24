@@ -12,7 +12,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Fetch history pages on demand and persist them.
 - [ ] Real-time updates: drive `SequenceGate`, request `updates.getDifference` on gaps, dedupe, apply to storage.
 - [x] Send text through MTProto and persist the returned message.
-- [ ] Message composer in `ChatScreen` + optimistic Sending/Sent/Failed states; currently send is backend-only.
+- [x] Message composer in `ChatScreen`; sends through MTProto and reloads the local page. Optimistic Sending/Failed rows still pending.
 - [x] Compose login screen (credentials/phone/code/password) wired to `AppContainer`; syncs dialogs after login.
 - [ ] Instrumented test with a throwaway test account/API key supplied via env (never commit credentials).
 

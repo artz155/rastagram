@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ayurust.data.model.Message
 import com.ayurust.data.repository.MessageRepository
+import com.ayurust.data.repository.TelegramRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +20,9 @@ data class ChatUiState(
     val reachedStart: Boolean = false,
     /** The in-memory window cap was hit; older pages are intentionally not fetched. */
     val windowLimitReached: Boolean = false,
+    val sending: Boolean = false,
     val error: String? = null,
+    val sendError: String? = null,
 )
 
 /**
@@ -33,6 +36,7 @@ data class ChatUiState(
  */
 class ChatViewModel(
     private val repository: MessageRepository,
+    private val telegram: TelegramRepository,
     private val chatId: Long,
     private val pageSize: Int = 50,
     private val maxInMemory: Int = 5_000,
@@ -46,7 +50,13 @@ class ChatViewModel(
     private var initialLoaded = false
 
     init {
-        loadInitial()
+        viewModelScope.launch {
+            // Pull the latest server page before the first local read, so a
+            // freshly synced dialog has more than its last message. Offline
+            // simply falls back to the cache.
+            telegram.fetchHistory(chatId, pageSize)
+            loadInitial()
+        }
     }
 
     fun loadInitial() {
@@ -78,6 +88,28 @@ class ChatViewModel(
         } else {
             _state.update { it.copy(error = null) }
             loadOlder()
+        }
+    }
+
+    fun send(text: String) {
+        val body = text.trim()
+        if (body.isEmpty() || _state.value.sending) return
+        _state.update { it.copy(sending = true, sendError = null) }
+        viewModelScope.launch {
+            try {
+                telegram.sendText(chatId, body).getOrThrow()
+                loadInitial()
+                _state.update { it.copy(sending = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        sending = false,
+                        sendError = error.message ?: "message was not sent",
+                    )
+                }
+            }
         }
     }
 
@@ -120,10 +152,11 @@ class ChatViewModel(
 
     class Factory(
         private val repository: MessageRepository,
+        private val telegram: TelegramRepository,
         private val chatId: Long,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ChatViewModel(repository, chatId) as T
+            ChatViewModel(repository, telegram, chatId) as T
     }
 }
