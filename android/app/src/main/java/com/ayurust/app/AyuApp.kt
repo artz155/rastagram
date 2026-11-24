@@ -288,6 +288,8 @@ fun AyuApp(
                     onCancelEdit = viewModel::cancelEdit,
                     onForward = viewModel::forward,
                     onReaction = viewModel::react,
+                    onToggleVoice = viewModel::toggleVoice,
+                    onCloseVideo = viewModel::closeVideoPlayback,
                 )
             }
         }

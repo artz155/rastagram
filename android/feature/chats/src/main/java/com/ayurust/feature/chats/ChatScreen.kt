@@ -104,6 +104,8 @@ fun ChatScreen(
     onCancelEdit: () -> Unit = {},
     onForward: (Message, Long) -> Unit = { _, _ -> },
     onReaction: (Message, String) -> Unit = { _, _ -> },
+    onToggleVoice: (Message) -> Unit = {},
+    onCloseVideo: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
@@ -157,8 +159,8 @@ fun ChatScreen(
             }
     }
 
-    BackHandler(enabled = state.viewer != null) {
-        onDownloadHandled()
+    BackHandler(enabled = state.viewer != null || state.videoPlayback != null) {
+        if (state.videoPlayback != null) onCloseVideo() else onDownloadHandled()
     }
 
     Box(modifier.fillMaxSize().imePadding()) {
@@ -253,6 +255,8 @@ fun ChatScreen(
                                         },
                                         onLongPress = { actionTarget = message },
                                         onReaction = onReaction,
+                                        voicePlayback = state.voicePlayback,
+                                        onVoiceToggle = onToggleVoice,
                                     )
                                 }
                             }
@@ -306,6 +310,13 @@ fun ChatScreen(
 
         state.viewer?.let { viewer ->
             MediaViewer(media = viewer, onClose = onDownloadHandled)
+        }
+
+        state.videoPlayback?.let { playback ->
+            com.ayurust.feature.chats.media.VideoPlaybackDialog(
+                playback = playback,
+                onClose = onCloseVideo,
+            )
         }
     }
 

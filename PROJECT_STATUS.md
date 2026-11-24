@@ -32,7 +32,7 @@ search and background notifications.**
     logout;
   * conversation screen with day separators, media bubbles (photo, video,
     round video, sticker, voice, audio, document), reaction chips, on-demand thumbnails,
-    full-screen photo viewer with zoom, attachment picker for photo upload,
+    full-screen photo viewer with zoom, in-app video/round-video player, inline voice playback, attachment picker for photo upload,
     voice recording with a timer, round-video recorder, anti-recall placeholders
     and "edited" markers, per-chat drafts, reply/delete actions and a foreground
     poller;

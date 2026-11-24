@@ -44,6 +44,22 @@ data class ViewerMedia(
     val height: Int? = null,
 )
 
+/** A video or round video opened in the in-app player. */
+data class VideoPlayback(
+    val path: String,
+    val mimeType: String,
+    val messageId: Long,
+    val round: Boolean,
+)
+
+/** Progress of the inline voice player. */
+data class VoicePlayback(
+    val messageId: Long,
+    val positionMs: Long,
+    val durationMs: Long,
+    val playing: Boolean,
+)
+
 data class ChatUiState(
     val messages: List<Message> = emptyList(),
     val loading: Boolean = true,
@@ -69,6 +85,12 @@ data class ChatUiState(
     val editing: Message? = null,
     /** Short confirmation shown after edit/forward. */
     val notice: String? = null,
+    /** Full-file playback opened from a video bubble. */
+    val videoPlayback: VideoPlayback? = null,
+    /** Inline voice message state; `null` when nothing is playing. */
+    val voicePlayback: VoicePlayback? = null,
+    /** Cached full-size media files, keyed by message id. */
+    val mediaFiles: Map<Long, String> = emptyMap(),
 )
 
 /**
@@ -95,6 +117,9 @@ class ChatViewModel(
 
     private val voiceRecorder = VoiceRecorder(context.applicationContext)
     private var voiceTicker: Job? = null
+    private var voicePlayer: android.media.MediaPlayer? = null
+    private var voiceProgressJob: Job? = null
+    private val mediaFileJobs = mutableMapOf<Long, Job>()
 
     private var nextBeforeId: Long? = null
     private var loadingOlder = false
@@ -347,8 +372,11 @@ class ChatViewModel(
     fun download(message: Message) {
         val media = message.media ?: return
         if (message.id <= 0) return
-        // Photos are shown in the in-app viewer instead of an external app.
-        if (media.kind == MediaKind.PHOTO || media.kind == MediaKind.ANIMATION) {
+        // Photos and videos are shown in the in-app player instead of an
+        // external app; other kinds keep the download-and-open flow.
+        if (media.kind == MediaKind.PHOTO || media.kind == MediaKind.ANIMATION ||
+            media.kind == MediaKind.VIDEO || media.kind == MediaKind.VIDEO_NOTE
+        ) {
             openMedia(message)
             return
         }
@@ -530,10 +558,15 @@ class ChatViewModel(
     fun openMedia(message: Message) {
         val media = message.media ?: return
         if (message.id <= 0) return
-        if (media.kind != MediaKind.PHOTO && media.kind != MediaKind.ANIMATION) {
-            download(message)
-            return
+        when (media.kind) {
+            MediaKind.PHOTO, MediaKind.ANIMATION -> openPhotoViewer(message)
+            MediaKind.VIDEO, MediaKind.VIDEO_NOTE -> openVideoViewer(message)
+            else -> download(message)
         }
+    }
+
+    private fun openPhotoViewer(message: Message) {
+        val media = message.media ?: return
         viewModelScope.launch {
             try {
                 val directory = File(cacheDir, "full/$chatId").apply { mkdirs() }
@@ -565,6 +598,140 @@ class ChatViewModel(
 
     fun closeViewer() {
         _state.update { it.copy(viewer = null) }
+    }
+
+    /** Downloads the full file for a media message; cached under `full/<chatId>`. */
+    private suspend fun ensureFullFile(message: Message): File? {
+        val media = message.media ?: return null
+        val directory = File(cacheDir, "full/$chatId").apply { mkdirs() }
+        val target = File(directory, "${message.id}.${extensionFor(media.kind)}")
+        if (target.isFile && target.length() > 0L) {
+            _state.update { it.copy(mediaFiles = it.mediaFiles + (message.id to target.absolutePath)) }
+            return target
+        }
+        val file = try {
+            telegram.downloadMedia(chatId, message.id, target.absolutePath).getOrThrow()
+            target.takeIf { it.isFile && it.length() > 0L }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        }
+        if (file != null) {
+            _state.update { it.copy(mediaFiles = it.mediaFiles + (message.id to file.absolutePath)) }
+        }
+        return file
+    }
+
+    private fun openVideoViewer(message: Message) {
+        val media = message.media ?: return
+        viewModelScope.launch {
+            val file = ensureFullFile(message)
+            if (file == null) {
+                _state.update { it.copy(error = "video could not be downloaded") }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    videoPlayback = VideoPlayback(
+                        path = file.absolutePath,
+                        mimeType = media.mimeType.ifBlank { "video/mp4" },
+                        messageId = message.id,
+                        round = media.kind == MediaKind.VIDEO_NOTE,
+                    ),
+                    error = null,
+                )
+            }
+        }
+    }
+
+    fun closeVideoPlayback() {
+        _state.update { it.copy(videoPlayback = null) }
+    }
+
+    /** Plays/pauses a voice message inline, downloading it first when needed. */
+    fun toggleVoice(message: Message) {
+        if (message.id <= 0) return
+        val current = _state.value.voicePlayback
+        val player = voicePlayer
+        if (player != null && current?.messageId == message.id) {
+            runCatching {
+                if (player.isPlaying) player.pause() else player.start()
+            }
+            _state.update {
+                it.copy(voicePlayback = current?.copy(playing = player.isPlaying))
+            }
+            return
+        }
+        stopVoicePlayback()
+        viewModelScope.launch {
+            val file = ensureFullFile(message)
+            if (file == null) {
+                _state.update { it.copy(error = "voice message could not be downloaded") }
+                return@launch
+            }
+            try {
+                val mp = android.media.MediaPlayer().apply {
+                    setDataSource(file.absolutePath)
+                    prepare()
+                    start()
+                }
+                voicePlayer = mp
+                mp.setOnCompletionListener { stopVoicePlayback() }
+                _state.update {
+                    it.copy(
+                        voicePlayback = VoicePlayback(
+                            messageId = message.id,
+                            positionMs = 0L,
+                            durationMs = mp.duration.toLong().coerceAtLeast(0L),
+                            playing = true,
+                        ),
+                        error = null,
+                    )
+                }
+                voiceProgressJob?.cancel()
+                voiceProgressJob = viewModelScope.launch {
+                    while (true) {
+                        delay(200)
+                        val active = voicePlayer ?: break
+                        val position = runCatching { active.currentPosition.toLong() }.getOrDefault(0L)
+                        _state.update { state ->
+                            state.voicePlayback?.let { voice ->
+                                state.copy(
+                                    voicePlayback = voice.copy(
+                                        positionMs = position,
+                                        playing = active.isPlaying,
+                                    ),
+                                )
+                            } ?: state
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { it.copy(error = error.message ?: "voice message failed") }
+            }
+        }
+    }
+
+    fun stopVoicePlayback() {
+        voiceProgressJob?.cancel()
+        voiceProgressJob = null
+        voicePlayer?.let { player ->
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+        voicePlayer = null
+        if (_state.value.voicePlayback != null) {
+            _state.update { it.copy(voicePlayback = null) }
+        }
+    }
+
+    override fun onCleared() {
+        stopVoicePlayback()
+        voiceRecorder.cancel()
+        super.onCleared()
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.ayurust.feature.chats.media
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayArrow
@@ -65,6 +67,8 @@ internal fun MessageBubble(
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onReaction: (Message, String) -> Unit = { _, _ -> },
+    voicePlayback: com.ayurust.feature.chats.VoicePlayback? = null,
+    onVoiceToggle: (Message) -> Unit = {},
 ) {
     val media = message.media
     val outgoing = message.outgoing
@@ -113,7 +117,12 @@ internal fun MessageBubble(
                         MediaKind.PHOTO, MediaKind.ANIMATION, MediaKind.VIDEO ->
                             ImageContent(message, media, thumbnailPath)
                         MediaKind.VIDEO_NOTE -> VideoNoteContent(message, media, thumbnailPath)
-                        MediaKind.VOICE -> VoiceContent(message, media)
+                        MediaKind.VOICE -> VoiceContent(
+                            message = message,
+                            media = media,
+                            playback = voicePlayback,
+                            onToggle = onVoiceToggle,
+                        )
                         MediaKind.AUDIO -> AudioContent(message, media)
                         MediaKind.DOCUMENT -> DocumentContent(message, media)
                         MediaKind.STICKER -> StickerContent(message, media, thumbnailPath)
@@ -256,23 +265,48 @@ private fun VideoNoteContent(message: Message, media: MediaRef, thumbnailPath: S
 }
 
 @Composable
-private fun VoiceContent(message: Message, media: MediaRef) {
+private fun VoiceContent(
+    message: Message,
+    media: MediaRef,
+    playback: com.ayurust.feature.chats.VoicePlayback?,
+    onToggle: (Message) -> Unit,
+) {
+    val active = playback?.takeIf { it.messageId == message.id }
+    val progress = if (active != null && active.durationMs > 0L) {
+        (active.positionMs.toFloat() / active.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     Column(Modifier.width(240.dp)) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .clickable { onToggle(message) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleIcon(Icons.Filled.Mic)
+            CircleIcon(
+                if (active?.playing == true) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            )
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Waveform(media.id, Modifier.fillMaxWidth().height(22.dp))
-                media.durationSecs?.let { seconds ->
-                    Text(
-                        text = formatDuration(seconds),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (active != null) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     )
                 }
+                Text(
+                    text = formatDuration(
+                        if (active != null && active.durationMs > 0L) {
+                            (active.positionMs / 1000L).toInt()
+                        } else {
+                            media.durationSecs ?: 0
+                        },
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         MetaRow(message, Modifier.align(Alignment.End).padding(end = 12.dp, bottom = 6.dp))
