@@ -106,6 +106,9 @@ fun ChatScreen(
     onReaction: (Message, String) -> Unit = { _, _ -> },
     onToggleVoice: (Message) -> Unit = {},
     onCloseVideo: () -> Unit = {},
+    onRepeat: (Message) -> Unit = {},
+    onSaveToGallery: (Message) -> Unit = {},
+    onDeleteLocally: (Message) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
@@ -114,6 +117,12 @@ fun ChatScreen(
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
+
+    LaunchedEffect(state.notice) {
+        state.notice?.let { message ->
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
 
     LaunchedEffect(state.downloaded) {
         val downloaded = state.downloaded ?: return@LaunchedEffect
@@ -371,6 +380,24 @@ fun ChatScreen(
                                 actionTarget = null
                             },
                         ) { Text("Copy") }
+                        TextButton(
+                            onClick = {
+                                onRepeat(target)
+                                actionTarget = null
+                            },
+                        ) { Text("Repeat") }
+                    }
+                    if (target.media?.kind == MediaKind.PHOTO ||
+                        target.media?.kind == MediaKind.VIDEO ||
+                        target.media?.kind == MediaKind.VIDEO_NOTE ||
+                        target.media?.kind == MediaKind.ANIMATION
+                    ) {
+                        TextButton(
+                            onClick = {
+                                onSaveToGallery(target)
+                                actionTarget = null
+                            },
+                        ) { Text("Save to gallery") }
                     }
                     if (target.outgoing && !target.deleted && target.media == null) {
                         TextButton(
@@ -391,7 +418,13 @@ fun ChatScreen(
                             onDelete(target)
                             actionTarget = null
                         },
-                    ) { Text("Delete") }
+                    ) { Text("Delete for everyone") }
+                    TextButton(
+                        onClick = {
+                            onDeleteLocally(target)
+                            actionTarget = null
+                        },
+                    ) { Text("Delete here") }
                     if (target.media != null) {
                         TextButton(
                             onClick = {

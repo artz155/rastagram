@@ -107,7 +107,7 @@ class ChatViewModel(
     private val telegram: TelegramRepository,
     private val chatId: Long,
     private val cacheDir: java.io.File,
-    context: android.content.Context,
+    private val context: android.content.Context,
     private val pageSize: Int = 50,
     private val maxInMemory: Int = 5_000,
 ) : ViewModel() {
@@ -727,8 +727,82 @@ class ChatViewModel(
         }
     }
 
-    fun stopVoicePlayback() {
-        voiceProgressJob?.cancel()
+    /** Puts a message's text back into the composer (AyuGram "Repeat"). */
+    fun repeatMessage(message: Message) {
+        if (message.text.isBlank()) return
+        _state.update { it.copy(draft = message.text, editing = null) }
+    }
+
+    /** Removes the message from this device only; the server copy is intact. */
+    fun deleteLocally(message: Message) {
+        if (message.id <= 0) return
+        viewModelScope.launch {
+            try {
+                repository.deleteLocally(chatId, message.id)
+                _state.update { current ->
+                    current.copy(messages = current.messages.filterNot { it.id == message.id })
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { it.copy(error = error.message ?: "message was not removed") }
+            }
+        }
+    }
+
+    /**
+     * Downloads the media and publishes it to the system gallery through
+     * MediaStore. Available on Android 10+ without storage permissions.
+     */
+    fun saveToGallery(message: Message) {
+        val media = message.media ?: return
+        if (message.id <= 0) return
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            _state.update { it.copy(error = "saving to the gallery needs Android 10 or newer") }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val file = ensureFullFile(message)
+                if (file == null) {
+                    _state.update { it.copy(error = "media could not be downloaded") }
+                    return@launch
+                }
+                val isVideo = media.kind == MediaKind.VIDEO ||
+                    media.kind == MediaKind.VIDEO_NOTE ||
+                    media.kind == MediaKind.ANIMATION
+                val collection = if (isVideo) {
+                    android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+                val mime = media.mimeType.ifBlank {
+                    if (isVideo) "video/mp4" else "image/jpeg"
+                }
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(
+                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                        if (isVideo) "Movies/AyuRust" else "Pictures/AyuRust",
+                    )
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(collection, values)
+                    ?: throw IllegalStateException("MediaStore rejected the file")
+                resolver.openOutputStream(uri)?.use { output ->
+                    file.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw IllegalStateException("MediaStore output stream is unavailable")
+                _state.update { it.copy(notice = "Saved to gallery") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { it.copy(error = error.message ?: "could not save to the gallery") }
+            }
+        }
+    }
+
+    fun stopVoicePlayback() {        voiceProgressJob?.cancel()
         voiceProgressJob = null
         voicePlayer?.let { player ->
             runCatching { player.stop() }

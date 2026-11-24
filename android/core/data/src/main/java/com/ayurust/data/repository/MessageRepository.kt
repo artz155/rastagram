@@ -41,4 +41,10 @@ class MessageRepository(
         val bridge = provider.bridge ?: return emptyList()
         return withContext(dispatcher) { bridge.searchMessages(query, limit) }
     }
+
+    /** Removes one row from the local cache without touching the server. */
+    suspend fun deleteLocally(chatId: Long, messageId: Long): Boolean {
+        val bridge = provider.bridge ?: return false
+        return withContext(dispatcher) { bridge.deleteMessage(chatId, messageId) }
+    }
 }

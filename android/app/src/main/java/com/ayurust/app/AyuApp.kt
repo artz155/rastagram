@@ -295,6 +295,9 @@ fun AyuApp(
                     onReaction = viewModel::react,
                     onToggleVoice = viewModel::toggleVoice,
                     onCloseVideo = viewModel::closeVideoPlayback,
+                    onRepeat = viewModel::repeatMessage,
+                    onSaveToGallery = viewModel::saveToGallery,
+                    onDeleteLocally = viewModel::deleteLocally,
                 )
             }
         }
