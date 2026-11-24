@@ -10,11 +10,14 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::{PluginError, PluginResult};
 use crate::manifest::Manifest;
 use crate::permission::{Permission, PermissionSet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TrustLevel {
     /// Imported from an arbitrary file; high-risk capabilities are refused.
     Untrusted,
@@ -45,6 +48,23 @@ pub struct PluginRegistry {
     safe_mode: bool,
     /// Consecutive crashes after which a plugin is disabled automatically.
     max_crashes: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RegistrySnapshot {
+    plugins: Vec<PluginSnapshot>,
+    safe_mode: bool,
+    max_crashes: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PluginSnapshot {
+    manifest: Manifest,
+    trust: TrustLevel,
+    enabled: bool,
+    granted: Vec<String>,
+    crash_count: u32,
+    last_failure: Option<String>,
 }
 
 impl Default for PluginRegistry {
@@ -88,6 +108,67 @@ impl PluginRegistry {
         self.plugins
             .iter()
             .map(|(id, plugin)| (id.as_str(), plugin))
+    }
+
+    /// Persists the registry as JSON. Used by the FFI layer's settings table;
+    /// the plugin crate itself stays I/O-free.
+    pub fn to_json(&self) -> PluginResult<String> {
+        let snapshot = RegistrySnapshot {
+            plugins: self
+                .plugins
+                .values()
+                .map(|plugin| PluginSnapshot {
+                    manifest: plugin.manifest.clone(),
+                    trust: plugin.trust,
+                    enabled: plugin.enabled,
+                    granted: plugin
+                        .granted
+                        .iter()
+                        .map(|p| p.as_str().to_string())
+                        .collect(),
+                    crash_count: plugin.crash_count,
+                    last_failure: plugin.last_failure.clone(),
+                })
+                .collect(),
+            safe_mode: self.safe_mode,
+            max_crashes: self.max_crashes,
+        };
+        serde_json::to_string(&snapshot)
+            .map_err(|error| PluginError::InvalidManifest(format!("registry JSON: {error}")))
+    }
+
+    pub fn from_json(value: &str) -> PluginResult<Self> {
+        let snapshot: RegistrySnapshot = serde_json::from_str(value)
+            .map_err(|error| PluginError::InvalidManifest(format!("registry JSON: {error}")))?;
+        let mut registry = Self::with_max_crashes(snapshot.max_crashes);
+        registry.safe_mode = snapshot.safe_mode;
+        for entry in snapshot.plugins {
+            entry.manifest.validate()?;
+            let granted = entry
+                .granted
+                .iter()
+                .map(|name| name.parse::<Permission>())
+                .collect::<PluginResult<PermissionSet>>()?;
+            if !entry.manifest.permission_set().allows_all(granted) {
+                return Err(PluginError::PermissionDenied(format!(
+                    "{} has a grant it did not declare",
+                    entry.manifest.id
+                )));
+            }
+            let id = entry.manifest.id.clone();
+            registry.plugins.insert(
+                id,
+                InstalledPlugin {
+                    manifest: entry.manifest,
+                    trust: entry.trust,
+                    enabled: entry.enabled,
+                    granted,
+                    crash_count: entry.crash_count,
+                    last_failure: entry.last_failure,
+                },
+            );
+        }
+        Ok(registry)
     }
 
     pub fn install(
@@ -578,5 +659,57 @@ mod tests {
         registry.uninstall("demo").unwrap();
         assert!(registry.is_empty());
         assert!(registry.uninstall("demo").is_err());
+    }
+}
+
+#[cfg(test)]
+mod persistence_tests {
+    use super::*;
+    use crate::manifest::PluginRuntime;
+
+    fn manifest() -> Manifest {
+        Manifest {
+            id: "persisted".into(),
+            name: "Persisted".into(),
+            version: "1.0.0".into(),
+            author: String::new(),
+            description: String::new(),
+            runtime: PluginRuntime::Wasm,
+            entry_point: "rust/plugin.wasm".into(),
+            api_version: 1,
+            permissions: vec![Permission::MessagesRead],
+            dependencies: vec![],
+            compatibility: Default::default(),
+            icon: None,
+            categories: vec![],
+            python_requirements: vec![],
+        }
+    }
+
+    #[test]
+    fn registry_round_trips_grants_and_flags() {
+        let mut registry = PluginRegistry::new();
+        registry
+            .install(
+                manifest(),
+                TrustLevel::Approved,
+                [Permission::MessagesRead].into_iter().collect(),
+            )
+            .unwrap();
+        registry.enable("persisted").unwrap();
+        let json = registry.to_json().unwrap();
+        let mut restored = PluginRegistry::from_json(&json).unwrap();
+        let plugin = restored.get("persisted").unwrap();
+        assert!(plugin.enabled);
+        assert!(plugin.granted.contains(Permission::MessagesRead));
+        restored.disable("persisted").unwrap();
+        assert!(!restored.get("persisted").unwrap().enabled);
+    }
+
+    #[test]
+    fn corrupted_or_undeclared_grants_are_rejected() {
+        assert!(PluginRegistry::from_json("not json").is_err());
+        let json = r#"{"plugins":[{"manifest":{"id":"bad","name":"Bad plugin","version":"1.0","author":"","description":"","runtime":"wasm","entry_point":"rust/plugin.wasm","api_version":1,"permissions":["ui"],"dependencies":[],"compatibility":{},"icon":null,"categories":[],"python_requirements":[]},"trust":"approved","enabled":true,"granted":["network"],"crash_count":0,"last_failure":null}],"safe_mode":false,"max_crashes":3}"#;
+        assert!(PluginRegistry::from_json(json).is_err());
     }
 }

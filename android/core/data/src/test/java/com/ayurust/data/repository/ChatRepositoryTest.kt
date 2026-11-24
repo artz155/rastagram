@@ -14,6 +14,8 @@ import com.ayurust.data.model.GhostSettingsPatch
 import com.ayurust.data.model.LifecycleEffect
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
+import com.ayurust.data.model.PluginInfo
+import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.TelegramAuthState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -92,6 +94,22 @@ class ChatRepositoryTest {
             emptyList()
         override suspend fun telegramSendText(chatId: Long, text: String): Message =
             error("not used")
+        override suspend fun plugins(): List<PluginInfo> = emptyList()
+        override suspend fun inspectPlugin(path: String): PluginInspection =
+            error("not used")
+        override suspend fun installPlugin(
+            path: String,
+            approved: Boolean,
+            grants: List<String>,
+        ): PluginInfo = error("not used")
+        override suspend fun setPluginEnabled(id: String, enabled: Boolean): PluginInfo =
+            error("not used")
+        override suspend fun setPluginGrant(
+            id: String,
+            permission: String,
+            granted: Boolean,
+        ): PluginInfo = error("not used")
+        override suspend fun uninstallPlugin(id: String) = Unit
     }
 
     private fun chat(id: Long, unread: Int = 0) = Chat(

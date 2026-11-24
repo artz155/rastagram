@@ -10,6 +10,7 @@ import com.ayurust.data.lifecycle.NetworkMonitor
 import com.ayurust.data.repository.ChatRepository
 import com.ayurust.data.repository.GhostRepository
 import com.ayurust.data.repository.MessageRepository
+import com.ayurust.data.repository.PluginRepository
 import com.ayurust.data.repository.TelegramRepository
 import com.ayurust.data.startup.StartupCoordinator
 import com.ayurust.app.security.SecretStore
@@ -30,6 +31,7 @@ class AppContainer(context: Context) {
     val chatRepository = ChatRepository(bridgeProvider)
     val messageRepository = MessageRepository(bridgeProvider)
     val ghostRepository = GhostRepository(bridgeProvider)
+    val pluginRepository = PluginRepository(bridgeProvider)
     val secrets = SecretStore(appContext)
     val telegramRepository = TelegramRepository(
         provider = bridgeProvider,

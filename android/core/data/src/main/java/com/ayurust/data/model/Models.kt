@@ -143,3 +143,33 @@ data class TelegramAuthState(
     val phone: String? = null,
     val passwordHint: String? = null,
 )
+
+data class PluginPermission(val name: String, val risk: String)
+
+data class PluginInfo(
+    val id: String,
+    val name: String,
+    val version: String,
+    val author: String,
+    val description: String,
+    val runtime: String,
+    val enabled: Boolean,
+    val trust: String,
+    val permissions: List<PluginPermission>,
+    val granted: List<String>,
+    val crashCount: Int,
+    val lastFailure: String?,
+)
+
+data class PluginInspection(
+    val id: String,
+    val name: String,
+    val version: String,
+    val author: String,
+    val description: String,
+    val runtime: String,
+    val permissions: List<PluginPermission>,
+    val signaturePresent: Boolean,
+    val fileCount: Int,
+    val totalBytes: Long,
+)

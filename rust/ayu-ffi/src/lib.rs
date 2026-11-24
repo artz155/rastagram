@@ -13,6 +13,11 @@ use ayu_core::model::{
     ChatKind, ChatSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
 };
 use ayu_mtproto::{LoginStep, MtError, RemoteChatKind, TelegramConfig, TelegramSession};
+use ayu_plugins::package::inspect_ayup;
+use ayu_plugins::{
+    python_metadata, InstalledPlugin, Manifest, Permission, PermissionSet, PluginError,
+    PluginRegistry, TrustLevel,
+};
 use ayu_storage::{StorageError, Store};
 
 uniffi::setup_scaffolding!();
@@ -46,6 +51,12 @@ impl From<StorageError> for AyuError {
 
 impl From<ayu_core::CoreError> for AyuError {
     fn from(value: ayu_core::CoreError) -> Self {
+        AyuError::InvalidArgument(value.to_string())
+    }
+}
+
+impl From<PluginError> for AyuError {
+    fn from(value: PluginError) -> Self {
         AyuError::InvalidArgument(value.to_string())
     }
 }
@@ -149,6 +160,43 @@ pub struct FfiTelegramState {
     pub me: Option<String>,
     pub phone: Option<String>,
     pub password_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPluginPermission {
+    pub name: String,
+    pub risk: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPlugin {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub runtime: String,
+    pub enabled: bool,
+    pub trust: String,
+    pub permissions: Vec<FfiPluginPermission>,
+    pub granted: Vec<String>,
+    pub crash_count: u32,
+    pub last_failure: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPluginInspection {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub runtime: String,
+    pub permissions: Vec<FfiPluginPermission>,
+    pub signature_present: bool,
+    pub file_count: u32,
+    pub total_bytes: u64,
+    pub entry_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -456,6 +504,7 @@ struct CoreState {
     lifecycle: AppLifecycle,
     ghost: GhostPolicy,
     audit: ayu_core::ghost::GhostAuditLog,
+    plugins: PluginRegistry,
 }
 
 /// The single Rust object held by Android. All methods lock one mutex; calls
@@ -480,12 +529,17 @@ impl AyuCore {
                 settings.apply_pair(key, value == "true");
             }
         }
+        let plugins = store
+            .get_setting("plugins.registry")?
+            .and_then(|json| PluginRegistry::from_json(&json).ok())
+            .unwrap_or_default();
         Ok(Arc::new(Self {
             state: Mutex::new(CoreState {
                 store,
                 lifecycle: AppLifecycle::new(LifecycleConfig::default()),
                 ghost: GhostPolicy::new(settings),
                 audit: ayu_core::ghost::GhostAuditLog::new(256),
+                plugins,
             }),
             telegram: Mutex::new(None),
         }))
@@ -939,6 +993,93 @@ impl AyuCore {
 
     // ------------------------------------------------------------- settings
 
+    /// Inspects a package without installing or executing it. Supports `.ayup`
+    /// (ZIP) and legacy single-file `.py`/`.plugin` metadata.
+    pub fn plugin_inspect(&self, path: String) -> AyuResult<FfiPluginInspection> {
+        Ok(load_plugin(&path)?.inspection())
+    }
+
+    pub fn plugins(&self) -> Vec<FfiPlugin> {
+        self.lock()
+            .plugins
+            .iter()
+            .map(|(_, plugin)| plugin_view(plugin))
+            .collect()
+    }
+
+    /// Installs an inspected package. `approved` maps to `TrustLevel::Approved`;
+    /// otherwise high-risk grants are filtered out by the registry.
+    pub fn plugin_install(
+        &self,
+        path: String,
+        approved: bool,
+        grants: Vec<String>,
+    ) -> AyuResult<FfiPlugin> {
+        let package = load_plugin(&path)?;
+        let requested = PermissionSet::parse_all(grants.iter().map(String::as_str))?;
+        let id = package.manifest.id.clone();
+        let mut state = self.lock();
+        state.plugins.install(
+            package.manifest,
+            if approved {
+                TrustLevel::Approved
+            } else {
+                TrustLevel::Untrusted
+            },
+            requested,
+        )?;
+        persist_plugins(&mut state)?;
+        state
+            .plugins
+            .get(&id)
+            .map(plugin_view)
+            .ok_or_else(|| AyuError::InvalidArgument("plugin disappeared after install".into()))
+    }
+
+    pub fn plugin_set_enabled(&self, id: String, enabled: bool) -> AyuResult<FfiPlugin> {
+        let mut state = self.lock();
+        if enabled {
+            state.plugins.enable(&id)?;
+        } else {
+            state.plugins.disable(&id)?;
+        }
+        persist_plugins(&mut state)?;
+        state
+            .plugins
+            .get(&id)
+            .map(plugin_view)
+            .ok_or_else(|| AyuError::InvalidArgument("plugin not found".into()))
+    }
+
+    pub fn plugin_set_grant(
+        &self,
+        id: String,
+        permission: String,
+        granted: bool,
+    ) -> AyuResult<FfiPlugin> {
+        let permission: Permission = permission.parse()?;
+        let mut state = self.lock();
+        if granted {
+            state.plugins.grant(&id, permission)?;
+        } else {
+            state.plugins.revoke(&id, permission)?;
+        }
+        persist_plugins(&mut state)?;
+        state
+            .plugins
+            .get(&id)
+            .map(plugin_view)
+            .ok_or_else(|| AyuError::InvalidArgument("plugin not found".into()))
+    }
+
+    pub fn plugin_uninstall(&self, id: String) -> AyuResult<()> {
+        let mut state = self.lock();
+        state.plugins.uninstall(&id)?;
+        persist_plugins(&mut state)
+    }
+
+    // ------------------------------------------------------------- settings
+
     pub fn get_setting(&self, key: String) -> AyuResult<Option<String>> {
         Ok(self.lock().store.get_setting(&key)?)
     }
@@ -1021,6 +1162,113 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
         reply_to: None,
         media: None,
     }
+}
+
+struct PluginPackage {
+    manifest: Manifest,
+    signature_present: bool,
+    file_count: u32,
+    total_bytes: u64,
+    entry_source: Option<String>,
+}
+
+impl PluginPackage {
+    fn inspection(&self) -> FfiPluginInspection {
+        FfiPluginInspection {
+            id: self.manifest.id.clone(),
+            name: self.manifest.name.clone(),
+            version: self.manifest.version.clone(),
+            author: self.manifest.author.clone(),
+            description: self.manifest.description.clone(),
+            runtime: self.manifest.runtime.as_str().to_string(),
+            permissions: permission_views(&self.manifest),
+            signature_present: self.signature_present,
+            file_count: self.file_count,
+            total_bytes: self.total_bytes,
+            entry_source: self.entry_source.clone(),
+        }
+    }
+}
+
+fn load_plugin(path: &str) -> AyuResult<PluginPackage> {
+    const MAX_PACKAGE: u64 = 128 * 1024 * 1024;
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| AyuError::InvalidArgument(format!("cannot read plugin: {error}")))?;
+    if metadata.len() > MAX_PACKAGE {
+        return Err(AyuError::InvalidArgument("plugin file is too large".into()));
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|error| AyuError::InvalidArgument(format!("cannot read plugin: {error}")))?;
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension == "py" || extension == "plugin" {
+        let source = String::from_utf8(bytes)
+            .map_err(|_| AyuError::InvalidArgument("Python plugin is not UTF-8".into()))?;
+        let file_name = std::path::Path::new(path)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("plugin.py");
+        let metadata = python_metadata::parse_metadata(&source);
+        let manifest = metadata.to_manifest(file_name, &source)?;
+        return Ok(PluginPackage {
+            manifest,
+            signature_present: false,
+            file_count: 1,
+            total_bytes: source.len() as u64,
+            entry_source: Some(source),
+        });
+    }
+    let package = inspect_ayup(&bytes)?;
+    Ok(PluginPackage {
+        manifest: package.manifest,
+        signature_present: package.signature_present,
+        file_count: package.file_count as u32,
+        total_bytes: package.total_uncompressed_bytes,
+        entry_source: package.entry_source,
+    })
+}
+
+fn permission_views(manifest: &Manifest) -> Vec<FfiPluginPermission> {
+    manifest
+        .permissions
+        .iter()
+        .map(|permission| FfiPluginPermission {
+            name: permission.as_str().to_string(),
+            risk: format!("{:?}", permission.risk()).to_ascii_lowercase(),
+        })
+        .collect()
+}
+
+fn plugin_view(plugin: &InstalledPlugin) -> FfiPlugin {
+    FfiPlugin {
+        id: plugin.manifest.id.clone(),
+        name: plugin.manifest.name.clone(),
+        version: plugin.manifest.version.clone(),
+        author: plugin.manifest.author.clone(),
+        description: plugin.manifest.description.clone(),
+        runtime: plugin.manifest.runtime.as_str().to_string(),
+        enabled: plugin.enabled,
+        trust: format!("{:?}", plugin.trust).to_ascii_lowercase(),
+        permissions: permission_views(&plugin.manifest),
+        granted: plugin
+            .granted
+            .iter()
+            .map(|permission| permission.as_str().to_string())
+            .collect(),
+        crash_count: plugin.crash_count,
+        last_failure: plugin.last_failure.clone(),
+    }
+}
+
+fn persist_plugins(state: &mut CoreState) -> AyuResult<()> {
+    let json = state.plugins.to_json()?;
+    state
+        .store
+        .set_setting("plugins.registry", &json, now_unix_ms())?;
+    Ok(())
 }
 
 fn avatar_color(chat_id: i64) -> u32 {

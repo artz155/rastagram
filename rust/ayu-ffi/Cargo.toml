@@ -13,6 +13,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 [dependencies]
 ayu-core.workspace = true
 ayu-mtproto.workspace = true
+ayu-plugins.workspace = true
 ayu-storage.workspace = true
 thiserror.workspace = true
 uniffi = { version = "0.32.2", features = ["cli"] }

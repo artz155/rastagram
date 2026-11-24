@@ -19,6 +19,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ayurust.app.ui.LoginScreen
 import com.ayurust.app.ui.LoginViewModel
+import com.ayurust.app.ui.PluginsScreen
 import com.ayurust.app.ui.SettingsScreen
 import com.ayurust.feature.chats.ChatListScreen
 import com.ayurust.feature.chats.ChatListViewModel
@@ -29,6 +30,7 @@ private sealed interface Screen {
     data object Chats : Screen
     data class Conversation(val chatId: Long, val title: String) : Screen
     data object Settings : Screen
+    data object Plugins : Screen
 }
 
 @Composable
@@ -91,8 +93,10 @@ fun AyuApp(container: AppContainer) {
     var chatId by rememberSaveable { mutableLongStateOf(0L) }
     var chatTitle by rememberSaveable { mutableStateOf("") }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showPlugins by rememberSaveable { mutableStateOf(false) }
 
     val screen: Screen = when {
+        showPlugins -> Screen.Plugins
         showSettings -> Screen.Settings
         chatId != 0L -> Screen.Conversation(chatId, chatTitle)
         else -> Screen.Chats
@@ -102,6 +106,7 @@ fun AyuApp(container: AppContainer) {
         when (screen) {
             is Screen.Conversation -> chatId = 0L
             Screen.Settings -> showSettings = false
+            Screen.Plugins -> showPlugins = false
             Screen.Chats -> Unit
         }
     }
@@ -165,6 +170,12 @@ fun AyuApp(container: AppContainer) {
         Screen.Settings -> SettingsScreen(
             container = container,
             onBack = { showSettings = false },
+            onOpenPlugins = { showPlugins = true },
+        )
+
+        Screen.Plugins -> PluginsScreen(
+            container = container,
+            onBack = { showPlugins = false },
         )
     }
 }

@@ -22,7 +22,7 @@ and the law allow it.
 | UniFFI bridge Kotlin в‡„ Rust | Implemented, **integration-tested on the JVM against the real Rust library** |
 | Compose UI: chat list, conversation history, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
 | Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
-| Plugin system: `.ayup` inspection, manifests, permissions, registry, Safe Mode, exteraGram metadata parsing | Implemented, unit-tested |
+| Plugin system: `.ayup`/`.py` inspection, manifests, permissions, registry, Safe Mode, installer UI, exteraGram metadata parsing | Implemented, unit-tested |
 | WASM plugin runtime | Sandboxed pure-transform host implemented (wasmi); permissioned host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
 | MTProto: login (code/2FA), dialog + history sync, send text, live new/edit/delete updates, Ghost-aware read receipts | Implemented in `ayu-mtproto`; media, flood-wait UX and live account testing pending |
@@ -98,7 +98,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **99 tests passed** (core 35, storage 12, plugins 34, FFI 4, WASM 8, MTProto 6).
+* `cargo test --workspace`: **101 tests passed** (core 35, storage 12, plugins 36, FFI 4, WASM 8, MTProto 6).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 * `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK в‰€ 27 MB
   (two ABIs, unstripped debug Rust), release APK в‰€ 6.5 MB unsigned. Both contain

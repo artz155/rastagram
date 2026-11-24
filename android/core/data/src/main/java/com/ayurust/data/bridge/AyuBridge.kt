@@ -11,6 +11,8 @@ import com.ayurust.data.model.GhostSettingsPatch
 import com.ayurust.data.model.LifecycleEffect
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
+import com.ayurust.data.model.PluginInfo
+import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.TelegramAuthState
 
 /**
@@ -73,4 +75,11 @@ interface AyuBridge {
     suspend fun telegramMarkRead(chatId: Long): Boolean
     suspend fun telegramFetchHistory(chatId: Long, limit: Int = 50): List<Message>
     suspend fun telegramSendText(chatId: Long, text: String): Message
+
+    suspend fun plugins(): List<PluginInfo>
+    suspend fun inspectPlugin(path: String): PluginInspection
+    suspend fun installPlugin(path: String, approved: Boolean, grants: List<String>): PluginInfo
+    suspend fun setPluginEnabled(id: String, enabled: Boolean): PluginInfo
+    suspend fun setPluginGrant(id: String, permission: String, granted: Boolean): PluginInfo
+    suspend fun uninstallPlugin(id: String)
 }

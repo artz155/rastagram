@@ -98,4 +98,54 @@ class AyuCoreIntegrationTest {
         assertTrue(decision is FfiGhostDecision.Suppress)
         assertEquals(1, core.ghostAudit(10u).size)
     }
+
+    @Test
+    fun `plugin install survives reopen and grants are explicit`() {
+        val packageFile = directory.resolve("demo.ayup").toFile()
+        java.util.zip.ZipOutputStream(packageFile.outputStream()).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("manifest.json"))
+            zip.write(
+                """
+                {
+                  "id": "demo_plugin",
+                  "name": "Demo plugin",
+                  "version": "1.0.0",
+                  "author": "test",
+                  "description": "integration",
+                  "runtime": "wasm",
+                  "entry_point": "rust/plugin.wasm",
+                  "api_version": 1,
+                  "permissions": ["messages.read", "network"]
+                }
+                """.trimIndent().toByteArray(),
+            )
+            zip.closeEntry()
+            zip.putNextEntry(java.util.zip.ZipEntry("rust/plugin.wasm"))
+            zip.write(byteArrayOf(0, 97, 115, 109))
+            zip.closeEntry()
+        }
+
+        var active = core!!
+        val inspection = active.pluginInspect(packageFile.absolutePath)
+        assertEquals("demo_plugin", inspection.id)
+        assertEquals(2, inspection.permissions.size)
+
+        val installed = active.pluginInstall(
+            packageFile.absolutePath,
+            approved = false,
+            grants = listOf("messages.read", "network"),
+        )
+        assertEquals(2, installed.granted.size)
+        assertTrue(!installed.enabled)
+
+        active.pluginSetEnabled("demo_plugin", true)
+        active.close()
+        active = AyuCore.open(directory.resolve("test.sqlite").toString())
+        core = active
+        val persisted = active.plugins().single()
+        assertTrue(persisted.enabled)
+        assertEquals(listOf("demo_plugin"), active.plugins().map { it.id })
+        active.pluginUninstall("demo_plugin")
+        assertTrue(active.plugins().isEmpty())
+    }
 }

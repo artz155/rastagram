@@ -18,14 +18,14 @@ history fetch and text send.**
   * SQLite schema v1 with WAL, keyset pagination, denormalised dialog rows,
     settings, plugin KV, additive migrations;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 99 tests pass; clippy `-D warnings` clean.
+  * 101 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`, `:benchmark`;
   * Compose chat list (search, archive switch, skeleton, empty state), chat
     history screen with paging and day separators, Ghost/diagnostics screen;
   * staged startup, process lifecycle + network observers, corruption quarantine;
   * generated UniFFI bindings committed; JNA dependency packaged;
-  * 9 JVM tests pass, including 2 real FFI round-trips against `ayu_ffi.dll`.
+  * 10 JVM tests pass, including 3 real FFI round-trips against `ayu_ffi.dll`.
 * **APK**: `:app:assembleDebug` succeeds; `libayu_ffi.so` (arm64-v8a) is packaged.
 * **WASM runtime** (`ayu-wasm`): no-import wasmi sandbox with fuel, memory and I/O caps, JSON event ABI, example plugin and 8 tests.
 * **Telegram MTProto vertical slice** (`ayu-mtproto`, grammers 0.12):
@@ -39,10 +39,11 @@ history fetch and text send.**
     AES-256-GCM data key and lives in app-private `filesDir`.
   * Verified by host compilation, 4 FSM tests and APK build. **No live account
     has been exercised yet** (no credentials/device in this environment).
-* **Plugin engine foundation**: `.ayup` inspection with ZIP/path/size limits,
-  manifest validation, 12 permissions with risk levels, registry with grants,
-  dependency checks, crash auto-disable and Safe Mode; static exteraGram
-  `.py`/`.plugin` metadata parsing (documented keys, legacy `__min_version__`).
+* **Plugin engine foundation**: `.ayup`/`.py` inspection with ZIP/path/size
+  limits, manifest validation, 12 permissions with risk levels, persisted
+  registry with grants, dependency checks, crash auto-disable and Safe Mode;
+  Compose installer with SAF file picking, permission review, enable/disable,
+  grant/revoke and uninstall; static exteraGram metadata parsing.
 * **Docs & CI**: architecture, tech stack, performance plan, exteraGram
   compatibility, security, roadmap, ADRs, GitHub Actions.
 

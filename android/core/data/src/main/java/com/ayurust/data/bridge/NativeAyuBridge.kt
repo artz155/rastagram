@@ -15,6 +15,9 @@ import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
 import com.ayurust.data.model.MessageStatus
+import com.ayurust.data.model.PluginInfo
+import com.ayurust.data.model.PluginInspection
+import com.ayurust.data.model.PluginPermission
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,6 +32,9 @@ import uniffi.ayu_ffi.FfiGhostSettings
 import uniffi.ayu_ffi.FfiGhostSettingsPatch
 import uniffi.ayu_ffi.FfiLifecycleEffect
 import uniffi.ayu_ffi.FfiLoginStep
+import uniffi.ayu_ffi.FfiPlugin
+import uniffi.ayu_ffi.FfiPluginInspection
+import uniffi.ayu_ffi.FfiPluginPermission
 import uniffi.ayu_ffi.FfiTelegramState
 import uniffi.ayu_ffi.FfiLifecycleState
 import uniffi.ayu_ffi.FfiMedia
@@ -261,6 +267,38 @@ class NativeAyuBridge private constructor(
         core.telegramSendText(chatId, text).toDomain()
     }
 
+    override suspend fun plugins(): List<PluginInfo> = call {
+        core.plugins().map(FfiPlugin::toDomain)
+    }
+
+    override suspend fun inspectPlugin(path: String): PluginInspection = call {
+        core.pluginInspect(path).toDomain()
+    }
+
+    override suspend fun installPlugin(
+        path: String,
+        approved: Boolean,
+        grants: List<String>,
+    ): PluginInfo = call {
+        core.pluginInstall(path, approved, grants).toDomain()
+    }
+
+    override suspend fun setPluginEnabled(id: String, enabled: Boolean): PluginInfo = call {
+        core.pluginSetEnabled(id, enabled).toDomain()
+    }
+
+    override suspend fun setPluginGrant(
+        id: String,
+        permission: String,
+        granted: Boolean,
+    ): PluginInfo = call {
+        core.pluginSetGrant(id, permission, granted).toDomain()
+    }
+
+    override suspend fun uninstallPlugin(id: String): Unit = call {
+        core.pluginUninstall(id)
+    }
+
     private suspend fun <T> call(block: () -> T): T = withContext(dispatcher) { block() }
 
     companion object {
@@ -420,4 +458,35 @@ private fun FfiTelegramState.toDomain(): TelegramAuthState = TelegramAuthState(
     me = me,
     phone = phone,
     passwordHint = passwordHint,
+)
+
+private fun FfiPluginPermission.toDomain(): PluginPermission =
+    PluginPermission(name = name, risk = risk)
+
+private fun FfiPlugin.toDomain(): PluginInfo = PluginInfo(
+    id = id,
+    name = name,
+    version = version,
+    author = author,
+    description = description,
+    runtime = runtime,
+    enabled = enabled,
+    trust = trust,
+    permissions = permissions.map(FfiPluginPermission::toDomain),
+    granted = granted,
+    crashCount = crashCount.toInt(),
+    lastFailure = lastFailure,
+)
+
+private fun FfiPluginInspection.toDomain(): PluginInspection = PluginInspection(
+    id = id,
+    name = name,
+    version = version,
+    author = author,
+    description = description,
+    runtime = runtime,
+    permissions = permissions.map(FfiPluginPermission::toDomain),
+    signaturePresent = signaturePresent,
+    fileCount = fileCount.toInt(),
+    totalBytes = totalBytes.toLong(),
 )

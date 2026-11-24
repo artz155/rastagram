@@ -48,7 +48,11 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
+fun SettingsScreen(
+    container: AppContainer,
+    onBack: () -> Unit,
+    onOpenPlugins: () -> Unit,
+) {
     val ghost by container.ghostRepository.settings.collectAsState()
     val audit by container.ghostRepository.audit.collectAsState()
     val bridgeStatus by container.bridgeProvider.status.collectAsState()
@@ -92,8 +96,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "account") {
-                Card {
+            item(key = "account") {                Card {
                     Column(Modifier.padding(14.dp)) {
                         Text(
                             telegram.me ?: "Telegram account",
@@ -117,6 +120,24 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                             },
                         ) {
                             Text("Sign out")
+                        }
+                    }
+                }
+            }
+
+            item(key = "plugins") {
+                Card {
+                    Column(Modifier.padding(14.dp)) {
+                        Text("Plugins", fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Install .ayup or legacy .py plugins, review permissions and " +
+                                "control grants. Code is not executed until enabled.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = onOpenPlugins) {
+                            Text("Manage plugins")
                         }
                     }
                 }

@@ -715,6 +715,18 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_on_visible(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_inspect(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_install(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_set_enabled(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_set_grant(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_uninstall(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_plugins(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_quick_check(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_record_incoming(
@@ -824,6 +836,18 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_on_terminate(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_on_visible(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_inspect(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_install(`ptr`: Long,`path`: RustBuffer.ByValue,`approved`: Byte,`grants`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_set_enabled(`ptr`: Long,`id`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_set_grant(`ptr`: Long,`id`: RustBuffer.ByValue,`permission`: RustBuffer.ByValue,`granted`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_uninstall(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_ayu_ffi_fn_method_ayucore_plugins(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_quick_check(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
@@ -1044,6 +1068,24 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_on_visible() and 0xFFFF) != 10304) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_inspect() and 0xFFFF) != 19020) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_install() and 0xFFFF) != 6620) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_set_enabled() and 0xFFFF) != 10986) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_set_grant() and 0xFFFF) != 35154) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_uninstall() and 0xFFFF) != 22899) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugins() and 0xFFFF) != 26398) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_quick_check() and 0xFFFF) != 23170) {
@@ -1618,6 +1660,26 @@ public interface AyuCoreInterface {
     
     fun `onVisible`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
     
+    /**
+     * Inspects a package without installing or executing it. Supports `.ayup`
+     * (ZIP) and legacy single-file `.py`/`.plugin` metadata.
+     */
+    fun `pluginInspect`(`path`: kotlin.String): FfiPluginInspection
+    
+    /**
+     * Installs an inspected package. `approved` maps to `TrustLevel::Approved`;
+     * otherwise high-risk grants are filtered out by the registry.
+     */
+    fun `pluginInstall`(`path`: kotlin.String, `approved`: kotlin.Boolean, `grants`: List<kotlin.String>): FfiPlugin
+    
+    fun `pluginSetEnabled`(`id`: kotlin.String, `enabled`: kotlin.Boolean): FfiPlugin
+    
+    fun `pluginSetGrant`(`id`: kotlin.String, `permission`: kotlin.String, `granted`: kotlin.Boolean): FfiPlugin
+    
+    fun `pluginUninstall`(`id`: kotlin.String)
+    
+    fun `plugins`(): List<FfiPlugin>
+    
     fun `quickCheck`(): kotlin.Boolean
     
     fun `recordIncoming`(`message`: FfiMessage, `incrementUnread`: kotlin.Boolean): kotlin.Boolean
@@ -2091,6 +2153,106 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         it,
         
         FfiConverterULong.lower(`nowMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Inspects a package without installing or executing it. Supports `.ayup`
+     * (ZIP) and legacy single-file `.py`/`.plugin` metadata.
+     */
+    @Throws(AyuException::class)override fun `pluginInspect`(`path`: kotlin.String): FfiPluginInspection {
+            return FfiConverterTypeFfiPluginInspection.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_plugin_inspect(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Installs an inspected package. `approved` maps to `TrustLevel::Approved`;
+     * otherwise high-risk grants are filtered out by the registry.
+     */
+    @Throws(AyuException::class)override fun `pluginInstall`(`path`: kotlin.String, `approved`: kotlin.Boolean, `grants`: List<kotlin.String>): FfiPlugin {
+            return FfiConverterTypeFfiPlugin.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_plugin_install(
+        it,
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterBoolean.lower(`approved`),
+        FfiConverterSequenceString.lower(`grants`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(AyuException::class)override fun `pluginSetEnabled`(`id`: kotlin.String, `enabled`: kotlin.Boolean): FfiPlugin {
+            return FfiConverterTypeFfiPlugin.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_plugin_set_enabled(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(AyuException::class)override fun `pluginSetGrant`(`id`: kotlin.String, `permission`: kotlin.String, `granted`: kotlin.Boolean): FfiPlugin {
+            return FfiConverterTypeFfiPlugin.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_plugin_set_grant(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterString.lower(`permission`),
+        FfiConverterBoolean.lower(`granted`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(AyuException::class)override fun `pluginUninstall`(`id`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_plugin_uninstall(
+        it,
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    }
+    
+    
+
+    override fun `plugins`(): List<FfiPlugin> {
+            return FfiConverterSequenceTypeFfiPlugin.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_plugins(
+        it,
+        _status)
 }
     }
     )
@@ -2886,6 +3048,215 @@ public object FfiConverterTypeFfiMessagePage: FfiConverterRustBuffer<FfiMessageP
             FfiConverterSequenceTypeFfiMessage.write(value.`messages`, buf)
             FfiConverterOptionalLong.write(value.`nextBeforeId`, buf)
             FfiConverterBoolean.write(value.`reachedStart`, buf)
+    }
+}
+
+
+
+data class FfiPlugin (
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `version`: kotlin.String
+    , 
+    var `author`: kotlin.String
+    , 
+    var `description`: kotlin.String
+    , 
+    var `runtime`: kotlin.String
+    , 
+    var `enabled`: kotlin.Boolean
+    , 
+    var `trust`: kotlin.String
+    , 
+    var `permissions`: List<FfiPluginPermission>
+    , 
+    var `granted`: List<kotlin.String>
+    , 
+    var `crashCount`: kotlin.UInt
+    , 
+    var `lastFailure`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPlugin: FfiConverterRustBuffer<FfiPlugin> {
+    override fun read(buf: ByteBuffer): FfiPlugin {
+        return FfiPlugin(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeFfiPluginPermission.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiPlugin) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`version`) +
+            FfiConverterString.allocationSize(value.`author`) +
+            FfiConverterString.allocationSize(value.`description`) +
+            FfiConverterString.allocationSize(value.`runtime`) +
+            FfiConverterBoolean.allocationSize(value.`enabled`) +
+            FfiConverterString.allocationSize(value.`trust`) +
+            FfiConverterSequenceTypeFfiPluginPermission.allocationSize(value.`permissions`) +
+            FfiConverterSequenceString.allocationSize(value.`granted`) +
+            FfiConverterUInt.allocationSize(value.`crashCount`) +
+            FfiConverterOptionalString.allocationSize(value.`lastFailure`)
+    )
+
+    override fun write(value: FfiPlugin, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`version`, buf)
+            FfiConverterString.write(value.`author`, buf)
+            FfiConverterString.write(value.`description`, buf)
+            FfiConverterString.write(value.`runtime`, buf)
+            FfiConverterBoolean.write(value.`enabled`, buf)
+            FfiConverterString.write(value.`trust`, buf)
+            FfiConverterSequenceTypeFfiPluginPermission.write(value.`permissions`, buf)
+            FfiConverterSequenceString.write(value.`granted`, buf)
+            FfiConverterUInt.write(value.`crashCount`, buf)
+            FfiConverterOptionalString.write(value.`lastFailure`, buf)
+    }
+}
+
+
+
+data class FfiPluginInspection (
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `version`: kotlin.String
+    , 
+    var `author`: kotlin.String
+    , 
+    var `description`: kotlin.String
+    , 
+    var `runtime`: kotlin.String
+    , 
+    var `permissions`: List<FfiPluginPermission>
+    , 
+    var `signaturePresent`: kotlin.Boolean
+    , 
+    var `fileCount`: kotlin.UInt
+    , 
+    var `totalBytes`: kotlin.ULong
+    , 
+    var `entrySource`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPluginInspection: FfiConverterRustBuffer<FfiPluginInspection> {
+    override fun read(buf: ByteBuffer): FfiPluginInspection {
+        return FfiPluginInspection(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeFfiPluginPermission.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiPluginInspection) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`version`) +
+            FfiConverterString.allocationSize(value.`author`) +
+            FfiConverterString.allocationSize(value.`description`) +
+            FfiConverterString.allocationSize(value.`runtime`) +
+            FfiConverterSequenceTypeFfiPluginPermission.allocationSize(value.`permissions`) +
+            FfiConverterBoolean.allocationSize(value.`signaturePresent`) +
+            FfiConverterUInt.allocationSize(value.`fileCount`) +
+            FfiConverterULong.allocationSize(value.`totalBytes`) +
+            FfiConverterOptionalString.allocationSize(value.`entrySource`)
+    )
+
+    override fun write(value: FfiPluginInspection, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`version`, buf)
+            FfiConverterString.write(value.`author`, buf)
+            FfiConverterString.write(value.`description`, buf)
+            FfiConverterString.write(value.`runtime`, buf)
+            FfiConverterSequenceTypeFfiPluginPermission.write(value.`permissions`, buf)
+            FfiConverterBoolean.write(value.`signaturePresent`, buf)
+            FfiConverterUInt.write(value.`fileCount`, buf)
+            FfiConverterULong.write(value.`totalBytes`, buf)
+            FfiConverterOptionalString.write(value.`entrySource`, buf)
+    }
+}
+
+
+
+data class FfiPluginPermission (
+    var `name`: kotlin.String
+    , 
+    var `risk`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPluginPermission: FfiConverterRustBuffer<FfiPluginPermission> {
+    override fun read(buf: ByteBuffer): FfiPluginPermission {
+        return FfiPluginPermission(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiPluginPermission) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`risk`)
+    )
+
+    override fun write(value: FfiPluginPermission, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`risk`, buf)
     }
 }
 
@@ -3795,6 +4166,34 @@ public object FfiConverterOptionalTypeFfiMedia: FfiConverterRustBuffer<FfiMedia?
 /**
  * @suppress
  */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFfiChat: FfiConverterRustBuffer<List<FfiChat>> {
     override fun read(buf: ByteBuffer): List<FfiChat> {
         val len = buf.getInt()
@@ -3869,6 +4268,62 @@ public object FfiConverterSequenceTypeFfiMessage: FfiConverterRustBuffer<List<Ff
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiMessage.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiPlugin: FfiConverterRustBuffer<List<FfiPlugin>> {
+    override fun read(buf: ByteBuffer): List<FfiPlugin> {
+        val len = buf.getInt()
+        return List<FfiPlugin>(len) {
+            FfiConverterTypeFfiPlugin.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiPlugin>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiPlugin.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiPlugin>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiPlugin.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiPluginPermission: FfiConverterRustBuffer<List<FfiPluginPermission>> {
+    override fun read(buf: ByteBuffer): List<FfiPluginPermission> {
+        val len = buf.getInt()
+        return List<FfiPluginPermission>(len) {
+            FfiConverterTypeFfiPluginPermission.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiPluginPermission>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiPluginPermission.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiPluginPermission>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiPluginPermission.write(it, buf)
         }
     }
 }
