@@ -151,6 +151,8 @@ dependencies = [
  "ayu-mtproto",
  "ayu-plugins",
  "ayu-storage",
+ "ayu-wasm",
+ "serde_json",
  "thiserror",
  "uniffi",
 ]

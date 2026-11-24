@@ -82,4 +82,5 @@ interface AyuBridge {
     suspend fun setPluginEnabled(id: String, enabled: Boolean): PluginInfo
     suspend fun setPluginGrant(id: String, permission: String, granted: Boolean): PluginInfo
     suspend fun uninstallPlugin(id: String)
+    suspend fun pluginRun(id: String, eventJson: String): String
 }

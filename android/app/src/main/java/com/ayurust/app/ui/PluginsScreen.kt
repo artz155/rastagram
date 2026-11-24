@@ -116,6 +116,17 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
                     }
                 }
             }
+            state.testOutput?.let { output ->
+                item(key = "test-output") {
+                    Card {
+                        Text(
+                            output,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                        )
+                    }
+                }
+            }
             if (state.plugins.isEmpty()) {
                 item(key = "empty") {
                     Text(
@@ -134,6 +145,7 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
                         viewModel.setGrant(plugin.id, permission, granted)
                     },
                     onUninstall = { viewModel.uninstall(plugin.id) },
+                    onTest = { viewModel.test(plugin.id) },
                 )
             }
         }
@@ -156,6 +168,7 @@ private fun PluginCard(
     onToggle: (Boolean) -> Unit,
     onGrant: (String, Boolean) -> Unit,
     onUninstall: () -> Unit,
+    onTest: () -> Unit,
 ) {
     Card {
         Column(Modifier.padding(14.dp)) {
@@ -213,12 +226,13 @@ private fun PluginCard(
                     }
                 }
             }
-            TextButton(
-                onClick = onUninstall,
-                enabled = !busy,
-                modifier = Modifier.align(Alignment.End),
-            ) {
-                Text("Uninstall")
+            Row(modifier = Modifier.align(Alignment.End)) {
+                TextButton(onClick = onTest, enabled = !busy && plugin.enabled) {
+                    Text("Test")
+                }
+                TextButton(onClick = onUninstall, enabled = !busy) {
+                    Text("Uninstall")
+                }
             }
         }
     }

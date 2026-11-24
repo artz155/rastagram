@@ -56,6 +56,10 @@ class PluginRepository(
         it.uninstallPlugin(id).also { refreshInternal() }
     }
 
+    suspend fun run(id: String, eventJson: String = "{}"): Result<String> = call {
+        it.pluginRun(id, eventJson)
+    }
+
     private suspend fun refreshInternal() {
         provider.bridge?.let { _plugins.value = withContext(dispatcher) { it.plugins() } }
     }

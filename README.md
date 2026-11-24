@@ -23,7 +23,7 @@ and the law allow it.
 | Compose UI: chat list, conversation history, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
 | Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
 | Plugin system: `.ayup`/`.py` inspection, manifests, permissions, registry, Safe Mode, installer UI, exteraGram metadata parsing | Implemented, unit-tested |
-| WASM plugin runtime | Sandboxed pure-transform host implemented (wasmi); permissioned host APIs pending |
+| WASM plugin runtime | Sandboxed pure-transform host implemented (wasmi), runnable from the plugin screen; permissioned host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
 | MTProto: login (code/2FA), dialog + history sync, send text, live new/edit/delete updates, Ghost-aware read receipts | Implemented in `ayu-mtproto`; media, flood-wait UX and live account testing pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |

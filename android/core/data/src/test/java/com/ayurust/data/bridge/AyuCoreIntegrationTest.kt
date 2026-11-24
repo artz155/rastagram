@@ -121,7 +121,26 @@ class AyuCoreIntegrationTest {
             )
             zip.closeEntry()
             zip.putNextEntry(java.util.zip.ZipEntry("rust/plugin.wasm"))
-            zip.write(byteArrayOf(0, 97, 115, 109))
+            zip.write(
+                """
+                (module
+                  (memory (export "memory") 1)
+                  (global ${'$'}next (mut i32) (i32.const 1024))
+                  (func ${'$'}ayu_alloc (export "ayu_alloc") (param ${'$'}len i32) (result i32)
+                    (local ${'$'}ptr i32)
+                    (local.set ${'$'}ptr (global.get ${'$'}next))
+                    (global.set ${'$'}next (i32.add (global.get ${'$'}next) (local.get ${'$'}len)))
+                    (local.get ${'$'}ptr))
+                  (func (export "ayu_handle") (param ${'$'}ptr i32) (param ${'$'}len i32) (result i64)
+                    (local ${'$'}out i32)
+                    (local.set ${'$'}out (call ${'$'}ayu_alloc (i32.const 2)))
+                    (i32.store8 (local.get ${'$'}out) (i32.const 123))
+                    (i32.store8 (i32.add (local.get ${'$'}out) (i32.const 1)) (i32.const 125))
+                    (i64.or
+                      (i64.shl (i64.extend_i32_u (local.get ${'$'}out)) (i64.const 32))
+                      (i64.extend_i32_u (i32.const 2)))))
+                """.trimIndent().toByteArray(),
+            )
             zip.closeEntry()
         }
 
@@ -139,6 +158,7 @@ class AyuCoreIntegrationTest {
         assertTrue(!installed.enabled)
 
         active.pluginSetEnabled("demo_plugin", true)
+        assertEquals("{}", active.pluginRun("demo_plugin", "{}"))
         active.close()
         active = AyuCore.open(directory.resolve("test.sqlite").toString())
         core = active

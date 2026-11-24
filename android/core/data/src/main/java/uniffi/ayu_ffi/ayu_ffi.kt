@@ -719,6 +719,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_install(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_run(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_set_enabled(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_set_grant(
@@ -840,6 +842,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_inspect(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_install(`ptr`: Long,`path`: RustBuffer.ByValue,`approved`: Byte,`grants`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_run(`ptr`: Long,`id`: RustBuffer.ByValue,`eventJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_set_enabled(`ptr`: Long,`id`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1074,6 +1078,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_install() and 0xFFFF) != 6620) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_run() and 0xFFFF) != 62095) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_set_enabled() and 0xFFFF) != 10986) {
@@ -1672,6 +1679,13 @@ public interface AyuCoreInterface {
      */
     fun `pluginInstall`(`path`: kotlin.String, `approved`: kotlin.Boolean, `grants`: List<kotlin.String>): FfiPlugin
     
+    /**
+     * Runs one JSON event through an enabled WASM plugin. Python execution is
+     * intentionally rejected until the Chaquopy host exists. The WASM host has
+     * no imports, so the plugin cannot reach messages, storage or the network.
+     */
+    fun `pluginRun`(`id`: kotlin.String, `eventJson`: kotlin.String): kotlin.String
+    
     fun `pluginSetEnabled`(`id`: kotlin.String, `enabled`: kotlin.Boolean): FfiPlugin
     
     fun `pluginSetGrant`(`id`: kotlin.String, `permission`: kotlin.String, `granted`: kotlin.Boolean): FfiPlugin
@@ -2193,6 +2207,27 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterString.lower(`path`),
         FfiConverterBoolean.lower(`approved`),
         FfiConverterSequenceString.lower(`grants`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Runs one JSON event through an enabled WASM plugin. Python execution is
+     * intentionally rejected until the Chaquopy host exists. The WASM host has
+     * no imports, so the plugin cannot reach messages, storage or the network.
+     */
+    @Throws(AyuException::class)override fun `pluginRun`(`id`: kotlin.String, `eventJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_plugin_run(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterString.lower(`eventJson`),_status)
 }
     }
     )

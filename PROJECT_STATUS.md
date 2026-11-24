@@ -43,7 +43,8 @@ history fetch and text send.**
   limits, manifest validation, 12 permissions with risk levels, persisted
   registry with grants, dependency checks, crash auto-disable and Safe Mode;
   Compose installer with SAF file picking, permission review, enable/disable,
-  grant/revoke and uninstall; static exteraGram metadata parsing.
+  grant/revoke, uninstall and a WASM test-event runner; static exteraGram
+  metadata parsing.
 * **Docs & CI**: architecture, tech stack, performance plan, exteraGram
   compatibility, security, roadmap, ADRs, GitHub Actions.
 

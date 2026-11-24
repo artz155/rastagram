@@ -299,6 +299,10 @@ class NativeAyuBridge private constructor(
         core.pluginUninstall(id)
     }
 
+    override suspend fun pluginRun(id: String, eventJson: String): String = call {
+        core.pluginRun(id, eventJson)
+    }
+
     private suspend fun <T> call(block: () -> T): T = withContext(dispatcher) { block() }
 
     companion object {

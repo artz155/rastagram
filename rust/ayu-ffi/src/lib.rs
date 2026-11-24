@@ -13,12 +13,13 @@ use ayu_core::model::{
     ChatKind, ChatSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
 };
 use ayu_mtproto::{LoginStep, MtError, RemoteChatKind, TelegramConfig, TelegramSession};
-use ayu_plugins::package::inspect_ayup;
+use ayu_plugins::package::{inspect_ayup, read_package_entry};
 use ayu_plugins::{
     python_metadata, InstalledPlugin, Manifest, Permission, PermissionSet, PluginError,
     PluginRegistry, TrustLevel,
 };
 use ayu_storage::{StorageError, Store};
+use ayu_wasm::{WasmLimits, WasmRuntime};
 
 uniffi::setup_scaffolding!();
 
@@ -1028,6 +1029,7 @@ impl AyuCore {
             },
             requested,
         )?;
+        state.plugins.set_package_path(&id, path)?;
         persist_plugins(&mut state)?;
         state
             .plugins
@@ -1076,6 +1078,64 @@ impl AyuCore {
         let mut state = self.lock();
         state.plugins.uninstall(&id)?;
         persist_plugins(&mut state)
+    }
+
+    /// Runs one JSON event through an enabled WASM plugin. Python execution is
+    /// intentionally rejected until the Chaquopy host exists. The WASM host has
+    /// no imports, so the plugin cannot reach messages, storage or the network.
+    pub fn plugin_run(&self, id: String, event_json: String) -> AyuResult<String> {
+        let (path, entry, runtime) = {
+            let state = self.lock();
+            let plugin = state
+                .plugins
+                .get(&id)
+                .ok_or_else(|| AyuError::InvalidArgument("plugin not found".into()))?;
+            if !plugin.enabled {
+                return Err(AyuError::InvalidArgument("plugin is disabled".into()));
+            }
+            let path = plugin.package_path.clone().ok_or_else(|| {
+                AyuError::InvalidArgument("plugin package path is missing".into())
+            })?;
+            (
+                path,
+                plugin.manifest.entry_point.clone(),
+                plugin.manifest.runtime,
+            )
+        };
+        if runtime != ayu_plugins::PluginRuntime::Wasm {
+            return Err(AyuError::InvalidArgument(
+                "Python plugins are not executable yet".into(),
+            ));
+        }
+        let event: serde_json::Value = serde_json::from_str(&event_json)
+            .map_err(|error| AyuError::InvalidArgument(format!("event JSON: {error}")))?;
+        let result = (|| -> AyuResult<String> {
+            let package = std::fs::read(&path).map_err(|error| {
+                AyuError::InvalidArgument(format!("cannot read plugin: {error}"))
+            })?;
+            let wasm = read_package_entry(&package, &entry)?;
+            let mut plugin = WasmRuntime::new(WasmLimits::default())
+                .load(&wasm)
+                .map_err(|error| AyuError::InvalidArgument(error.to_string()))?;
+            let value = plugin
+                .handle_json(&event)
+                .map_err(|error| AyuError::InvalidArgument(error.to_string()))?;
+            serde_json::to_string(&value)
+                .map_err(|error| AyuError::InvalidArgument(error.to_string()))
+        })();
+        match &result {
+            Ok(_) => {
+                let mut state = self.lock();
+                state.plugins.record_success(&id)?;
+                persist_plugins(&mut state)?;
+            }
+            Err(error) => {
+                let mut state = self.lock();
+                state.plugins.record_crash(&id, error.to_string())?;
+                persist_plugins(&mut state)?;
+            }
+        }
+        result
     }
 
     // ------------------------------------------------------------- settings

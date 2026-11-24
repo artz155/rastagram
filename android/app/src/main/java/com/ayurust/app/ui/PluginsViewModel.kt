@@ -16,6 +16,7 @@ data class PluginsUiState(
     val plugins: List<PluginInfo> = emptyList(),
     val inspection: PluginInspection? = null,
     val inspectPath: String? = null,
+    val testOutput: String? = null,
     val busy: Boolean = false,
     val error: String? = null,
 )
@@ -72,6 +73,14 @@ class PluginsViewModel(private val repository: PluginRepository) : ViewModel() {
 
     fun uninstall(id: String) = run {
         repository.uninstall(id).onFailure(::report)
+    }
+
+    fun test(id: String) = run {
+        repository.run(id, "{}")
+            .onSuccess { output ->
+                _state.update { it.copy(testOutput = "$id -> $output") }
+            }
+            .onFailure(::report)
     }
 
     fun clearError() {

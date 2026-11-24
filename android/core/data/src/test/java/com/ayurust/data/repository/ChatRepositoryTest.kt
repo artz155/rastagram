@@ -110,6 +110,8 @@ class ChatRepositoryTest {
             granted: Boolean,
         ): PluginInfo = error("not used")
         override suspend fun uninstallPlugin(id: String) = Unit
+        override suspend fun pluginRun(id: String, eventJson: String): String =
+            error("not used")
     }
 
     private fun chat(id: Long, unread: Int = 0) = Chat(

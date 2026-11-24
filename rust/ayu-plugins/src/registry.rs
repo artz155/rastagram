@@ -35,6 +35,9 @@ pub struct InstalledPlugin {
     pub granted: PermissionSet,
     pub crash_count: u32,
     pub last_failure: Option<String>,
+    /// Absolute path to the imported package, when known. Kept outside the
+    /// manifest so the manifest stays portable.
+    pub package_path: Option<String>,
 }
 
 impl InstalledPlugin {
@@ -65,6 +68,8 @@ struct PluginSnapshot {
     granted: Vec<String>,
     crash_count: u32,
     last_failure: Option<String>,
+    #[serde(default)]
+    package_path: Option<String>,
 }
 
 impl Default for PluginRegistry {
@@ -128,6 +133,7 @@ impl PluginRegistry {
                         .collect(),
                     crash_count: plugin.crash_count,
                     last_failure: plugin.last_failure.clone(),
+                    package_path: plugin.package_path.clone(),
                 })
                 .collect(),
             safe_mode: self.safe_mode,
@@ -165,6 +171,7 @@ impl PluginRegistry {
                     granted,
                     crash_count: entry.crash_count,
                     last_failure: entry.last_failure,
+                    package_path: entry.package_path,
                 },
             );
         }
@@ -191,6 +198,7 @@ impl PluginRegistry {
                 granted,
                 crash_count: 0,
                 last_failure: None,
+                package_path: None,
             },
         );
         Ok(())
@@ -268,6 +276,17 @@ impl PluginRegistry {
             .get_mut(id)
             .ok_or_else(|| PluginError::NotInstalled(id.to_string()))?;
         plugin.enabled = false;
+        Ok(())
+    }
+
+    /// Records where the imported package lives. The registry stores the path
+    /// verbatim; the caller is responsible for app-private placement.
+    pub fn set_package_path(&mut self, id: &str, path: impl Into<String>) -> PluginResult<()> {
+        let plugin = self
+            .plugins
+            .get_mut(id)
+            .ok_or_else(|| PluginError::NotInstalled(id.to_string()))?;
+        plugin.package_path = Some(path.into());
         Ok(())
     }
 

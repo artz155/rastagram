@@ -20,6 +20,7 @@ ayu-core = { path = "rust/ayu-core" }
 ayu-mtproto = { path = "rust/ayu-mtproto" }
 ayu-plugins = { path = "rust/ayu-plugins" }
 ayu-storage = { path = "rust/ayu-storage" }
+ayu-wasm = { path = "rust/ayu-wasm" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.140"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
