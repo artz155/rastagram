@@ -17,6 +17,15 @@ class AyuApplication : Application() {
         // of one Activity: it reports BACKGROUND when the last Activity stops.
         ProcessLifecycleOwner.get().lifecycle.addObserver(container.lifecycleCoordinator)
 
+        // Lock the app when it goes to the background, like a passcode screen.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                    container.appLock.lockIfEnabled()
+                }
+            },
+        )
+
         // Stage B starts immediately but never blocks the first frame: work is
         // dispatched to an IO coroutine inside StartupCoordinator.
         container.startup.start()

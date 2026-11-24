@@ -68,6 +68,10 @@ fun SettingsScreen(
     var checkResult by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
+    var lockOpen by remember { mutableStateOf(false) }
+    var lockPin by remember { mutableStateOf("") }
+    var lockConfirm by remember { mutableStateOf("") }
+    var lockError by remember { mutableStateOf<String?>(null) }
     var filtersText by remember { mutableStateOf("") }
     var mediaBytes by remember { mutableStateOf(0L) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
@@ -251,6 +255,22 @@ fun SettingsScreen(
                     onClick = onOpenDeleted,
                 )
             }
+            item(key = "app-lock") {
+                SettingAction(
+                    title = "App lock",
+                    description = if (container.appLock.isEnabled) {
+                        "A PIN is required to open the app after it leaves the foreground."
+                    } else {
+                        "Protect the app with a 4-8 digit PIN. Stored as a PBKDF2 hash."
+                    },
+                    onClick = {
+                        lockPin = ""
+                        lockConfirm = ""
+                        lockError = null
+                        lockOpen = true
+                    },
+                )
+            }
             item(key = "filters") {
                 SettingAction(
                     title = "Message filters",
@@ -392,6 +412,80 @@ fun SettingsScreen(
         }
     }
 
+    if (lockOpen) {
+        val enabled = container.appLock.isEnabled
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { lockOpen = false },
+            title = { Text(if (enabled) "Turn off app lock" else "Set app lock PIN") },
+            text = {
+                Column {
+                    Text(
+                        if (enabled) {
+                            "Enter the current PIN to remove the lock."
+                        } else {
+                            "Choose a 4-8 digit PIN. It is stored as a PBKDF2 hash, not as plain text."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = lockPin,
+                        onValueChange = { lockPin = it.filter(Char::isDigit).take(8) },
+                        label = { Text("PIN") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+                        ),
+                        visualTransformation =
+                            androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    )
+                    if (!enabled) {
+                        Spacer(Modifier.height(8.dp))
+                        androidx.compose.material3.OutlinedTextField(
+                            value = lockConfirm,
+                            onValueChange = { lockConfirm = it.filter(Char::isDigit).take(8) },
+                            label = { Text("Repeat PIN") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+                            ),
+                            visualTransformation =
+                                androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        )
+                    }
+                    lockError?.let {
+                        Spacer(Modifier.height(6.dp))
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        if (enabled) {
+                            if (container.appLock.verify(lockPin)) {
+                                container.appLock.disable()
+                                lockOpen = false
+                            } else {
+                                lockError = "Wrong PIN"
+                            }
+                        } else if (lockPin.length < 4) {
+                            lockError = "PIN must have at least 4 digits"
+                        } else if (lockPin != lockConfirm) {
+                            lockError = "PINs do not match"
+                        } else {
+                            container.appLock.setPin(lockPin)
+                            lockOpen = false
+                        }
+                    },
+                ) { Text(if (enabled) "Turn off" else "Save") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { lockOpen = false }) { Text("Cancel") }
+            },
+        )
+    }
     if (filtersOpen) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { filtersOpen = false },

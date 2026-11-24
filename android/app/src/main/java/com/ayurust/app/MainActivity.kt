@@ -31,12 +31,19 @@ class MainActivity : ComponentActivity() {
         val container = (application as AyuApplication).container
         setContent {
             AyuTheme {
-                AyuApp(
-                    container = container,
-                    initialChatId = openChatId,
-                    initialChatTitle = openChatTitle,
-                    openNonce = openNonce,
-                )
+                if (container.appLock.locked) {
+                    com.ayurust.app.ui.LockScreen(
+                        lock = container.appLock,
+                        onUnlocked = {},
+                    )
+                } else {
+                    AyuApp(
+                        container = container,
+                        initialChatId = openChatId,
+                        initialChatTitle = openChatTitle,
+                        openNonce = openNonce,
+                    )
+                }
             }
         }
     }

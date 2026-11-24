@@ -73,6 +73,7 @@ search and background notifications.**
 * **Parity inventory**: `docs/AYUGRAM_PARITY.md` maps 43 AyuGram/exteraGram features (source paths, behaviour, our status, plan, effort) from `AyuGram/AyuGram4A`, `exteraSquad/exteraGram` and `AyuGram/AyuGramDocs`.
 * **Python runtime** (Chaquopy CPython 3.8): `on_event` dispatch with a minimal `ayu` module (`log`, `kv_get`, `kv_set`), storage grant enforced inside the host, exceptions returned as JSON and counted as crashes; `plugins/examples/hello.py` and `docs/PLUGINS.md`. Verified against the host interpreter; on-device run pending.
 * **Chat feature wave**: server-side translation (`messages.translateText`), per-chat mute (`account.updateNotifySettings`), scheduled send (composer menu), pinned-message bar, self profile (name/@username/phone), horizontal folder paging, and motion polish (screen transitions, list item animations, bubble appear, reaction chips) shared through `AyuMotion`.
+* **App lock**: 4-8 digit PIN hashed with PBKDF2-HMAC-SHA256 (120k iterations, random salt), auto-locked via `ProcessLifecycleOwner`, setup/disable in Settings, full-screen keypad gate.
 * **Licensing**: exteraGram and AyuGram4A are GPL-3.0, compatible with this project's GPL-3.0-or-later; their plugin formats are reused, their Java-bound runtime is not portable (documented in `docs/PLUGINS.md`).
 * **Docs & CI**: architecture, tech stack, performance plan, exteraGram
   compatibility, security, roadmap, ADRs, GitHub Actions.

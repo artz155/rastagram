@@ -42,6 +42,7 @@ class AppContainer(context: Context) {
     val pluginRepository = PluginRepository(bridgeProvider)
     val cacheRepository = CacheRepository(appContext.cacheDir)
     val secrets = SecretStore(appContext)
+    val appLock = com.ayurust.app.security.AppLock(appContext)
     val telegramRepository = TelegramRepository(
         provider = bridgeProvider,
         sessionFile = File(appContext.filesDir, "telegram.session"),
