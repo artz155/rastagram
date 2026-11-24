@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.ayurust.data.model.MessageSearchHit
 import com.ayurust.data.repository.MessageRepository
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +62,8 @@ class SearchViewModel(
                     current
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Throwable) {
             _state.update {
                 it.copy(loading = false, error = error.message ?: "search failed")
