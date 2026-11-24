@@ -24,7 +24,7 @@ import java.io.File
  * explicit and constructed off the main thread where it matters.
  */
 class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val bridgeProvider = AyuBridgeProvider { openBridge() }

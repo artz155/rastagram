@@ -47,9 +47,13 @@ fun AyuApp(container: AppContainer) {
     val loginState by loginViewModel.state.collectAsState()
 
     LaunchedEffect(telegram.authorized) {
+        val context = container.appContext
         if (telegram.authorized) {
+            runCatching { UpdateService.start(context) }
             container.telegramRepository.syncDialogs()
             container.chatRepository.refresh()
+        } else {
+            runCatching { UpdateService.stop(context) }
         }
     }
 

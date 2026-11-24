@@ -24,7 +24,8 @@ history fetch and text send.**
   * Compose chat list (search, archive switch, skeleton, empty state), local
     message search with jump-to-chat, chat history screen with paging and day
     separators, Ghost/diagnostics screen;
-  * staged startup, process lifecycle + network observers, corruption quarantine;
+  * foreground sync service posts per-chat notifications for missed messages
+    while the UI is not visible, skips muted dialogs, and stops on logout;
   * generated UniFFI bindings committed; JNA dependency packaged;
   * 10 JVM tests pass, including 3 real FFI round-trips against `ayu_ffi.dll`.
 * **APK**: `:app:assembleDebug` succeeds; `libayu_ffi.so` (arm64-v8a) is packaged.

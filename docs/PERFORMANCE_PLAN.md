@@ -1,4 +1,4 @@
-﻿# Performance plan
+# Performance plan
 
 > **Device performance numbers are not claimed yet.** Host-side storage numbers
 > are recorded below; Android startup/frame/battery budgets still need a named
@@ -12,7 +12,7 @@
 | First frame, cold start | в‰¤ 500 ms on the reference device | UI must not wait for Rust/SQLite/network |
 | Chat list ready (local) | в‰¤ 150 ms after first frame for the first page | one indexed query, в‰¤ 60 rows |
 | Empty DB startup | no blocking work on main thread | Rust open + migration on IO |
-| Idle CPU (BACKGROUND/IDLE) | в‰€ 0 %; no wakeups caused by AyuRust | no polling, no timers, no foreground service |
+| Idle CPU (BACKGROUND/IDLE) | target <= 0.5% while authorized | foreground sync service polls every 10 s only when the UI is not visible; no app timers when logged out |
 | Ghost Mode overhead | 0 background cost when off; O(1) policy check when on | call-site policy, not a service |
 | Scrolling | 60 fps on the reference device, no allocations per row | avatars are text+colour, stable keys/content types |
 | Memory | bounded caches; no full history in RAM | dialog list bounded by account size (one small row per chat), 5 000-message session window, byte-budgeted LRU |

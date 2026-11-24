@@ -37,7 +37,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 
 ## P2 — Product surface
 
-- [ ] Notifications pipeline with per-chat settings and Doze-safe delivery.
+- [x] Notifications pipeline: foreground sync service, per-chat alerts, muted dialogs skipped; Doze/per-chat settings still pending.
 - [x] Per-chat drafts persisted locally and restored in the composer.
 - [x] Local message search across synced history, with chat titles and jump-to-chat.
 - [ ] Folders/archive UI, read state, reactions, pins, forwarding.
