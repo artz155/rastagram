@@ -114,6 +114,23 @@ class ChatRepositoryTest {
         override suspend fun telegramPollUpdates(): Int = 0
         override suspend fun telegramMarkRead(chatId: Long): Boolean = false
         override suspend fun telegramSendTyping(chatId: Long): Boolean = false
+        override suspend fun telegramScheduleMessage(
+            chatId: Long,
+            text: String,
+            replyTo: Long?,
+            sendAtUnixSeconds: Long,
+        ): Message = error("not used")
+        override suspend fun telegramSetMuted(chatId: Long, muted: Boolean): Boolean = muted
+        override suspend fun telegramSearchMessages(chatId: Long, query: String, limit: Int) =
+            emptyList<Message>()
+        override suspend fun telegramPinnedMessage(chatId: Long): Message? = null
+        override suspend fun telegramTranslateMessage(
+            chatId: Long,
+            messageId: Long,
+            toLang: String,
+        ): String = ""
+        override suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile =
+            com.ayurust.data.model.SelfProfile(0L, "", null, null)
         override suspend fun telegramSetOnline(online: Boolean): Boolean = false
         override suspend fun telegramFetchHistory(
             chatId: Long,
@@ -197,6 +214,9 @@ class ChatRepositoryTest {
         override suspend fun uninstallPlugin(id: String) = Unit
         override suspend fun pluginRun(id: String, eventJson: String): String =
             error("not used")
+        override suspend fun pluginPythonScript(
+            id: String,
+        ): com.ayurust.data.model.PluginScript? = null
         override suspend fun trustedSigners(): List<String> = emptyList()
         override suspend fun trustSigner(key: String) = Unit
         override suspend fun revokeSigner(key: String) = Unit

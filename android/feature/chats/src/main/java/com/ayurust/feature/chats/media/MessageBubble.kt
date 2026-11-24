@@ -1,7 +1,16 @@
 package com.ayurust.feature.chats.media
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,32 +29,64 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessageStatus
+import com.ayurust.data.model.Reaction
+import com.ayurust.ui.animation.AyuMotion
+import com.ayurust.ui.animation.LocalAyuMotionEnabled
 import com.ayurust.ui.components.formatByteSize
 import com.ayurust.ui.components.formatMessageTime
 import java.io.File
@@ -71,97 +112,173 @@ internal fun MessageBubble(
     selected: Boolean = false,
     voicePlayback: com.ayurust.feature.chats.VoicePlayback? = null,
     onVoiceToggle: (Message) -> Unit = {},
+    joinsPrevious: Boolean = false,
+    joinsNext: Boolean = false,
+    translatedText: String? = null,
 ) {
+    val colors = MaterialTheme.colorScheme
     val media = message.media
     val outgoing = message.outgoing
     val sticker = media?.takeIf { it.kind == MediaKind.STICKER }
-    Column {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
-    ) {
-        if (sticker != null && message.text.isBlank()) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 148.dp)
-                    .combinedClickable(onClick = {}, onLongClick = onLongPress),
-            ) {
-                StickerImage(message, sticker, thumbnailPath)
-            }
-        } else {
-            Surface(
-                shape = RoundedCornerShape(
-                    topStart = 16.dp,
-                    topEnd = 16.dp,
-                    bottomStart = if (outgoing) 16.dp else 4.dp,
-                    bottomEnd = if (outgoing) 4.dp else 16.dp,
-                ),
-                color = if (outgoing) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-                modifier = Modifier
-                    .widthIn(max = 280.dp)
-                    .then(
-                        if (selected) {
-                            Modifier.border(
-                                2.dp,
-                                MaterialTheme.colorScheme.primary,
-                                RoundedCornerShape(16.dp),
+    val colorsForBubble = messageBubbleColors(outgoing)
+    val topEdge = if (joinsPrevious) 8.dp else 18.dp
+    val bottomEdge = if (joinsNext) 8.dp else 5.dp
+    val shape = RoundedCornerShape(
+        topStart = if (outgoing) 18.dp else topEdge,
+        topEnd = if (outgoing) topEdge else 18.dp,
+        bottomStart = if (outgoing) 18.dp else bottomEdge,
+        bottomEnd = if (outgoing) bottomEdge else 18.dp,
+    )
+    val selectionBorder = if (selected) BorderStroke(2.dp, colors.primary) else null
+    Column(optimisticEntrance(message)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = if (joinsPrevious) 2.dp else 6.dp),
+            horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
+        ) {
+            if (sticker != null && message.text.isBlank()) {
+                val stickerShape = RoundedCornerShape(16.dp)
+                Surface(
+                    shape = stickerShape,
+                    color = if (selected) colors.primary.copy(alpha = 0.14f) else Color.Transparent,
+                    border = selectionBorder,
+                    modifier = Modifier
+                        .widthIn(max = 148.dp)
+                        .clip(stickerShape)
+                        .combinedClickable(onClick = {}, onLongClick = onLongPress),
+                ) {
+                    StickerImage(message, sticker, thumbnailPath, overlayMeta = true)
+                }
+            } else {
+                Surface(
+                    shape = shape,
+                    color = if (selected) lerp(colorsForBubble.fill, colors.primary, 0.10f) else colorsForBubble.fill,
+                    contentColor = colorsForBubble.content,
+                    border = selectionBorder,
+                    modifier = Modifier
+                        .layout { measurable, constraints ->
+                            val maxWidth = if (constraints.hasBoundedWidth) {
+                                (constraints.maxWidth * 0.86f).toInt().coerceAtLeast(constraints.minWidth)
+                            } else {
+                                constraints.maxWidth
+                            }
+                            val bubble = measurable.measure(constraints.copy(maxWidth = maxWidth))
+                            layout(bubble.width, bubble.height) { bubble.placeRelative(0, 0) }
+                        }
+                        .widthIn(max = 340.dp)
+                        .clip(shape)
+                        .combinedClickable(onClick = onTap, onLongClick = onLongPress),
+                ) {
+                    Column {
+                        val replyToId = message.replyTo
+                        if (replyToId != null) {
+                            ReplyPreview(
+                                repliedTo = repliedTo,
+                                replyToId = replyToId,
+                                modifier = Modifier.padding(start = 10.dp, top = 6.dp, end = 10.dp),
                             )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .combinedClickable(onClick = onTap, onLongClick = onLongPress),
-            ) {
-                Column {
-                    val replyToId = message.replyTo
-                    if (replyToId != null) {
-                        ReplyPreview(
-                            repliedTo = repliedTo,
-                            replyToId = replyToId,
-                            modifier = Modifier.padding(start = 10.dp, top = 6.dp, end = 10.dp),
-                        )
-                    }
-                    when (media?.kind) {
-                        null -> TextContent(message)
-                        MediaKind.PHOTO, MediaKind.ANIMATION, MediaKind.VIDEO ->
-                            ImageContent(message, media, thumbnailPath)
-                        MediaKind.VIDEO_NOTE -> VideoNoteContent(message, media, thumbnailPath)
-                        MediaKind.VOICE -> VoiceContent(
-                            message = message,
-                            media = media,
-                            playback = voicePlayback,
-                            onToggle = onVoiceToggle,
-                        )
-                        MediaKind.AUDIO -> AudioContent(message, media)
-                        MediaKind.DOCUMENT -> DocumentContent(message, media)
-                        MediaKind.STICKER -> StickerContent(message, media, thumbnailPath)
+                        }
+                        when (media?.kind) {
+                            null -> TextContent(message)
+                            MediaKind.PHOTO, MediaKind.ANIMATION, MediaKind.VIDEO ->
+                                ImageContent(message, media, thumbnailPath)
+                            MediaKind.VIDEO_NOTE -> VideoNoteContent(message, media, thumbnailPath)
+                            MediaKind.VOICE -> VoiceContent(
+                                message = message,
+                                media = media,
+                                playback = voicePlayback,
+                                onToggle = onVoiceToggle,
+                            )
+                            MediaKind.AUDIO -> AudioContent(message, media)
+                            MediaKind.DOCUMENT -> DocumentContent(message, media)
+                            MediaKind.STICKER -> StickerContent(message, media, thumbnailPath)
+                        }
+                        translatedText?.takeIf { it.isNotBlank() }?.let { text ->
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                thickness = 0.5.dp,
+                                color = colorsForBubble.meta.copy(alpha = 0.4f),
+                            )
+                            Text(
+                                text = text,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                ),
+                                color = colorsForBubble.meta,
+                                modifier = Modifier.padding(
+                                    start = 12.dp,
+                                    end = 10.dp,
+                                    bottom = 6.dp,
+                                ),
+                            )
+                        }
                     }
                 }
             }
         }
-    }
-    if (message.reactions.isNotEmpty()) {
         ReactionRow(
             message = message,
             outgoing = outgoing,
             onReaction = onReaction,
         )
     }
+}
+
+@Composable
+private fun optimisticEntrance(message: Message): Modifier {
+    val optimistic = remember(message.id) {
+        message.outgoing && (message.id < 0 || message.status == MessageStatus.SENDING)
+    }
+    if (!optimistic) return Modifier
+
+    // The keyed lazy item's saved flag avoids replaying the entrance on scroll.
+    var shown by rememberSaveable(message.id) { mutableStateOf(false) }
+    LaunchedEffect(message.id) { shown = true }
+    if (!LocalAyuMotionEnabled.current) return Modifier
+
+    val progress = animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = AyuMotion.tween(AyuMotion.Standard),
+        label = "Outgoing bubble entrance",
+    )
+    val origin = if (LocalLayoutDirection.current == LayoutDirection.Ltr) EndOriginLtr else EndOriginRtl
+    return Modifier.graphicsLayer {
+        val fraction = progress.value
+        val scale = 0.96f + 0.04f * fraction
+        scaleX = scale
+        scaleY = scale
+        alpha = 0.65f + 0.35f * fraction
+        transformOrigin = origin
     }
 }
 
+private val EndOriginLtr = TransformOrigin(1f, 1f)
+private val EndOriginRtl = TransformOrigin(0f, 1f)
+
+private data class BubbleColors(val fill: Color, val content: Color, val meta: Color)
+
+@Composable
+private fun messageBubbleColors(outgoing: Boolean): BubbleColors {
+    val colors = MaterialTheme.colorScheme
+    if (!outgoing) return BubbleColors(colors.surface, colors.onSurface, colors.onSurfaceVariant)
+
+    val dark = colors.surface.luminance() < colors.onSurface.luminance()
+    val fill = if (dark) colors.primaryContainer else colors.secondaryContainer
+    val content = if (dark) colors.onPrimaryContainer else colors.onSecondaryContainer
+    return BubbleColors(fill, content, lerp(content, colors.onSurfaceVariant, 0.65f))
+}
+
 /** Telegram-style reaction chips under the bubble; tapping toggles the account's reaction. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ReactionRow(
     message: Message,
     outgoing: Boolean,
     onReaction: (Message, String) -> Unit,
 ) {
+    val motionEnabled = LocalAyuMotionEnabled.current
+    val history = remember(message.id) { ReactionHistory(message.reactions) }
+    SideEffect { history.lastComposed = message.reactions }
+    if (message.reactions.isEmpty()) return
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -173,56 +290,105 @@ private fun ReactionRow(
         horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
     ) {
         message.reactions.forEach { reaction ->
-            val background = if (reaction.chosen) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            }
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = background,
-                modifier = Modifier
-                    .padding(end = 4.dp)
-                    .combinedClickable(
-                        onClick = { onReaction(message, reaction.emoticon) },
-                        onLongClick = {},
-                    ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            key(reaction.emoticon) {
+                // Existing reactions are immediately visible when scrolling the row into view.
+                val visibility = remember {
+                    val existing = history.lastComposed.any { it.emoticon == reaction.emoticon }
+                    MutableTransitionState(existing || !motionEnabled).apply { targetState = true }
+                }
+                AnimatedVisibility(
+                    visibleState = visibility,
+                    enter = if (motionEnabled) {
+                        expandVertically(AyuMotion.tween(AyuMotion.Standard), expandFrom = Alignment.CenterVertically) +
+                            fadeIn(AyuMotion.tween(AyuMotion.Standard))
+                    } else {
+                        EnterTransition.None
+                    },
+                    exit = ExitTransition.None,
+                    label = "Reaction chip",
                 ) {
-                    Text(reaction.emoticon, style = MaterialTheme.typography.labelMedium)
-                    if (reaction.count > 1) {
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = reaction.count.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    ReactionChip(reaction, onClick = { onReaction(message, reaction.emoticon) })
                 }
             }
         }
     }
 }
 
+private class ReactionHistory(var lastComposed: List<Reaction>)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun TextContent(message: Message) {
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-        if (message.text.isNotEmpty()) {
+private fun ReactionChip(reaction: Reaction, onClick: () -> Unit) {
+    val background = if (reaction.chosen) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val shape = RoundedCornerShape(50)
+    Surface(
+        shape = shape,
+        color = background,
+        modifier = Modifier
+            .padding(end = 4.dp)
+            .clip(shape)
+            .combinedClickable(onClick = onClick, onLongClick = {}),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(reaction.emoticon, style = MaterialTheme.typography.labelMedium)
+            if (reaction.count > 1) {
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = reaction.count.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextContent(message: Message, modifier: Modifier = Modifier) {
+    val padding = Modifier.padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 6.dp)
+    val metaColor = messageBubbleColors(message.outgoing).meta
+    if (message.text.isEmpty()) {
+        MetaRow(message, modifier.then(padding))
+        return
+    }
+    Layout(
+        modifier = modifier.then(padding),
+        content = {
             Text(
                 text = message.text,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (message.deleted) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
+                color = if (message.deleted) metaColor else LocalContentColor.current,
             )
+            MetaRow(message)
+        },
+    ) { measurables, constraints ->
+        // A short message and its meta share a baseline; long messages keep the full text width.
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val body = measurables[0].measure(childConstraints)
+        val meta = measurables[1].measure(childConstraints)
+        val gap = 8.dp.roundToPx()
+        val bodyBaseline = body[FirstBaseline]
+        val metaBaseline = meta[FirstBaseline]
+        val inline = bodyBaseline != AlignmentLine.Unspecified &&
+            bodyBaseline == body[LastBaseline] && metaBaseline != AlignmentLine.Unspecified &&
+            body.width + gap + meta.width <= constraints.maxWidth
+        val bodyY = if (inline) (metaBaseline - bodyBaseline).coerceAtLeast(0) else 0
+        val metaY = if (inline) (bodyBaseline - metaBaseline).coerceAtLeast(0) else body.height + 1.dp.roundToPx()
+        val width = constraints.constrainWidth(
+            if (inline) body.width + gap + meta.width else maxOf(body.width, meta.width),
+        )
+        val height = constraints.constrainHeight(maxOf(bodyY + body.height, metaY + meta.height))
+        layout(width, height) {
+            body.placeRelative(0, bodyY)
+            meta.placeRelative(width - meta.width, metaY)
         }
-        Spacer(Modifier.height(2.dp))
-        MetaRow(message, Modifier.align(Alignment.End))
     }
 }
 
@@ -231,7 +397,8 @@ private fun ImageContent(message: Message, media: MediaRef, thumbnailPath: Strin
     val aspect = media.aspectRatio()
     val width = 260.dp
     val height = (width / aspect).coerceIn(120.dp, 340.dp)
-    Column {
+    val hasCaption = message.text.isNotBlank()
+    Column(Modifier.width(width + 6.dp)) {
         Box(Modifier.padding(3.dp)) {
             MediaThumbnail(
                 media = media,
@@ -244,18 +411,12 @@ private fun ImageContent(message: Message, media: MediaRef, thumbnailPath: Strin
             if (media.kind == MediaKind.VIDEO) {
                 PlayBadge(Modifier.align(Alignment.Center))
                 media.durationSecs?.let { seconds ->
-                    DurationPill(seconds, Modifier.align(Alignment.BottomStart).padding(6.dp))
+                    DurationPill(seconds, Modifier.align(Alignment.TopStart).padding(6.dp))
                 }
             }
-            MetaPill(message, Modifier.align(Alignment.BottomEnd).padding(6.dp))
+            if (!hasCaption) MetaPill(message, Modifier.align(Alignment.BottomEnd).padding(6.dp))
         }
-        if (message.text.isNotBlank()) {
-            Text(
-                text = message.text,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 8.dp),
-            )
-        }
+        if (hasCaption) TextContent(message, Modifier.fillMaxWidth())
     }
 }
 
@@ -385,19 +546,18 @@ private fun DocumentContent(message: Message, media: MediaRef) {
 @Composable
 private fun StickerContent(message: Message, media: MediaRef, thumbnailPath: String?) {
     Column {
-        StickerImage(message, media, thumbnailPath)
-        if (message.text.isNotBlank()) {
-            Text(
-                text = message.text,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-        }
+        StickerImage(message, media, thumbnailPath, overlayMeta = false)
+        TextContent(message)
     }
 }
 
 @Composable
-private fun StickerImage(message: Message, media: MediaRef, thumbnailPath: String?) {
+private fun StickerImage(
+    message: Message,
+    media: MediaRef,
+    thumbnailPath: String?,
+    overlayMeta: Boolean,
+) {
     Box(Modifier.padding(3.dp)) {
         MediaThumbnail(
             media = media,
@@ -405,7 +565,7 @@ private fun StickerImage(message: Message, media: MediaRef, thumbnailPath: Strin
             modifier = Modifier.size(140.dp).clip(RoundedCornerShape(10.dp)),
             contentScale = ContentScale.Fit,
         )
-        MetaPill(message, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+        if (overlayMeta) MetaPill(message, Modifier.align(Alignment.BottomEnd).padding(4.dp))
     }
 }
 
@@ -445,13 +605,13 @@ private fun PlayBadge(modifier: Modifier = Modifier, size: Dp = 48.dp) {
     Box(
         modifier = modifier
             .size(size)
-            .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.54f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = Icons.Filled.PlayArrow,
             contentDescription = null,
-            tint = Color.White,
+            tint = mediaOverlayContentColor(),
             modifier = Modifier.size(size * 0.6f),
         )
     }
@@ -462,8 +622,8 @@ private fun DurationPill(seconds: Int, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
-        color = Color.Black.copy(alpha = 0.5f),
-        contentColor = Color.White,
+        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.64f),
+        contentColor = mediaOverlayContentColor(),
     ) {
         Text(
             text = formatDuration(seconds),
@@ -479,59 +639,83 @@ private fun MetaPill(message: Message, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
-        color = Color.Black.copy(alpha = 0.5f),
-        contentColor = Color.White,
+        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.64f),
+        contentColor = mediaOverlayContentColor(),
     ) {
-        Row(
+        MetaRow(
+            message = message,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(formatMessageTime(message.sentAt), style = MaterialTheme.typography.labelSmall)
-            if (message.outgoing) {
-                Spacer(Modifier.width(3.dp))
-                Text(statusGlyph(message.status), style = MaterialTheme.typography.labelSmall)
-            }
-        }
+            overlay = true,
+        )
     }
+}
+
+@Composable
+private fun mediaOverlayContentColor(): Color {
+    val colors = MaterialTheme.colorScheme
+    return if (colors.onSurface.luminance() > colors.surface.luminance()) colors.onSurface else colors.surface
 }
 
 /** Time and delivery ticks inside the bubble body (no media behind them). */
 @Composable
-private fun MetaRow(message: Message, modifier: Modifier = Modifier) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+private fun MetaRow(message: Message, modifier: Modifier = Modifier, overlay: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val bubbleColors = messageBubbleColors(message.outgoing)
+    val muted = if (overlay) LocalContentColor.current else bubbleColors.meta
+    val style = MaterialTheme.typography.labelSmall
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (message.edited) {
-            Text(
-                text = "изм.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(4.dp))
+            Text(text = "edited", style = style, color = muted, maxLines = 1, softWrap = false)
         }
         if (message.deleted) {
             Icon(
                 imageVector = Icons.Filled.Delete,
-                contentDescription = "Удалено у собеседника",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(11.dp),
+                contentDescription = "Deleted on Telegram",
+                tint = muted,
+                modifier = Modifier.size(12.dp),
             )
-            Spacer(Modifier.width(3.dp))
         }
         Text(
             text = formatMessageTime(message.sentAt),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = style,
+            color = muted,
+            maxLines = 1,
+            softWrap = false,
         )
         if (message.outgoing) {
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = statusGlyph(message.status),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (message.status == MessageStatus.READ) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
+            val description = when (message.status) {
+                MessageStatus.SENDING -> "Sending"
+                MessageStatus.SENT -> "Sent"
+                MessageStatus.READ -> "Read"
+                MessageStatus.FAILED -> "Send failed"
+            }
+            Crossfade(
+                targetState = message.status,
+                modifier = Modifier.size(15.dp).semantics { contentDescription = description },
+                animationSpec = if (LocalAyuMotionEnabled.current) AyuMotion.tween(AyuMotion.Quick) else snap(),
+                label = "Delivery status",
+            ) { status ->
+                Icon(
+                    imageVector = when (status) {
+                        MessageStatus.SENDING -> Icons.Filled.Schedule
+                        MessageStatus.SENT -> Icons.Filled.Done
+                        MessageStatus.READ -> Icons.Filled.DoneAll
+                        MessageStatus.FAILED -> Icons.Filled.ErrorOutline
+                    },
+                    contentDescription = null,
+                    tint = when {
+                        overlay -> muted
+                        status == MessageStatus.READ -> lerp(colors.primary, bubbleColors.content, 0.35f)
+                        status == MessageStatus.FAILED -> colors.error
+                        else -> muted
+                    },
+                    modifier = Modifier.size(15.dp),
+                )
+            }
         }
     }
 }
@@ -633,13 +817,6 @@ internal fun formatDuration(seconds: Int): String {
     } else {
         String.format(Locale.US, "%d:%02d", minutes, secs)
     }
-}
-
-internal fun statusGlyph(status: MessageStatus): String = when (status) {
-    MessageStatus.SENDING -> "\u2026"
-    MessageStatus.SENT -> "\u2713"
-    MessageStatus.READ -> "\u2713\u2713"
-    MessageStatus.FAILED -> "!"
 }
 
 private const val WAVEFORM_BARS = 24

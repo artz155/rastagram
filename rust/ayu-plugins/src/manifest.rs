@@ -9,8 +9,8 @@ use crate::permission::{Permission, PermissionSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginRuntime {
-    /// CPython 3.11 via Chaquopy, in a separate process when the platform
-    /// allows it. The host enforces permissions at the IPC boundary.
+    /// CPython 3.8 via Chaquopy, embedded in the app process. The Kotlin host
+    /// exposes only log and grant-gated key/value storage.
     Python,
     /// WebAssembly (wasm32-wasip1) hosted by wasmtime with fuel and memory
     /// limits; no ambient filesystem or network access.

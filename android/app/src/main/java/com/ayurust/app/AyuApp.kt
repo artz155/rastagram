@@ -1,16 +1,34 @@
 package com.ayurust.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -21,7 +39,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
@@ -39,6 +62,9 @@ import com.ayurust.feature.chats.ChatListScreen
 import com.ayurust.feature.chats.ChatListViewModel
 import com.ayurust.feature.chats.ChatScreen
 import com.ayurust.feature.chats.ChatViewModel
+import com.ayurust.ui.animation.AyuMotion
+import com.ayurust.ui.animation.LocalAyuMotionEnabled
+import com.ayurust.ui.animation.rememberAyuMotionEnabled
 import kotlinx.coroutines.launch
 
 private sealed interface Screen {
@@ -155,9 +181,9 @@ fun AyuApp(
     val screen: Screen = when {
         showSearch -> Screen.Search
         showPlugins -> Screen.Plugins
+        showDeleted -> Screen.Deleted
         showSettings -> Screen.Settings
         showProfile -> Screen.Profile
-        showDeleted -> Screen.Deleted
         chatId != 0L -> Screen.Conversation(chatId, chatTitle)
         else -> Screen.Chats
     }
@@ -185,222 +211,316 @@ fun AyuApp(
         }
     }
 
-    val logoutScope = androidx.compose.runtime.rememberCoroutineScope()
+    val logoutScope = rememberCoroutineScope()
     val showBottomBar = screen is Screen.Chats ||
         screen is Screen.Settings ||
         screen is Screen.Profile
 
-    androidx.compose.foundation.layout.Column(
-        androidx.compose.ui.Modifier.fillMaxSize(),
-    ) {
-        androidx.compose.foundation.layout.Box(
-            androidx.compose.ui.Modifier.weight(1f),
-        ) {
-    when (val current = screen) {
-        Screen.Chats -> {
-            val factory = remember(container) {
-                ChatListViewModel.Factory(
-                    container.chatRepository,
-                    container.telegramRepository,
-                    container.appContext.cacheDir,
-                )
-            }
-            val viewModel: ChatListViewModel = viewModel(factory = factory)
-            val state by viewModel.state.collectAsState()
-            val avatars by viewModel.avatars.collectAsState()
-            ChatListScreen(
-                state = state,
-                bridgeStatus = bridgeStatus,
-                startupPhase = startup.phase,
-                onChatClick = { chat ->
-                    viewModel.onChatOpened(chat)
-                    chatTitle = chat.displayTitle
-                    chatId = chat.id
-                },
-                onOpenSettings = { showSettings = true },
-                onSearchMessages = { query ->
-                    searchSeed = query
-                    showSearch = true
-                },
-                onToggleArchived = { viewModel.showArchived(!state.archived) },
-                onLoadMore = viewModel::loadMore,
-                folders = if (state.archived) emptyList() else state.folders,
-                selectedFolderId = state.folderId,
-                onSelectFolder = viewModel::selectFolder,
-                avatars = avatars,
-                onNeedAvatar = viewModel::requestAvatar,
-            )
-        }
-
-        is Screen.Conversation -> {
-            // Chat state is scoped to this conversation instance and cleared on
-            // back; otherwise every visited chat would keep up to 5k messages in
-            // the Activity's ViewModelStore.
-            val storeOwner = remember(current.chatId) {
-                object : ViewModelStoreOwner {
-                    override val viewModelStore = ViewModelStore()
+    val motionEnabled = rememberAyuMotionEnabled()
+    val screenContent: @Composable (Screen) -> Unit = { current ->
+        when (current) {
+            Screen.Chats -> {
+                val factory = remember(container) {
+                    ChatListViewModel.Factory(
+                        container.chatRepository,
+                        container.telegramRepository,
+                        container.appContext.cacheDir,
+                    )
                 }
-            }
-            DisposableEffect(storeOwner) {
-                onDispose { storeOwner.viewModelStore.clear() }
-            }
-            val factory = remember(container, current.chatId) {
-                ChatViewModel.Factory(
-                    container.messageRepository,
-                    container.telegramRepository,
-                    current.chatId,
-                    java.io.File(container.appContext.cacheDir, "media"),
-                    container.appContext,
-                )
-            }
-            val viewModel: ChatViewModel = viewModel(
-                key = "chat-${current.chatId}",
-                factory = factory,
-                viewModelStoreOwner = storeOwner,
-            )
-            val state by viewModel.state.collectAsState()
-            val chatState by container.chatRepository.state.collectAsState()
-            var showRecorder by rememberSaveable(current.chatId) { mutableStateOf(false) }
-            if (showRecorder) {
-                com.ayurust.feature.recorder.VideoNoteRecorderScreen(
-                    title = current.title,
-                    onCancel = { showRecorder = false },
-                    onRecorded = { path, width, height, durationSecs ->
-                        showRecorder = false
-                        viewModel.sendVideoNote(path, width, height, durationSecs)
-                    },
-                )
-            } else {
-                ChatScreen(
-                    title = current.title,
+                val viewModel: ChatListViewModel = viewModel(factory = factory)
+                val state by viewModel.state.collectAsState()
+                val avatars by viewModel.avatars.collectAsState()
+                ChatListScreen(
                     state = state,
-                    onBack = { chatId = 0L },
-                    onLoadOlder = viewModel::loadOlder,
-                    onRetry = viewModel::retry,
-                    onSend = viewModel::send,
-                    onDraftChange = viewModel::updateDraft,
-                    onReply = viewModel::startReply,
-                    onDelete = viewModel::delete,
-                    onDownload = viewModel::download,
-                    onDownloadHandled = viewModel::clearDownload,
-                    onCancelReply = viewModel::cancelReply,
-                    onRefresh = viewModel::refreshLocal,
-                    onRecordVideoNote = { showRecorder = true },
-                    onSendPhoto = { uri ->
-                        viewModel.sendPhoto(uri, container.appContext.contentResolver)
+                    bridgeStatus = bridgeStatus,
+                    startupPhase = startup.phase,
+                    onChatClick = { chat ->
+                        viewModel.onChatOpened(chat)
+                        chatTitle = chat.displayTitle
+                        chatId = chat.id
                     },
-                    onStartVoice = viewModel::startVoiceRecording,
-                    onCancelVoice = viewModel::cancelVoiceRecording,
-                    onSendVoice = viewModel::sendVoiceRecording,
-                    forwardTargets = chatState.chats,
-                    onEdit = viewModel::startEdit,
-                    onSaveEdit = viewModel::saveEdit,
-                    onCancelEdit = viewModel::cancelEdit,
-                    onForward = viewModel::forward,
-                    onReaction = viewModel::react,
-                    onToggleVoice = viewModel::toggleVoice,
-                    onCloseVideo = viewModel::closeVideoPlayback,
-                    onRepeat = viewModel::repeatMessage,
-                    onSaveToGallery = viewModel::saveToGallery,
-                    onDeleteLocally = viewModel::deleteLocally,
-                    onShowEdits = viewModel::showEditHistory,
-                    onCloseEdits = viewModel::closeEditHistory,
-                    onClearSelection = viewModel::clearSelection,
-                    onStartSelection = viewModel::startSelection,
-                    onToggleSelected = viewModel::toggleSelected,
-                    onDeleteSelected = viewModel::deleteSelected,
-                    onForwardSelected = viewModel::forwardSelected,
-                    selectedText = viewModel::selectedText,
-                    onRevealFiltered = viewModel::revealFiltered,
+                    onOpenSettings = { showSettings = true },
+                    onSearchMessages = { query ->
+                        searchSeed = query
+                        showSearch = true
+                    },
+                    onToggleArchived = { viewModel.showArchived(!state.archived) },
+                    onLoadMore = viewModel::loadMore,
+                    folders = if (state.archived) emptyList() else state.folders,
+                    selectedFolderId = state.folderId,
+                    onSelectFolder = viewModel::selectFolder,
+                    avatars = avatars,
+                    onNeedAvatar = viewModel::requestAvatar,
+                )
+            }
+
+            is Screen.Conversation -> ConversationRoute(
+                container = container,
+                route = current,
+                active = current == screen,
+                onBack = { chatId = 0L },
+            )
+
+            Screen.Settings -> SettingsScreen(
+                container = container,
+                onBack = { showSettings = false },
+                onOpenPlugins = { showPlugins = true },
+                onOpenDeleted = { showDeleted = true },
+            )
+
+            Screen.Deleted -> DeletedMessagesScreen(
+                container = container,
+                onBack = { showDeleted = false },
+                onOpenChat = { id, title ->
+                    showDeleted = false
+                    chatTitle = title.ifBlank { "Chat" }
+                    chatId = id
+                },
+            )
+
+            Screen.Plugins -> PluginsScreen(
+                container = container,
+                onBack = { showPlugins = false },
+            )
+
+            Screen.Search -> SearchMessagesScreen(
+                container = container,
+                initialQuery = searchSeed,
+                onBack = { showSearch = false },
+                onOpenChat = { id, title ->
+                    showSearch = false
+                    chatTitle = title
+                    chatId = id
+                },
+            )
+
+            Screen.Profile -> {
+                val profile by androidx.compose.runtime.produceState<com.ayurust.data.model.SelfProfile?>(
+                    initialValue = null,
+                    telegram.authorized,
+                ) {
+                    value = container.telegramRepository.selfProfile().getOrNull()
+                }
+                ProfileScreen(
+                    me = telegram.me,
+                    profile = profile,
+                    onOpenSettings = { showSettings = true },
+                    onOpenPlugins = { showPlugins = true },
+                    onLogout = {
+                        logoutScope.launch {
+                            container.telegramRepository.logout()
+                            showProfile = false
+                            showSettings = false
+                            showPlugins = false
+                            chatId = 0L
+                            container.chatRepository.refresh()
+                        }
+                    },
                 )
             }
         }
-
-        Screen.Settings -> SettingsScreen(
-            container = container,
-            onBack = { showSettings = false },
-            onOpenPlugins = { showPlugins = true },
-            onOpenDeleted = { showDeleted = true },
-        )
-
-        Screen.Deleted -> DeletedMessagesScreen(
-            container = container,
-            onBack = { showDeleted = false },
-            onOpenChat = { id, title ->
-                showDeleted = false
-                chatTitle = title.ifBlank { "Chat" }
-                chatId = id
-            },
-        )
-
-        Screen.Plugins -> PluginsScreen(
-            container = container,
-            onBack = { showPlugins = false },
-        )
-
-        Screen.Search -> SearchMessagesScreen(
-            container = container,
-            initialQuery = searchSeed,
-            onBack = { showSearch = false },
-            onOpenChat = { id, title ->
-                showSearch = false
-                chatTitle = title
-                chatId = id
-            },
-        )
-
-        Screen.Profile -> ProfileScreen(
-            me = telegram.me,
-            onOpenSettings = { showSettings = true },
-            onOpenPlugins = { showPlugins = true },
-            onLogout = {
-                logoutScope.launch {
-                    container.telegramRepository.logout()
-                    showProfile = false
-                    showSettings = false
-                    showPlugins = false
-                    chatId = 0L
-                    container.chatRepository.refresh()
+    }
+    CompositionLocalProvider(LocalAyuMotionEnabled provides motionEnabled) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            AnimatedContent(
+                targetState = screen,
+                modifier = Modifier.weight(1f).fillMaxSize().clipToBounds(),
+                contentKey = { route -> (route as? Screen.Conversation)?.chatId ?: route },
+                transitionSpec = {
+                    val timing = AyuMotion.Navigation
+                    val transform = when {
+                        !motionEnabled -> EnterTransition.None togetherWith ExitTransition.None
+                        targetState is Screen.Conversation ->
+                            (slideInHorizontally(AyuMotion.tween(timing)) { it } +
+                                fadeIn(AyuMotion.tween(timing))) togetherWith
+                                (slideOutHorizontally(AyuMotion.tween(timing)) { -it / 5 } +
+                                    fadeOut(AyuMotion.tween(timing)))
+                        initialState is Screen.Conversation ->
+                            (slideInHorizontally(AyuMotion.tween(timing)) { -it / 5 } +
+                                fadeIn(AyuMotion.tween(timing))) togetherWith
+                                (slideOutHorizontally(AyuMotion.tween(timing)) { it } +
+                                    fadeOut(AyuMotion.tween(timing)))
+                        else -> fadeIn(AyuMotion.tween(AyuMotion.Quick, delayMillis = 80)) togetherWith
+                            fadeOut(AyuMotion.tween(AyuMotion.Quick))
+                    }
+                    // Keep the conversation above the list in both directions.
+                    transform.targetContentZIndex = if (targetState is Screen.Conversation) 1f else 0f
+                    transform.using(null)
+                },
+                label = "Ayu navigation",
+            ) { route ->
+                Box(
+                    Modifier.fillMaxSize().then(
+                        if (route == screen) Modifier else Modifier.inactiveRoute(),
+                    ),
+                ) {
+                    screenContent(route)
                 }
-            },
+            }
+            AnimatedVisibility(
+                visible = showBottomBar,
+                enter = if (motionEnabled) {
+                    slideInVertically(AyuMotion.tween(AyuMotion.Layout)) { it / 2 } +
+                        expandVertically(AyuMotion.tween(AyuMotion.Layout), expandFrom = Alignment.Bottom) +
+                        fadeIn(AyuMotion.tween(AyuMotion.Layout))
+                } else {
+                    EnterTransition.None
+                },
+                exit = if (motionEnabled) {
+                    slideOutVertically(AyuMotion.tween(AyuMotion.Layout)) { it / 2 } +
+                        shrinkVertically(AyuMotion.tween(AyuMotion.Layout), shrinkTowards = Alignment.Bottom) +
+                        fadeOut(AyuMotion.tween(AyuMotion.Layout))
+                } else {
+                    ExitTransition.None
+                },
+                label = "Bottom navigation",
+            ) {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = screen is Screen.Chats,
+                        onClick = {
+                            showSettings = false
+                            showProfile = false
+                            showSearch = false
+                            showPlugins = false
+                            chatId = 0L
+                        },
+                        enabled = showBottomBar,
+                        icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
+                        label = { Text("Чаты") },
+                    )
+                    NavigationBarItem(
+                        selected = screen is Screen.Settings,
+                        onClick = {
+                            showProfile = false
+                            chatId = 0L
+                            showSettings = true
+                        },
+                        enabled = showBottomBar,
+                        icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                        label = { Text("Настройки") },
+                    )
+                    NavigationBarItem(
+                        selected = screen is Screen.Profile,
+                        onClick = {
+                            showSettings = false
+                            chatId = 0L
+                            showProfile = true
+                        },
+                        enabled = showBottomBar,
+                        icon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                        label = { Text("Профиль") },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The outgoing route may still be visible, but it must not accept taps. */
+private fun Modifier.inactiveRoute(): Modifier = clearAndSetSemantics { }
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        }
+    }
+
+@Composable
+private fun ConversationRoute(
+    container: AppContainer,
+    route: Screen.Conversation,
+    active: Boolean,
+    onBack: () -> Unit,
+) {
+    // Keep the ViewModel through the exit transition, but not in the Activity's store.
+    val storeOwner = remember(route.chatId) {
+        object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        }
+    }
+    DisposableEffect(storeOwner) {
+        onDispose { storeOwner.viewModelStore.clear() }
+    }
+    val factory = remember(container, route.chatId) {
+        ChatViewModel.Factory(
+            container.messageRepository,
+            container.telegramRepository,
+            route.chatId,
+            java.io.File(container.appContext.cacheDir, "media"),
+            container.appContext,
         )
     }
-        }
-        if (showBottomBar) {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = screen is Screen.Chats,
-                    onClick = {
-                        showSettings = false
-                        showProfile = false
-                        showSearch = false
-                        showPlugins = false
-                        chatId = 0L
-                    },
-                    icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
-                    label = { Text("Чаты") },
-                )
-                NavigationBarItem(
-                    selected = screen is Screen.Settings,
-                    onClick = {
-                        showProfile = false
-                        chatId = 0L
-                        showSettings = true
-                    },
-                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                    label = { Text("Настройки") },
-                )
-                NavigationBarItem(
-                    selected = screen is Screen.Profile,
-                    onClick = {
-                        showSettings = false
-                        chatId = 0L
-                        showProfile = true
-                    },
-                    icon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                    label = { Text("Профиль") },
-                )
-            }
-        }
+    val viewModel: ChatViewModel = viewModel(
+        key = "chat-${route.chatId}",
+        factory = factory,
+        viewModelStoreOwner = storeOwner,
+    )
+    val state by viewModel.state.collectAsState()
+    val chatState by container.chatRepository.state.collectAsState()
+    var showRecorder by rememberSaveable(route.chatId) { mutableStateOf(false) }
+    if (showRecorder) {
+        com.ayurust.feature.recorder.VideoNoteRecorderScreen(
+            title = route.title,
+            onCancel = { showRecorder = false },
+            onRecorded = { path, width, height, durationSecs ->
+                showRecorder = false
+                viewModel.sendVideoNote(path, width, height, durationSecs)
+            },
+        )
+    } else {
+        ChatScreen(
+            title = route.title,
+            state = state,
+            onBack = onBack,
+            onLoadOlder = viewModel::loadOlder,
+            onRetry = viewModel::retry,
+            onSend = viewModel::send,
+            onDraftChange = viewModel::updateDraft,
+            onReply = viewModel::startReply,
+            onDelete = viewModel::delete,
+            onDownload = viewModel::download,
+            onDownloadHandled = viewModel::clearDownload,
+            onCancelReply = viewModel::cancelReply,
+            onRefresh = viewModel::refreshLocal,
+            onRecordVideoNote = { showRecorder = true },
+            onSendPhoto = { uri ->
+                viewModel.sendPhoto(uri, container.appContext.contentResolver)
+            },
+            onStartVoice = viewModel::startVoiceRecording,
+            onCancelVoice = viewModel::cancelVoiceRecording,
+            onSendVoice = viewModel::sendVoiceRecording,
+            forwardTargets = chatState.chats,
+            onEdit = viewModel::startEdit,
+            onSaveEdit = viewModel::saveEdit,
+            onCancelEdit = viewModel::cancelEdit,
+            onForward = viewModel::forward,
+            onReaction = viewModel::react,
+            onToggleVoice = viewModel::toggleVoice,
+            onCloseVideo = viewModel::closeVideoPlayback,
+            onRepeat = viewModel::repeatMessage,
+            onSaveToGallery = viewModel::saveToGallery,
+            onDeleteLocally = viewModel::deleteLocally,
+            onShowEdits = viewModel::showEditHistory,
+            onCloseEdits = viewModel::closeEditHistory,
+            onClearSelection = viewModel::clearSelection,
+            onStartSelection = viewModel::startSelection,
+            onToggleSelected = viewModel::toggleSelected,
+            onDeleteSelected = viewModel::deleteSelected,
+            onForwardSelected = viewModel::forwardSelected,
+            selectedText = viewModel::selectedText,
+            onRevealFiltered = viewModel::revealFiltered,
+            pinned = state.pinned,
+            muted = chatState.chats.firstOrNull { it.id == route.chatId }?.muted == true,
+            onToggleMuted = {
+                val currentlyMuted =
+                    chatState.chats.firstOrNull { it.id == route.chatId }?.muted == true
+                viewModel.setMuted(!currentlyMuted)
+            },
+            onSchedule = viewModel::scheduleSend,
+            onTranslate = viewModel::translate,
+            active = active,
+        )
     }
 }

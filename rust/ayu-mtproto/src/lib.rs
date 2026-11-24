@@ -126,6 +126,15 @@ pub struct RemoteDialog {
     pub last_message: Option<RemoteMessage>,
 }
 
+/// Basic profile of the signed-in account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteSelfProfile {
+    pub id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteUpdate {
     NewMessage(RemoteMessage),
@@ -900,6 +909,89 @@ impl TelegramSession {
             .ok_or_else(|| MtError::Session(format!("message {message_id} not found")))
     }
 
+    /// Identity of the signed-in account (name, username, phone).
+    pub fn fetch_self_profile(&mut self) -> Result<RemoteSelfProfile, MtError> {
+        let user = self
+            .runtime
+            .block_on(self.client.get_me())
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(RemoteSelfProfile {
+            id: user.id().bot_api_dialog_id().unwrap_or(0),
+            name: user.full_name(),
+            username: user.username().map(str::to_string),
+            phone: user.phone().map(str::to_string),
+        })
+    }
+
+    /// Translates one message through Telegram's server-side translator.
+    pub fn translate_message(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        to_lang: &str,
+    ) -> Result<String, MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(chat_id)?;
+        let input_peer: tl::enums::InputPeer = peer.into();
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::messages::TranslateText {
+                peer: Some(input_peer),
+                id: Some(vec![message_id.clamp(1, i32::MAX as i64) as i32]),
+                text: None,
+                to_lang: to_lang.to_string(),
+                tone: None,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::messages::TranslatedText::TranslateResult(result) = response;
+        let mut translated = String::new();
+        for part in result.result {
+            let tl::enums::TextWithEntities::Entities(text) = part;
+            if !translated.is_empty() {
+                translated.push('\n');
+            }
+            translated.push_str(&text.text);
+        }
+        Ok(translated)
+    }
+
+    /// Server-side text search inside one chat, newest first.
+    pub fn search_messages(
+        &mut self,
+        chat_id: i64,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RemoteMessage>, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let mut iter = self
+            .client
+            .search_messages(peer)
+            .query(query)
+            .limit(limit.clamp(1, 100));
+        let mut result = Vec::new();
+        while result.len() < limit {
+            let next = self
+                .runtime
+                .block_on(iter.next())
+                .map_err(|error| MtError::Network(error.to_string()))?;
+            let Some(message) = next else { break };
+            if let Some(remote) = remote_message(&message) {
+                result.push(remote);
+            }
+        }
+        Ok(result)
+    }
+
+    /// The currently pinned message of a chat, if any.
+    pub fn pinned_message(&mut self, chat_id: i64) -> Result<Option<RemoteMessage>, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let message = self
+            .runtime
+            .block_on(self.client.get_pinned_message(peer))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(message.and_then(|message| remote_message(&message)))
+    }
+
     /// Sends a one-shot typing action. The Ghost policy is applied by the FFI
     /// facade before this method is called.
     pub fn set_typing(&mut self, chat_id: i64) -> Result<(), MtError> {
@@ -921,6 +1013,71 @@ impl TelegramSession {
             .block_on(
                 self.client
                     .invoke(&tl::functions::account::UpdateStatus { offline: !online }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Sends a text message scheduled for `send_at` (unix seconds). Telegram
+    /// returns the stored scheduled message; it is not delivered until then.
+    pub fn send_text_scheduled(
+        &mut self,
+        chat_id: i64,
+        text: &str,
+        reply_to: Option<i64>,
+        send_at: i64,
+    ) -> Result<RemoteMessage, MtError> {
+        use std::time::{Duration, UNIX_EPOCH};
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(MtError::Config("message text is empty".into()));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
+        if send_at <= now + 5 {
+            return Err(MtError::Config(
+                "scheduled time must be in the future".into(),
+            ));
+        }
+        let when = UNIX_EPOCH + Duration::from_secs(send_at.min(i32::MAX as i64) as u64);
+        let peer = self.peer_ref(chat_id)?;
+        let input = InputMessage::new()
+            .text(text)
+            .reply_to(reply_to.map(|id| id.min(i32::MAX as i64) as i32))
+            .schedule_date(Some(when));
+        let message = self
+            .runtime
+            .block_on(self.client.send_message(peer, input))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
+    }
+
+    /// Mutes or unmutes a dialog on the server ("forever" when muting).
+    pub fn set_muted(&mut self, chat_id: i64, muted: bool) -> Result<(), MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(chat_id)?;
+        let input_peer: tl::enums::InputPeer = peer.into();
+        let settings =
+            tl::enums::InputPeerNotifySettings::Settings(tl::types::InputPeerNotifySettings {
+                show_previews: None,
+                silent: None,
+                mute_until: Some(if muted { i32::MAX } else { 0 }),
+                sound: None,
+                stories_muted: None,
+                stories_hide_sender: None,
+                stories_sound: None,
+            });
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::account::UpdateNotifySettings {
+                        peer: tl::enums::InputNotifyPeer::Peer(tl::types::InputNotifyPeer {
+                            peer: input_peer,
+                        }),
+                        settings,
+                    }),
             )
             .map_err(|error| MtError::Network(error.to_string()))?;
         Ok(())

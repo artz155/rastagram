@@ -227,6 +227,15 @@ impl Store {
         )? > 0)
     }
 
+    /// Mirrors the server mute state so the notification service and list rows
+    /// agree without waiting for the next dialog sync.
+    pub fn set_muted(&mut self, chat_id: i64, muted: bool) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "UPDATE chats SET muted = ?2 WHERE id = ?1",
+            params![chat_id, muted as i64],
+        )? > 0)
+    }
+
     pub fn set_archived(&mut self, chat_id: i64, archived: bool) -> StorageResult<bool> {
         Ok(self.conn.execute(
             "UPDATE chats SET archived = ?2 WHERE id = ?1",

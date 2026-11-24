@@ -329,6 +329,26 @@ class NativeAyuBridge private constructor(
         core.telegramFetchHistory(chatId, limit.toUInt(), beforeId).map(FfiMessage::toDomain)
     }
 
+    override suspend fun telegramSearchMessages(
+        chatId: Long,
+        query: String,
+        limit: Int,
+    ): List<com.ayurust.data.model.Message> = call {
+        core.telegramSearchMessages(chatId, query, limit.toUInt()).map(FfiMessage::toDomain)
+    }
+
+    override suspend fun telegramPinnedMessage(chatId: Long): com.ayurust.data.model.Message? = call {
+        core.telegramPinnedMessage(chatId)?.toDomain()
+    }
+
+    override suspend fun telegramTranslateMessage(
+        chatId: Long,
+        messageId: Long,
+        toLang: String,
+    ): String = call {
+        core.telegramTranslateMessage(chatId, messageId, toLang)
+    }
+
     override suspend fun telegramDeleteMessage(chatId: Long, messageId: Long): Unit = call {
         core.telegramDeleteMessage(chatId, messageId)
     }
@@ -378,8 +398,31 @@ class NativeAyuBridge private constructor(
         core.telegramEditMessage(chatId, messageId, text).toDomain()
     }
 
-    override suspend fun telegramSendReaction(
+    override suspend fun telegramScheduleMessage(
         chatId: Long,
+        text: String,
+        replyTo: Long?,
+        sendAtUnixSeconds: Long,
+    ): com.ayurust.data.model.Message = call {
+        core.telegramScheduleMessage(chatId, text, replyTo, sendAtUnixSeconds).toDomain()
+    }
+
+    override suspend fun telegramSetMuted(chatId: Long, muted: Boolean): Boolean = call {
+        core.telegramSetMuted(chatId, muted)
+    }
+
+    override suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile = call {
+        core.telegramSelfProfile().let { profile ->
+            com.ayurust.data.model.SelfProfile(
+                id = profile.id,
+                name = profile.name,
+                username = profile.username,
+                phone = profile.phone,
+            )
+        }
+    }
+
+    override suspend fun telegramSendReaction(        chatId: Long,
         messageId: Long,
         emoticon: String?,
     ): com.ayurust.data.model.Message = call {
@@ -448,6 +491,16 @@ class NativeAyuBridge private constructor(
 
     override suspend fun uninstallPlugin(id: String): Unit = call {
         core.pluginUninstall(id)
+    }
+
+    override suspend fun pluginPythonScript(id: String): com.ayurust.data.model.PluginScript? = call {
+        core.pluginPythonScript(id)?.let { script ->
+            com.ayurust.data.model.PluginScript(
+                path = script.path,
+                entry = script.entry,
+                storageAllowed = script.storageAllowed,
+            )
+        }
     }
 
     override suspend fun pluginRun(id: String, eventJson: String): String = call {

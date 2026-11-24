@@ -45,12 +45,13 @@ import com.ayurust.ui.components.InitialsAvatar
 @Composable
 fun ProfileScreen(
     me: String?,
+    profile: com.ayurust.data.model.SelfProfile? = null,
     onOpenSettings: () -> Unit,
     onOpenPlugins: () -> Unit,
     onLogout: () -> Unit,
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
-    val displayName = me?.trim().orEmpty().ifBlank { "Telegram account" }
+    val displayName = profile?.name?.trim().orEmpty().ifBlank { me?.trim().orEmpty() }.ifBlank { "Telegram account" }
     Scaffold(
         topBar = { TopAppBar(title = { Text("Профиль") }) },
     ) { padding ->
@@ -74,6 +75,14 @@ fun ProfileScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    profile?.username?.let { username ->
+                        Text(
+                            text = "@$username",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = "AyuRust · Rust core",

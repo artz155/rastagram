@@ -98,6 +98,17 @@ interface AyuBridge {
     suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean
     suspend fun telegramSendVoice(chatId: Long, path: String, durationSecs: Int): Message
     suspend fun telegramEditMessage(chatId: Long, messageId: Long, text: String): Message
+    suspend fun telegramScheduleMessage(
+        chatId: Long,
+        text: String,
+        replyTo: Long?,
+        sendAtUnixSeconds: Long,
+    ): Message
+    suspend fun telegramSetMuted(chatId: Long, muted: Boolean): Boolean
+    suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile
+    suspend fun telegramSearchMessages(chatId: Long, query: String, limit: Int = 50): List<Message>
+    suspend fun telegramPinnedMessage(chatId: Long): Message?
+    suspend fun telegramTranslateMessage(chatId: Long, messageId: Long, toLang: String): String
     suspend fun telegramSendReaction(
         chatId: Long,
         messageId: Long,
@@ -130,6 +141,7 @@ interface AyuBridge {
     suspend fun setPluginGrant(id: String, permission: String, granted: Boolean): PluginInfo
     suspend fun uninstallPlugin(id: String)
     suspend fun pluginRun(id: String, eventJson: String): String
+    suspend fun pluginPythonScript(id: String): com.ayurust.data.model.PluginScript?
     suspend fun trustedSigners(): List<String>
     suspend fun trustSigner(key: String)
     suspend fun revokeSigner(key: String)

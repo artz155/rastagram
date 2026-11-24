@@ -171,12 +171,25 @@ data class StartupState(
 
 enum class TelegramLoginStep { IDLE, AWAITING_CODE, AWAITING_PASSWORD, AUTHORIZED }
 
-data class TelegramAuthState(
-    val step: TelegramLoginStep = TelegramLoginStep.IDLE,
+/** Name, username and phone of the signed-in account. */
+data class SelfProfile(
+    val id: Long,
+    val name: String,
+    val username: String?,
+    val phone: String?,
+)
+
+data class TelegramAuthState(    val step: TelegramLoginStep = TelegramLoginStep.IDLE,
     val authorized: Boolean = false,
     val me: String? = null,
     val phone: String? = null,
     val passwordHint: String? = null,
+)
+
+data class PluginScript(
+    val path: String,
+    val entry: String,
+    val storageAllowed: Boolean,
 )
 
 data class PluginPermission(val name: String, val risk: String)

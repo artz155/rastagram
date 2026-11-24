@@ -21,7 +21,8 @@ Only current, actionable work. Completed items are removed rather than archived.
 
 - [x] WASM runtime using wasmi: sandbox, memory/fuel caps, JSON ABI, example plugin, tests.
 - [x] ABI v2: permission-gated storage key/value host functions with per-call authorization.
-- [ ] Python runtime: Chaquopy 16 / CPython 3.11 in a dedicated process; JSON-RPC over a limited channel; kill on timeout; Safe Mode on repeated crashes.
+- [x] Python runtime: Chaquopy CPython, `on_event` dispatch, `ayu.log`/`ayu.kv_get`/`ayu.kv_set`, grant-gated storage, crash counting; verified on the host interpreter.
+- [ ] Python host APIs for messages/UI, out-of-process isolation and a hard timeout (CPython currently shares the app process).
 - [x] Plugin installer UI: inspect `.ayup`/`.py`, show permissions + risk, grant/revoke, uninstall; update keeps grants narrowed.
 - [ ] exteraGram Level 2 adapter: `BasePlugin` lifecycle subset (`on_plugin_load/unload`, settings storage, message hooks) implemented clean-room.
 - [x] Ed25519 package signatures over all archive entries, trust store and installer warnings; external signing CLI still pending.
@@ -83,9 +84,14 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Setting to disable anti-recall (Settings → AyuGram); a retention cap is still pending.
 - [ ] Ghost extras: hide typing, hide online while the app is open, story view suppression, "mark read on open" toggle.
 - [x] Message actions: copy text, edit own messages (with history), forward through a chat picker.
-- [x] Reactions: aggregated counts/chosen state synced into SQLite, chips under bubbles, quick reaction picker in the message menu. Sending is optimistic; server acknowledgement still needs a check in a chat that allows reactions.
+- [x] Reactions: aggregated counts/chosen state synced into SQLite, chips under bubbles, quick reaction picker; sending verified on the device.
+- [x] Server-side translation through `messages.translateText` (no API keys), rendered under the original bubble.
+- [x] Pinned-message bar, per-chat mute in the chat menu, scheduled send (1 hour / tomorrow) in the composer.
 - [x] Message menu extras: Repeat, Save to gallery (MediaStore), Delete for everyone vs Delete here.
 - [x] Multi-select: long-press → Select, tap to add, action bar with forward/copy/delete.
+- [x] Scheduled messages: Rust send_message with schedule_date, API surfaced through FFI/repository (composer menu pending).
+- [x] Per-chat mute through ccount.updateNotifySettings and local cache (UI toggle pending).
+- [x] Self profile (name, @username, phone) on the Profile tab.
 - [x] Message details dialog (id, date, status, media).
 - [ ] Copy link; edit history shows text revisions only (no media revisions).
 - [x] Deleted-messages viewer (Settings → AyuGram) listing anti-recall rows with chat titles.

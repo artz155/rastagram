@@ -152,7 +152,7 @@ semantics cannot be bypassed by the client.
                     PluginRegistry ── enable/dependency check/crash budget
                          │ capability checks at host API boundary
               ┌──────────┴──────────┐
-        Python host (planned)   WASM host (planned)
+        Python host (Chaquopy)  WASM host (wasmi)
 ```
 
 * Legacy exteraGram `.py`/`.plugin` metadata is parsed statically (documented
@@ -161,6 +161,12 @@ semantics cannot be bypassed by the client.
   paths and non-regular files. Ed25519 signatures cover every entry; the UI
 reports valid/invalid and whether the signer key is trusted.
 * Untrusted plugins can never receive `account.read`; grants are narrowed on
+* Python plugins (`python` runtime) execute CPython in the app process via
+  Chaquopy. The host module exposes only `log` and key/value storage; the
+  storage grant is checked on every call, and exceptions become a JSON error
+  that feeds the same crash budget as WASM traps.
+* Xposed/Java plugin APIs from exteraGram/AyuGram cannot be loaded: they
+  call Telegram Android classes this client does not have (see PLUGINS.md).
   update; three crashes disable a plugin; Safe Mode disables all.
 * Plugins never get the MTProto session, auth keys, main DB handle or raw JVM
   reflection. Those are host-only capabilities.

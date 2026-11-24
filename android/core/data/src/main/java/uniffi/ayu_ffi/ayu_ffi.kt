@@ -731,6 +731,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_install(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_python_script(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_run(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_plugin_set_enabled(
@@ -783,9 +785,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_open(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_pinned_message(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_schedule_message(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_search_messages(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_self_profile(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_photo(
     ): Int
@@ -799,6 +809,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_voice(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_muted(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_online(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_state(
@@ -810,6 +822,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_sync_dialogs(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_take_sync_warnings(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_translate_message(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_tick(
     ): Int
@@ -907,6 +921,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_install(`ptr`: Long,`path`: RustBuffer.ByValue,`approved`: Byte,`grants`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_python_script(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_run(`ptr`: Long,`id`: RustBuffer.ByValue,`eventJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_plugin_set_enabled(`ptr`: Long,`id`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -959,9 +975,17 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_open(`ptr`: Long,`sessionPath`: RustBuffer.ByValue,`apiId`: Int,`apiHash`: RustBuffer.ByValue,`sessionKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_pinned_message(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_poll_updates(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_schedule_message(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`sendAt`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_search_messages(`ptr`: Long,`chatId`: Long,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_self_profile(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_photo(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -975,6 +999,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_voice(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`durationSecs`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_muted(`ptr`: Long,`chatId`: Long,`muted`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_online(`ptr`: Long,`online`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -986,6 +1012,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_sync_dialogs(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_take_sync_warnings(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_translate_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,`toLang`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_tick(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1202,7 +1230,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_install() and 0xFFFF) != 6620) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_run() and 0xFFFF) != 62095) {
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_python_script() and 0xFFFF) != 19512) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_run() and 0xFFFF) != 30650) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_plugin_set_enabled() and 0xFFFF) != 10986) {
@@ -1280,10 +1311,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_open() and 0xFFFF) != 42874) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_pinned_message() and 0xFFFF) != 14238) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates() and 0xFFFF) != 30590) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code() and 0xFFFF) != 5881) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_schedule_message() and 0xFFFF) != 4477) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_search_messages() and 0xFFFF) != 41138) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_self_profile() and 0xFFFF) != 16607) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_photo() and 0xFFFF) != 19593) {
@@ -1304,6 +1347,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_voice() and 0xFFFF) != 5734) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_muted() and 0xFFFF) != 63376) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_online() and 0xFFFF) != 13927) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1320,6 +1366,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_take_sync_warnings() and 0xFFFF) != 2877) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_translate_message() and 0xFFFF) != 10778) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_tick() and 0xFFFF) != 48559) {
@@ -1896,7 +1945,10 @@ public interface AyuCoreInterface {
      * Runs one JSON event through an enabled WASM plugin. Python execution is
      * intentionally rejected until the Chaquopy host exists. The WASM host has
      * no imports, so the plugin cannot reach messages, storage or the network.
+     * Everything the Kotlin CPython runtime needs to execute a Python plugin.
      */
+    fun `pluginPythonScript`(`id`: kotlin.String): FfiPluginScript?
+    
     fun `pluginRun`(`id`: kotlin.String, `eventJson`: kotlin.String): kotlin.String
     
     fun `pluginSetEnabled`(`id`: kotlin.String, `enabled`: kotlin.Boolean): FfiPlugin
@@ -1976,6 +2028,11 @@ public interface AyuCoreInterface {
     fun `telegramOpen`(`sessionPath`: kotlin.String, `apiId`: kotlin.UInt, `apiHash`: kotlin.String, `sessionKey`: kotlin.ByteArray): FfiTelegramState
     
     /**
+     * The pinned message shown in the chat header, if one exists.
+     */
+    fun `telegramPinnedMessage`(`chatId`: kotlin.Long): FfiMessage?
+    
+    /**
      * Loads one page of server history into the local cache and returns it.
      * The next page is requested with the same keyset rule as the UI.
      * Drains in-order updates received since the last call and applies them to
@@ -1985,6 +2042,21 @@ public interface AyuCoreInterface {
     fun `telegramPollUpdates`(): kotlin.UInt
     
     fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState
+    
+    /**
+     * Schedules a text message; the server delivers it at `send_at`.
+     */
+    fun `telegramScheduleMessage`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?, `sendAt`: kotlin.Long): FfiMessage
+    
+    /**
+     * Server-side text search inside one chat.
+     */
+    fun `telegramSearchMessages`(`chatId`: kotlin.Long, `query`: kotlin.String, `limit`: kotlin.UInt): List<FfiMessage>
+    
+    /**
+     * Name, username and phone of the signed-in account.
+     */
+    fun `telegramSelfProfile`(): FfiSelfProfile
     
     /**
      * Uploads a local image and sends it as a photo message.
@@ -2012,6 +2084,11 @@ public interface AyuCoreInterface {
     fun `telegramSendVoice`(`chatId`: kotlin.Long, `path`: kotlin.String, `durationSecs`: kotlin.UInt): FfiMessage
     
     /**
+     * Mutes/unmutes a chat on the server and in the local cache.
+     */
+    fun `telegramSetMuted`(`chatId`: kotlin.Long, `muted`: kotlin.Boolean): kotlin.Boolean
+    
+    /**
      * Publishes online/offline. Always returns whether a request was sent; the
      * Ghost policy suppresses the online pulse when it is configured to.
      */
@@ -2035,6 +2112,11 @@ public interface AyuCoreInterface {
      * The caller logs them; they never abort a dialog sync.
      */
     fun `telegramTakeSyncWarnings`(): List<kotlin.String>
+    
+    /**
+     * Translates a message with Telegram's translator (no third-party API key).
+     */
+    fun `telegramTranslateMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `toLang`: kotlin.String): kotlin.String
     
     fun `tick`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
     
@@ -2617,7 +2699,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
      * Runs one JSON event through an enabled WASM plugin. Python execution is
      * intentionally rejected until the Chaquopy host exists. The WASM host has
      * no imports, so the plugin cannot reach messages, storage or the network.
+     * Everything the Kotlin CPython runtime needs to execute a Python plugin.
      */
+    @Throws(AyuException::class)override fun `pluginPythonScript`(`id`: kotlin.String): FfiPluginScript? {
+            return FfiConverterOptionalTypeFfiPluginScript.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_plugin_python_script(
+        it,
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(AyuException::class)override fun `pluginRun`(`id`: kotlin.String, `eventJson`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -3052,6 +3150,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * The pinned message shown in the chat header, if one exists.
+     */
+    @Throws(AyuException::class)override fun `telegramPinnedMessage`(`chatId`: kotlin.Long): FfiMessage? {
+            return FfiConverterOptionalTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_pinned_message(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Loads one page of server history into the local cache and returns it.
      * The next page is requested with the same keyset rule as the UI.
      * Drains in-order updates received since the last call and applies them to
@@ -3080,6 +3196,64 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         it,
         
         FfiConverterString.lower(`phone`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Schedules a text message; the server delivers it at `send_at`.
+     */
+    @Throws(AyuException::class)override fun `telegramScheduleMessage`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?, `sendAt`: kotlin.Long): FfiMessage {
+            return FfiConverterTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_schedule_message(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterString.lower(`text`),
+        FfiConverterOptionalLong.lower(`replyTo`),
+        FfiConverterLong.lower(`sendAt`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Server-side text search inside one chat.
+     */
+    @Throws(AyuException::class)override fun `telegramSearchMessages`(`chatId`: kotlin.Long, `query`: kotlin.String, `limit`: kotlin.UInt): List<FfiMessage> {
+            return FfiConverterSequenceTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_search_messages(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterString.lower(`query`),
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Name, username and phone of the signed-in account.
+     */
+    @Throws(AyuException::class)override fun `telegramSelfProfile`(): FfiSelfProfile {
+            return FfiConverterTypeFfiSelfProfile.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_self_profile(
+        it,
+        _status)
 }
     }
     )
@@ -3203,6 +3377,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * Mutes/unmutes a chat on the server and in the local cache.
+     */
+    @Throws(AyuException::class)override fun `telegramSetMuted`(`chatId`: kotlin.Long, `muted`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_set_muted(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterBoolean.lower(`muted`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Publishes online/offline. Always returns whether a request was sent; the
      * Ghost policy suppresses the online pulse when it is configured to.
      */
@@ -3294,6 +3487,26 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_take_sync_warnings(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Translates a message with Telegram's translator (no third-party API key).
+     */
+    @Throws(AyuException::class)override fun `telegramTranslateMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `toLang`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_translate_message(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`messageId`),
+        FfiConverterString.lower(`toLang`),_status)
 }
     }
     )
@@ -4299,6 +4512,58 @@ public object FfiConverterTypeFfiPluginPermission: FfiConverterRustBuffer<FfiPlu
 
 
 
+data class FfiPluginScript (
+    /**
+     * Absolute path of the extracted plugin directory or script.
+     */
+    var `path`: kotlin.String
+    , 
+    /**
+     * Entry file relative to the package root.
+     */
+    var `entry`: kotlin.String
+    , 
+    /**
+     * The plugin holds the `storage` grant.
+     */
+    var `storageAllowed`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPluginScript: FfiConverterRustBuffer<FfiPluginScript> {
+    override fun read(buf: ByteBuffer): FfiPluginScript {
+        return FfiPluginScript(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiPluginScript) = (
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterString.allocationSize(value.`entry`) +
+            FfiConverterBoolean.allocationSize(value.`storageAllowed`)
+    )
+
+    override fun write(value: FfiPluginScript, buf: ByteBuffer) {
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterString.write(value.`entry`, buf)
+            FfiConverterBoolean.write(value.`storageAllowed`, buf)
+    }
+}
+
+
+
 data class FfiReaction (
     var `emoticon`: kotlin.String
     , 
@@ -4337,6 +4602,54 @@ public object FfiConverterTypeFfiReaction: FfiConverterRustBuffer<FfiReaction> {
             FfiConverterString.write(value.`emoticon`, buf)
             FfiConverterUInt.write(value.`count`, buf)
             FfiConverterBoolean.write(value.`chosen`, buf)
+    }
+}
+
+
+
+data class FfiSelfProfile (
+    var `id`: kotlin.Long
+    , 
+    var `name`: kotlin.String
+    , 
+    var `username`: kotlin.String?
+    , 
+    var `phone`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSelfProfile: FfiConverterRustBuffer<FfiSelfProfile> {
+    override fun read(buf: ByteBuffer): FfiSelfProfile {
+        return FfiSelfProfile(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiSelfProfile) = (
+            FfiConverterLong.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`username`) +
+            FfiConverterOptionalString.allocationSize(value.`phone`)
+    )
+
+    override fun write(value: FfiSelfProfile, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`username`, buf)
+            FfiConverterOptionalString.write(value.`phone`, buf)
     }
 }
 
@@ -5269,6 +5582,70 @@ public object FfiConverterOptionalTypeFfiMedia: FfiConverterRustBuffer<FfiMedia?
         } else {
             buf.put(1)
             FfiConverterTypeFfiMedia.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiMessage: FfiConverterRustBuffer<FfiMessage?> {
+    override fun read(buf: ByteBuffer): FfiMessage? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiMessage.read(buf)
+    }
+
+    override fun allocationSize(value: FfiMessage?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiMessage.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiMessage?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiMessage.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiPluginScript: FfiConverterRustBuffer<FfiPluginScript?> {
+    override fun read(buf: ByteBuffer): FfiPluginScript? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiPluginScript.read(buf)
+    }
+
+    override fun allocationSize(value: FfiPluginScript?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiPluginScript.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiPluginScript?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiPluginScript.write(value, buf)
         }
     }
 }

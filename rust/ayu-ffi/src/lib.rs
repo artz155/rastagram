@@ -124,6 +124,24 @@ pub struct FfiDeletedMessage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPluginScript {
+    /// Absolute path of the extracted plugin directory or script.
+    pub path: String,
+    /// Entry file relative to the package root.
+    pub entry: String,
+    /// The plugin holds the `storage` grant.
+    pub storage_allowed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSelfProfile {
+    pub id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiMessageEdit {
     pub text: String,
     pub edited_at: i64,
@@ -1182,7 +1200,13 @@ impl AyuCore {
                 edited: false,
                 reactions: message.reactions.into_iter().map(Into::into).collect(),
             };
-            state.store.insert_message(&ffi.clone().into())?;
+            // Re-fetched history refreshes reactions, text and media of rows we
+            // already cached; `insert_message` alone is INSERT OR IGNORE and
+            // would keep a stale aggregate forever.
+            let message: Message = ffi.clone().into();
+            if !state.store.insert_message(&message)? {
+                state.store.apply_edit(&message)?;
+            }
             result.push(ffi);
         }
         Ok(result)
@@ -1297,6 +1321,107 @@ impl AyuCore {
         let mut state = self.lock();
         state.store.apply_edit(&message)?;
         Ok(message.into())
+    }
+
+    /// Translates a message with Telegram's translator (no third-party API key).
+    pub fn telegram_translate_message(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        to_lang: String,
+    ) -> AyuResult<String> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.translate_message(chat_id, message_id, &to_lang)?)
+    }
+
+    /// Server-side text search inside one chat.
+    pub fn telegram_search_messages(
+        &self,
+        chat_id: i64,
+        query: String,
+        limit: u32,
+    ) -> AyuResult<Vec<FfiMessage>> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let messages = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.search_messages(chat_id, &query, limit.clamp(1, 100) as usize)?
+        };
+        Ok(messages
+            .into_iter()
+            .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent)))
+            .collect())
+    }
+
+    /// The pinned message shown in the chat header, if one exists.
+    pub fn telegram_pinned_message(&self, chat_id: i64) -> AyuResult<Option<FfiMessage>> {
+        let message = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.pinned_message(chat_id)?
+        };
+        Ok(
+            message
+                .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent))),
+        )
+    }
+
+    /// Name, username and phone of the signed-in account.
+    pub fn telegram_self_profile(&self) -> AyuResult<FfiSelfProfile> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        let profile = session.fetch_self_profile()?;
+        Ok(FfiSelfProfile {
+            id: profile.id,
+            name: profile.name,
+            username: profile.username,
+            phone: profile.phone,
+        })
+    }
+
+    /// Schedules a text message; the server delivers it at `send_at`.
+    pub fn telegram_schedule_message(
+        &self,
+        chat_id: i64,
+        text: String,
+        reply_to: Option<i64>,
+        send_at: i64,
+    ) -> AyuResult<FfiMessage> {
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_text_scheduled(chat_id, &text, reply_to, send_at)?
+        };
+        let message = remote_to_message(sent, MessageStatus::Sent);
+        let mut state = self.lock();
+        state.store.insert_message(&message)?;
+        Ok(message.into())
+    }
+
+    /// Mutes/unmutes a chat on the server and in the local cache.
+    pub fn telegram_set_muted(&self, chat_id: i64, muted: bool) -> AyuResult<bool> {
+        {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.set_muted(chat_id, muted)?;
+        }
+        let mut state = self.lock();
+        Ok(state.store.set_muted(chat_id, muted)?)
     }
 
     pub fn telegram_delete_message(&self, chat_id: i64, message_id: i64) -> AyuResult<()> {
@@ -1702,6 +1827,25 @@ impl AyuCore {
     /// Runs one JSON event through an enabled WASM plugin. Python execution is
     /// intentionally rejected until the Chaquopy host exists. The WASM host has
     /// no imports, so the plugin cannot reach messages, storage or the network.
+    /// Everything the Kotlin CPython runtime needs to execute a Python plugin.
+    pub fn plugin_python_script(&self, id: String) -> AyuResult<Option<FfiPluginScript>> {
+        let state = self.lock();
+        let Some(plugin) = state.plugins.get(&id) else {
+            return Ok(None);
+        };
+        if plugin.manifest.runtime != ayu_plugins::PluginRuntime::Python {
+            return Ok(None);
+        }
+        let Some(path) = plugin.package_path.clone() else {
+            return Ok(None);
+        };
+        Ok(Some(FfiPluginScript {
+            path,
+            entry: plugin.manifest.entry_point.clone(),
+            storage_allowed: plugin.authorizes(ayu_plugins::Permission::Storage),
+        }))
+    }
+
     pub fn plugin_run(&self, id: String, event_json: String) -> AyuResult<String> {
         let (path, entry, runtime, storage_allowed, values) = {
             let state = self.lock();

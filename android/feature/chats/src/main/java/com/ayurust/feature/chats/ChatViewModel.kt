@@ -101,6 +101,10 @@ data class ChatUiState(
     val filterRegexes: List<Regex> = emptyList(),
     /** Filtered messages the user chose to reveal in this session. */
     val revealedFiltered: Set<Long> = emptySet(),
+    /** Pinned message shown above the history, when the chat has one. */
+    val pinned: Message? = null,
+    /** Server translations keyed by message id. */
+    val translations: Map<Long, String> = emptyMap(),
 )
 
 /**
@@ -152,6 +156,12 @@ class ChatViewModel(
             loadFilters()
         }
         viewModelScope.launch {
+            val pinned = telegram.pinnedMessage(chatId).getOrNull()
+            if (pinned != null) {
+                _state.update { it.copy(pinned = pinned) }
+            }
+        }
+        viewModelScope.launch {
             repository.draft(chatId)?.let { draft ->
                 _state.update { current ->
                     if (current.draft.isEmpty()) current.copy(draft = draft) else current
@@ -179,6 +189,9 @@ class ChatViewModel(
             draft = _state.value.draft,
             thumbnails = _state.value.thumbnails,
             viewer = _state.value.viewer,
+            filterRegexes = _state.value.filterRegexes,
+            voicePlayback = _state.value.voicePlayback,
+            translations = _state.value.translations,
         )
         viewModelScope.launch {
             try {
@@ -193,6 +206,9 @@ class ChatViewModel(
                     draft = _state.value.draft,
                     thumbnails = _state.value.thumbnails,
                     viewer = _state.value.viewer,
+                    filterRegexes = _state.value.filterRegexes,
+                    voicePlayback = _state.value.voicePlayback,
+                    translations = _state.value.translations,
                 )
                 prefetchThumbnails(page.messages)
             } catch (cancelled: CancellationException) {
@@ -741,7 +757,9 @@ class ChatViewModel(
     }
 
     private suspend fun loadFilters() {
-        val raw = repository.filters() ?: return
+        val raw = repository.filters()
+        android.util.Log.d("AyuFilters", "raw=${raw?.length ?: -1}")
+        if (raw == null) return
         val regexes = raw.lineSequence()
             .map(String::trim)
             .filter { it.isNotEmpty() && !it.startsWith("#") }
@@ -750,6 +768,7 @@ class ChatViewModel(
             }
             .toList()
         _state.update { it.copy(filterRegexes = regexes) }
+        android.util.Log.d("AyuFilters", "compiled=${regexes.size}")
     }
 
     fun revealFiltered(message: Message) {
@@ -911,6 +930,65 @@ class ChatViewModel(
                 throw cancelled
             } catch (error: Throwable) {
                 _state.update { it.copy(error = error.message ?: "could not save to the gallery") }
+            }
+        }
+    }
+
+    /** Schedules the current draft; Telegram delivers it after [delaySeconds]. */
+    fun scheduleSend(text: String, delaySeconds: Long) {
+        val body = text.trim()
+        if (body.isEmpty()) return
+        val sendAt = System.currentTimeMillis() / 1_000 + delaySeconds.coerceAtLeast(60)
+        viewModelScope.launch {
+            try {
+                telegram.scheduleMessage(chatId, body, null, sendAt).getOrThrow()
+                repository.setDraft(chatId, "")
+                _state.update {
+                    it.copy(draft = "", replyingTo = null, notice = "Scheduled")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(sendError = error.message ?: "message was not scheduled")
+                }
+            }
+        }
+    }
+
+    /** Mutes/unmutes this chat on the server; the list refreshes on the next poll. */
+    fun setMuted(muted: Boolean) {
+        viewModelScope.launch {
+            try {
+                telegram.setMuted(chatId, muted).getOrThrow()
+                _state.update {
+                    it.copy(notice = if (muted) "Muted" else "Unmuted")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { it.copy(error = error.message ?: "could not change mute") }
+            }
+        }
+    }
+
+    /** Translates a message into the system language (or English). */
+    fun translate(message: Message) {
+        if (message.id <= 0 || message.text.isBlank()) return
+        val target = java.util.Locale.getDefault().language.ifBlank { "en" }
+        viewModelScope.launch {
+            try {
+                val translated = telegram.translateMessage(chatId, message.id, target)
+                    .getOrThrow()
+                _state.update {
+                    it.copy(translations = it.translations + (message.id to translated))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(error = error.message ?: "translation failed")
+                }
             }
         }
     }

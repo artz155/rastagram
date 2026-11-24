@@ -158,6 +158,39 @@ class TelegramRepository(
         it.telegramSendReaction(chatId, messageId, emoticon)
     }
 
+    /** Sends a message that Telegram delivers at [sendAtUnixSeconds]. */
+    suspend fun scheduleMessage(
+        chatId: Long,
+        text: String,
+        replyTo: Long?,
+        sendAtUnixSeconds: Long,
+    ): Result<Message> = callResult {
+        it.telegramScheduleMessage(chatId, text, replyTo, sendAtUnixSeconds)
+    }
+
+    /** Mutes/unmutes a chat on the server; local cache follows. */
+    suspend fun setMuted(chatId: Long, muted: Boolean): Result<Boolean> = callResult {
+        it.telegramSetMuted(chatId, muted)
+    }
+
+    suspend fun selfProfile(): Result<com.ayurust.data.model.SelfProfile> = callResult {
+        it.telegramSelfProfile()
+    }
+
+    suspend fun searchInChat(chatId: Long, query: String, limit: Int = 50): Result<List<Message>> =
+        callResult {
+            it.telegramSearchMessages(chatId, query, limit)
+        }
+
+    suspend fun pinnedMessage(chatId: Long): Result<Message?> = callResult {
+        it.telegramPinnedMessage(chatId)
+    }
+
+    suspend fun translateMessage(chatId: Long, messageId: Long, toLang: String): Result<String> =
+        callResult {
+            it.telegramTranslateMessage(chatId, messageId, toLang)
+        }
+
     suspend fun forwardMessages(
         fromChatId: Long,
         toChatId: Long,

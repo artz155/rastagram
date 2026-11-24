@@ -21,6 +21,7 @@ do not float major versions without a benchmark run.
 | Coil | 2.7.0 | Apache-2.0 | media thumbnails from the app cache; no network loader is used |
 | CameraX | 1.4.1 | Apache-2.0 | round-video recording (`camera-video` + `Recorder`) |
 | Media3 Transformer/Effect | 1.5.1 | Apache-2.0 | centre-crop the recorded video to a 512×512 square |
+| Chaquopy | 16.0.0 (CPython 3.8) | MIT (runtime: PSF) | Python plugin host in the app process; no pip packages
 | JNA | 5.15.0 (`@aar`) | LGPL-2.1 OR Apache-2.0 | required by UniFFI's Kotlin backend |
 
 Why no Room, Hilt, Navigation, Retrofit:
@@ -80,7 +81,7 @@ Grammers caveats to design around:
 |---|---|
 | **wasmi 2.0.2** (MIT/Apache-2.0) | **Implemented** in `rust/ayu-wasm` for pure transform plugins: no imports, fuel/memory/I/O limits, JSON ABI. A pure-Rust interpreter is slower than wasmtime but small, portable and sufficient for hooks off the network hot path. |
 | **wasmtime 51** (Apache-2.0 WITH LLVM-exception) | Alternative engine if compiled host functions and throughput become necessary; the host ABI is engine-agnostic. |
-| CPython 3.11 via **Chaquopy 16** (MIT) | Planned for exteraGram Level 2. ExteraGram's own SDK documents Chaquopy v16 + Python 3.11. Isolate in a dedicated process, JSON-RPC, no ambient file/network access. |
+| CPython 3.8 via **Chaquopy 16** (MIT) | Implemented for `.py` plugins. In-process, no pip packages, `on_event` only; message/UI host APIs and out-of-process isolation are future work. |
 | Custom interpreter | Rejected: cannot claim Python compatibility, high security surface. |
 
 ## Build and CI

@@ -28,6 +28,13 @@ class AppContainer(context: Context) {
     val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    init {
+        // CPython (Chaquopy) is only linked to the app module; register the
+        // executor so the plugin repository can run `python` plugins.
+        com.ayurust.data.repository.PythonRuntimeProvider.runtime =
+            com.ayurust.app.python.ChaquopyPythonRuntime(appContext)
+    }
+
     val bridgeProvider = AyuBridgeProvider { openBridge() }
     val chatRepository = ChatRepository(bridgeProvider)
     val messageRepository = MessageRepository(bridgeProvider)

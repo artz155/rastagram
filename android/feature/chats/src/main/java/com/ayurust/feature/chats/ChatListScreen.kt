@@ -1,5 +1,8 @@
 package com.ayurust.feature.chats
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.items
@@ -74,6 +78,8 @@ import com.ayurust.data.model.BridgeStatus
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.StartupPhase
 import com.ayurust.data.repository.ChatListState
+import com.ayurust.ui.animation.AyuMotion
+import com.ayurust.ui.animation.LocalAyuMotionEnabled
 import com.ayurust.ui.components.ChatListSkeleton
 import com.ayurust.ui.components.FolderTabs
 import com.ayurust.ui.components.InitialsAvatar
@@ -115,6 +121,7 @@ fun ChatListScreen(
     val searchFocus = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+    val motionEnabled = LocalAyuMotionEnabled.current
 
     // Page 0 is "All chats"; the rest follow the server folder order.
     val pages = remember(folders) { listOf<Long?>(null) + folders.map { it.id } }
@@ -130,14 +137,14 @@ fun ChatListScreen(
 
     // Keep the pager and the external selection (e.g. after a notification
     // opens a chat, or on first composition) in sync.
-    LaunchedEffect(selectedFolderId, pages) {
+    LaunchedEffect(selectedFolderId, pages, motionEnabled) {
         val target = pages.indexOf(selectedFolderId)
         if (target >= 0 && target != pagerState.currentPage) {
-            pagerState.animateScrollToPage(target)
+            if (motionEnabled) pagerState.animateScrollToPage(target) else pagerState.scrollToPage(target)
         }
     }
 
-    val uiFolders = remember(folders, pagerState.currentPage) {
+    val uiFolders = remember(folders, pagerState.currentPage, motionEnabled) {
         folders.mapIndexed { index, folder ->
             UiFolder(
                 id = folder.id,
@@ -145,7 +152,13 @@ fun ChatListScreen(
                 unread = folder.unreadCount,
                 selected = pagerState.currentPage == index + 1,
                 onClick = {
-                    scope.launch { pagerState.animateScrollToPage(index + 1) }
+                    scope.launch {
+                        if (motionEnabled) {
+                            pagerState.animateScrollToPage(index + 1)
+                        } else {
+                            pagerState.scrollToPage(index + 1)
+                        }
+                    }
                 },
             )
         }
@@ -177,7 +190,9 @@ fun ChatListScreen(
                 focusRequester = searchFocus,
                 folders = uiFolders,
                 onAllFoldersClick = {
-                    scope.launch { pagerState.animateScrollToPage(0) }
+                    scope.launch {
+                        if (motionEnabled) pagerState.animateScrollToPage(0) else pagerState.scrollToPage(0)
+                    }
                 },
                 onToggleArchived = onToggleArchived,
                 onOpenSettings = onOpenSettings,
@@ -243,6 +258,7 @@ private fun ChatPage(
     bridgeStatus: BridgeStatus,
 ) {
     val listState = rememberLazyListState()
+    val motionEnabled = LocalAyuMotionEnabled.current
     val filtered = remember(state.chats, query, pageFolderId) {
         val inFolder = if (pageFolderId == null) {
             state.chats
@@ -275,23 +291,50 @@ private fun ChatPage(
             }
     }
 
-    when {
-        state.loading && state.chats.isEmpty() -> ChatListSkeleton()
-        filtered.isEmpty() && state.chats.isNotEmpty() -> NoMatches(query)
-        filtered.isEmpty() && state.error != null -> ErrorState(state.error.orEmpty())
-        filtered.isEmpty() -> EmptyChats(
-            archived = state.archived,
-            syncDeferred = startupPhase == StartupPhase.SyncDeferred,
-            unavailableReason = (bridgeStatus as? BridgeStatus.Unavailable)?.reason,
-        )
-        else -> LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
-        ) {
-            if (query.isBlank() && pinned.isNotEmpty()) {
+    Crossfade(
+        targetState = state.loading && state.chats.isEmpty(),
+        animationSpec = if (motionEnabled) AyuMotion.tween(AyuMotion.Standard) else snap(),
+        label = "Chat list loading",
+    ) { loading ->
+        when {
+            loading -> ChatListSkeleton()
+            filtered.isEmpty() && state.chats.isNotEmpty() -> NoMatches(query)
+            filtered.isEmpty() && state.error != null -> ErrorState(state.error.orEmpty())
+            filtered.isEmpty() -> EmptyChats(
+                archived = state.archived,
+                syncDeferred = startupPhase == StartupPhase.SyncDeferred,
+                unavailableReason = (bridgeStatus as? BridgeStatus.Unavailable)?.reason,
+            )
+            else -> LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                if (query.isBlank() && pinned.isNotEmpty()) {
+                    items(
+                        items = pinned,
+                        key = { chat -> "chat-${chat.id}" },
+                        contentType = { "chat" },
+                    ) { chat ->
+                        ChatListItem(
+                            chat = chat,
+                            avatarPath = avatars[chat.id],
+                            onNeedAvatar = onNeedAvatar,
+                            onClick = { onChatClick(chat) },
+                            modifier = chatItemMotion(motionEnabled),
+                        )
+                    }
+                    if (rest.isNotEmpty()) {
+                        item(key = "header-all-chats", contentType = "header") {
+                            SectionHeader(
+                                title = "All chats",
+                                modifier = chatItemMotion(motionEnabled),
+                            )
+                        }
+                    }
+                }
                 items(
-                    items = pinned,
+                    items = rest,
                     key = { chat -> "chat-${chat.id}" },
                     contentType = { "chat" },
                 ) { chat ->
@@ -300,35 +343,19 @@ private fun ChatPage(
                         avatarPath = avatars[chat.id],
                         onNeedAvatar = onNeedAvatar,
                         onClick = { onChatClick(chat) },
+                        modifier = chatItemMotion(motionEnabled),
                     )
                 }
-                if (rest.isNotEmpty()) {
-                    item(key = "header-all-chats", contentType = "header") {
-                        SectionHeader(title = "All chats")
-                    }
-                }
-            }
-            items(
-                items = rest,
-                key = { chat -> "chat-${chat.id}" },
-                contentType = { "chat" },
-            ) { chat ->
-                ChatListItem(
-                    chat = chat,
-                    avatarPath = avatars[chat.id],
-                    onNeedAvatar = onNeedAvatar,
-                    onClick = { onChatClick(chat) },
-                )
-            }
-            if (state.loadingMore) {
-                item(key = "loading-more", contentType = "footer") {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                if (state.loadingMore) {
+                    item(key = "loading-more", contentType = "footer") {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
                     }
                 }
             }
@@ -538,17 +565,25 @@ private fun SearchMessagesRow(query: String, onClick: () -> Unit) {
     )
 }
 
+private fun LazyItemScope.chatItemMotion(enabled: Boolean): Modifier =
+    if (enabled) {
+        Modifier.animateItem(AyuMotion.itemFadeIn, AyuMotion.itemPlacement, AyuMotion.itemFadeOut)
+    } else {
+        Modifier
+    }
+
 @Composable
 private fun ChatListItem(
     chat: Chat,
     avatarPath: String?,
     onNeedAvatar: (Long) -> Unit,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(chat.id, avatarPath) {
         if (avatarPath == null) onNeedAvatar(chat.id)
     }
-    Column {
+    Column(modifier) {
         ChatRow(chat = chat, avatarPath = avatarPath, onClick = onClick)
         HorizontalDivider(
             modifier = Modifier.padding(start = 78.dp),
@@ -657,6 +692,7 @@ private fun ChatRow(chat: Chat, avatarPath: String?, onClick: () -> Unit) {
  */
 @Composable
 private fun UnreadBadge(count: Int, muted: Boolean) {
+    val motionEnabled = LocalAyuMotionEnabled.current
     val container = if (muted) {
         MaterialTheme.colorScheme.surfaceContainerHighest
     } else {
@@ -671,6 +707,9 @@ private fun UnreadBadge(count: Int, muted: Boolean) {
         modifier = Modifier
             .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
             .background(color = container, shape = RoundedCornerShape(50))
+            .then(
+                if (motionEnabled) Modifier.animateContentSize(AyuMotion.tween(AyuMotion.Standard)) else Modifier,
+            )
             .padding(horizontal = 6.dp, vertical = 1.dp),
         contentAlignment = Alignment.Center,
     ) {

@@ -22,9 +22,9 @@ and the law allow it.
 | UniFFI bridge Kotlin в‡„ Rust | Implemented, **integration-tested on the JVM against the real Rust library** |
 | Compose UI: Telegram-style chat list with folders/pins, media bubbles, photo viewer, round-video recorder, local search, login, Ghost Mode + diagnostics | Implemented, builds into an APK |
 | Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
-| Plugin system: `.ayup`/`.elyx`/`.py` inspection, Ed25519 signatures + trust store, manifests, permissions, registry, Safe Mode, installer UI | Implemented, unit-tested |
+| Plugin system: `.ayup`/`.elyx`/`.py` inspection, Ed25519 signatures + trust store, manifests, 12 permissions, registry, Safe Mode, installer UI, WASM + Python runtimes | Implemented; see [docs/PLUGINS.md](docs/PLUGINS.md) |
 | WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
-| Python plugin runtime | **Not implemented** (see roadmap) |
+| Python plugin runtime | CPython 3.8 via Chaquopy, `on_event` entry, `ayu.log`/`ayu.kv_get`/`ayu.kv_set`, grant-gated storage, crash counting; message/UI host APIs pending |
 | MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders + archive, send text/replies/photos/round videos/voice notes, edit, forward, reactions, delete, live updates, media metadata + thumbnails + download, Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
 | AyuGram-style privacy: Ghost Mode (read receipts, typing, online), anti-recall with a toggle, edit history | Implemented; policies evaluated in Rust and audited |
 | Notifications: foreground sync service, per-chat alerts, muted dialogs skipped | Implemented; Doze/on-device verification pending |
@@ -111,8 +111,8 @@ Feature parity with AyuGram/exteraGram (source-backed checklist):
 
 * `cargo test --workspace`: **120 tests passed** (core 35, storage 20, plugins 41, FFI 4, WASM 10, MTProto 10).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~42.5 MB
-  (two ABIs, unstripped debug Rust), release APK ~22.4 MB unsigned. Both contain
+* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~75 MB
+  (two ABIs, unstripped debug Rust, CPython runtime), release APK ~46 MB unsigned. Both contain
   `lib/arm64-v8a/libayu_ffi.so`, `lib/x86_64/libayu_ffi.so`, `libjnidispatch.so`
   and Compose UI; no other ABIs are packaged.
 * JVM tests: 11 passed, including 4 that open a real SQLite database (and run WASM) through the

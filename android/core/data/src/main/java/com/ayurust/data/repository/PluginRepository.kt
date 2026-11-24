@@ -56,8 +56,46 @@ class PluginRepository(
         it.uninstallPlugin(id).also { refreshInternal() }
     }
 
-    suspend fun run(id: String, eventJson: String = "{}"): Result<String> = call {
-        it.pluginRun(id, eventJson)
+    suspend fun run(id: String, eventJson: String = "{}"): Result<String> {
+        val plugin = _plugins.value.firstOrNull { it.id == id }
+        if (plugin?.runtime == "python") {
+            return runPython(id, eventJson)
+        }
+        return call {
+            it.pluginRun(id, eventJson)
+        }
+    }
+
+    /**
+     * CPython plugins run in the app process through Chaquopy. Rust still owns
+     * the registry, grants and crash counter; this method only hands the script
+     * path to the runtime and turns a plugin exception into a failed Result.
+     */
+    private suspend fun runPython(id: String, eventJson: String): Result<String> {
+        val bridge = provider.bridge
+            ?: return Result.failure(IllegalStateException("Rust core is not available"))
+        val runtime = PythonRuntimeProvider.runtime
+            ?: return Result.failure(IllegalStateException("Python runtime is not installed"))
+        return try {
+            val script = withContext(dispatcher) { bridge.pluginPythonScript(id) }
+                ?: return Result.failure(IllegalStateException("plugin files are missing"))
+            val raw = withContext(dispatcher) {
+                runtime.run(id, script.path, script.entry, eventJson, script.storageAllowed)
+            }
+            val error = Regex("\"error\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+                .find(raw)
+                ?.groupValues
+                ?.get(1)
+            if (error != null) {
+                Result.failure(IllegalStateException(error.replace("\\\"", "\"")))
+            } else {
+                Result.success(raw)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
     }
 
     suspend fun trustSigner(key: String): Result<Unit> = call {

@@ -4,6 +4,23 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,28 +29,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Reply
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.AlertDialog
@@ -42,18 +62,20 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,22 +83,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.compose.ui.text.AnnotatedString
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.Message
-import com.ayurust.ui.components.formatByteSize
-import com.ayurust.ui.components.formatMessageTime
 import com.ayurust.feature.chats.media.MediaViewer
 import com.ayurust.feature.chats.media.MessageBubble
+import com.ayurust.ui.animation.AyuMotion
+import com.ayurust.ui.animation.LocalAyuMotionEnabled
+import com.ayurust.ui.components.conversationWallpaper
+import com.ayurust.ui.components.formatByteSize
 import com.ayurust.ui.components.formatDaySeparator
+import com.ayurust.ui.components.formatMessageTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
@@ -125,8 +154,20 @@ fun ChatScreen(
     onForwardSelected: (Long) -> Unit = {},
     selectedText: () -> String = { "" },
     onRevealFiltered: (Message) -> Unit = {},
+    pinned: Message? = null,
+    muted: Boolean = false,
+    onToggleMuted: () -> Unit = {},
+    onSchedule: (String, Long) -> Unit = { _, _ -> },
+    onTranslate: (Message) -> Unit = {},
+    active: Boolean = true,
 ) {
     val listState = rememberLazyListState()
+    val motionEnabled = LocalAyuMotionEnabled.current
+    val scrolled by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0
+        }
+    }
     val zone = remember { ZoneId.systemDefault() }
     var actionTarget by remember { mutableStateOf<Message?>(null) }
     var forwardTarget by remember { mutableStateOf<Message?>(null) }
@@ -168,7 +209,8 @@ fun ChatScreen(
         onDownloadHandled()
     }
 
-    LaunchedEffect(lifecycleOwner) {
+    LaunchedEffect(lifecycleOwner, active) {
+        if (!active) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 delay(2_000)
@@ -177,8 +219,8 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(listState, state.messages.size, state.remoteExhausted) {
-        if (state.remoteExhausted || state.messages.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(listState, state.messages.size, state.remoteExhausted, active) {
+        if (!active || state.remoteExhausted || state.messages.isEmpty()) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .distinctUntilChanged()
             .collect { lastVisible ->
@@ -186,59 +228,104 @@ fun ChatScreen(
             }
     }
 
-    BackHandler(enabled = state.viewer != null || state.videoPlayback != null) {
+    BackHandler(enabled = active && (state.viewer != null || state.videoPlayback != null)) {
         if (state.videoPlayback != null) onCloseVideo() else onDownloadHandled()
     }
-    BackHandler(enabled = state.selectedIds.isNotEmpty()) {
+    BackHandler(enabled = active && state.selectedIds.isNotEmpty()) {
         onClearSelection()
     }
 
     Box(modifier.fillMaxSize().imePadding()) {
         Scaffold(
             topBar = {
-                if (state.selectedIds.isNotEmpty()) {
+                val colors = MaterialTheme.colorScheme
+                val selecting = state.selectedIds.isNotEmpty()
+                Column {
                     TopAppBar(
-                        title = { Text("${state.selectedIds.size} selected") },
+                        expandedHeight = 54.dp,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = if (selecting) colors.primaryContainer else colors.surface,
+                            navigationIconContentColor = if (selecting) colors.onPrimaryContainer else colors.onSurface,
+                            titleContentColor = if (selecting) colors.onPrimaryContainer else colors.onSurface,
+                            actionIconContentColor = if (selecting) colors.onPrimaryContainer else colors.onSurface,
+                        ),
+                        title = {
+                            Column {
+                                Text(
+                                    if (selecting) "${state.selectedIds.size} selected" else title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (!selecting) {
+                                    Text(
+                                        "Local history · ${state.messages.size} loaded",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        },
                         navigationIcon = {
-                            IconButton(onClick = onClearSelection) {
-                                Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
+                            IconButton(onClick = if (selecting) onClearSelection else onBack) {
+                                if (selecting) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
+                                } else {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                                }
                             }
                         },
                         actions = {
-                            IconButton(onClick = { forwardSelection = true }) {
-                                Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = "Forward")
-                            }
-                            IconButton(onClick = {
-                                val text = selectedText()
-                                if (text.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(text))
-                                    onClearSelection()
+                            if (selecting) {
+                                IconButton(onClick = { forwardSelection = true }) {
+                                    Icon(Icons.AutoMirrored.Filled.Forward, contentDescription = "Forward")
                                 }
-                            }) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy")
-                            }
-                            IconButton(onClick = onDeleteSelected) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Delete")
+                                IconButton(
+                                    onClick = {
+                                        val text = selectedText()
+                                        if (text.isNotBlank()) {
+                                            clipboard.setText(AnnotatedString(text))
+                                            onClearSelection()
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy")
+                                }
+                                IconButton(onClick = onDeleteSelected) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Delete")
+                                }
+                            } else {
+                                var menuOpen by remember { mutableStateOf(false) }
+                                Box {
+                                    IconButton(onClick = { menuOpen = true }) {
+                                        Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                                    }
+                                    DropdownMenu(
+                                        expanded = menuOpen,
+                                        onDismissRequest = { menuOpen = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (muted) "Unmute" else "Mute") },
+                                            onClick = {
+                                                menuOpen = false
+                                                onToggleMuted()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Call") },
+                                            enabled = false,
+                                            onClick = { menuOpen = false },
+                                        )
+                                    }
+                                }
                             }
                         },
                     )
-                } else {
-                    TopAppBar(
-                        title = {
-                            Column {
-                                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "Local history · ${state.messages.size} loaded",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                            }
-                        },
+                    HorizontalDivider(
+                        color = colors.outlineVariant.copy(alpha = if (scrolled) 1f else 0f),
                     )
                 }
             },
@@ -265,7 +352,31 @@ fun ChatScreen(
                         }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                pinned?.let { pinnedMessage ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Pinned",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.padding(horizontal = 4.dp))
+                            Text(
+                                text = pinnedMessage.text.ifBlank { "Media message" },
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth().conversationWallpaper()) {
                     when {
                         state.loading && state.messages.isEmpty() -> Box(
                             Modifier.fillMaxSize(),
@@ -279,8 +390,8 @@ fun ChatScreen(
                             reverseLayout = true,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
-                                start = 8.dp,
-                                end = 8.dp,
+                                start = 10.dp,
+                                end = 10.dp,
                                 top = 12.dp,
                                 bottom = 12.dp,
                             ),
@@ -293,13 +404,30 @@ fun ChatScreen(
                                 },
                             ) { index, message ->
                                 val older = state.messages.getOrNull(index + 1)
-                                val showSeparator = older == null ||
-                                    dayKey(older.sentAt, zone) != dayKey(message.sentAt, zone)
-                                val filtered = message.id !in state.revealedFiltered &&
-                                    message.text.isNotBlank() &&
-                                    state.filterRegexes.any { it.containsMatchIn(message.text) }
-                                Column(Modifier.fillMaxWidth()) {
-                                    if (showSeparator) {
+                                val newer = state.messages.getOrNull(index - 1)
+                                val day = dayKey(message.sentAt, zone)
+                                val showSeparator = older == null || dayKey(older.sentAt, zone) != day
+                                val filtered = state.isFiltered(message)
+                                val itemMotion = if (motionEnabled) {
+                                    Modifier.animateItem(
+                                        fadeInSpec = AyuMotion.itemFadeIn,
+                                        placementSpec = AyuMotion.itemPlacement,
+                                        fadeOutSpec = AyuMotion.itemFadeOut,
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                                Column(Modifier.fillMaxWidth().then(itemMotion)) {
+                                    AnimatedVisibility(
+                                        visible = showSeparator,
+                                        enter = if (motionEnabled) {
+                                            fadeIn(AyuMotion.tween(AyuMotion.Standard))
+                                        } else {
+                                            EnterTransition.None
+                                        },
+                                        exit = ExitTransition.None,
+                                        label = "Day separator",
+                                    ) {
                                         DaySeparator(formatDaySeparator(message.sentAt))
                                     }
                                     if (filtered) {
@@ -335,6 +463,11 @@ fun ChatScreen(
                                             onReaction = onReaction,
                                             voicePlayback = state.voicePlayback,
                                             onVoiceToggle = onToggleVoice,
+                                            joinsPrevious = !showSeparator &&
+                                                message.canGroupWith(older) && !state.isFiltered(older),
+                                            joinsNext = newer != null && message.canGroupWith(newer) &&
+                                                dayKey(newer.sentAt, zone) == day && !state.isFiltered(newer),
+                                            translatedText = state.translations[message.id],
                                         )
                                     }
                                 }
@@ -383,21 +516,24 @@ fun ChatScreen(
                     onStartVoice = onStartVoice,
                     onCancelVoice = onCancelVoice,
                     onSendVoice = onSendVoice,
+                    onSchedule = onSchedule,
                 )
             }
         }
 
-        state.viewer?.let { viewer ->
+        state.viewer?.takeIf { active }?.let { viewer ->
             MediaViewer(media = viewer, onClose = onDownloadHandled)
         }
 
-        state.videoPlayback?.let { playback ->
+        state.videoPlayback?.takeIf { active }?.let { playback ->
             com.ayurust.feature.chats.media.VideoPlaybackDialog(
                 playback = playback,
                 onClose = onCloseVideo,
             )
         }
     }
+
+    if (!active) return
 
     actionTarget?.let { target ->
         AlertDialog(
@@ -491,6 +627,14 @@ fun ChatScreen(
                             actionTarget = null
                         },
                     ) { Text("Forward") }
+                    if (target.text.isNotBlank() && target.id > 0) {
+                        TextButton(
+                            onClick = {
+                                onTranslate(target)
+                                actionTarget = null
+                            },
+                        ) { Text("Translate") }
+                    }
                     TextButton(
                         onClick = {
                             onStartSelection(target)
@@ -673,8 +817,8 @@ private fun FilteredMessageRow(message: Message, onReveal: () -> Unit) {
         horizontalArrangement = if (message.outgoing) Arrangement.End else Arrangement.Start,
     ) {
         Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
                 .widthIn(max = 280.dp)
                 .combinedClickable(onClick = onReveal, onLongClick = onReveal),
@@ -706,6 +850,7 @@ private fun Composer(
     onStartVoice: () -> Unit = {},
     onCancelVoice: () -> Unit = {},
     onSendVoice: () -> Unit = {},
+    onSchedule: (String, Long) -> Unit = { _, _ -> },
 ) {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onPhotoPicked(uri)
@@ -725,45 +870,13 @@ private fun Composer(
     }
     var attachMenu by remember { mutableStateOf(false) }
 
-    Surface(tonalElevation = 3.dp) {
+    val colors = MaterialTheme.colorScheme
+    val hasDraft = draft.isNotBlank()
+    Surface(color = colors.surface) {
         Column {
-            replyingTo?.let { target ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Reply: ${target.text.take(80).ifBlank { "message" }}",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                    )
-                    TextButton(onClick = onCancelReply) {
-                        Text("Cancel")
-                    }
-                }
-            }
-            editing?.let { target ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Editing: ${target.text.take(80).ifBlank { "message" }}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                    )
-                    TextButton(onClick = onCancelEdit) {
-                        Text("Cancel")
-                    }
-                }
-            }
+            HorizontalDivider(color = colors.outlineVariant)
+            AnimatedComposerBanner("Replying to", replyingTo, "Cancel reply", onCancelReply)
+            AnimatedComposerBanner("Editing message", editing, "Cancel edit", onCancelEdit)
             error?.let {
                 Text(
                     "Not sent: $it",
@@ -776,12 +889,10 @@ private fun Composer(
             }
             if (voice != null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onCancelVoice) {
-                        Icon(Icons.Filled.Close, contentDescription = "Cancel recording")
-                    }
+                    ComposerIcon(Icons.Filled.Close, "Cancel recording", onCancelVoice)
                     Text(
                         text = formatVoiceTimer(voice.seconds),
                         style = MaterialTheme.typography.bodyLarge,
@@ -793,83 +904,268 @@ private fun Composer(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    IconButton(onClick = onSendVoice) {
+                    FilledIconButton(
+                        onClick = onSendVoice,
+                        modifier = Modifier.padding(start = 6.dp).size(48.dp),
+                    ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
                             contentDescription = "Send voice message",
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
             } else {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box {
-                    IconButton(onClick = { attachMenu = true }) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = "Attach")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Box {
+                        ComposerIcon(Icons.Filled.AttachFile, "Attach", { attachMenu = true })
+                        DropdownMenu(
+                            expanded = attachMenu,
+                            onDismissRequest = { attachMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Photo") },
+                                onClick = {
+                                    attachMenu = false
+                                    photoPicker.launch("image/*")
+                                },
+                            )
+                        }
                     }
-                    DropdownMenu(
-                        expanded = attachMenu,
-                        onDismissRequest = { attachMenu = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Photo") },
-                            onClick = {
-                                attachMenu = false
-                                photoPicker.launch("image/*")
-                            },
+                    val inputShape = RoundedCornerShape(24.dp)
+                    val inputStyle = MaterialTheme.typography.bodyLarge
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = onDraftChange,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 5,
+                        enabled = !sending,
+                        textStyle = inputStyle.copy(
+                            color = if (sending) colors.onSurfaceVariant else colors.onSurface,
+                        ),
+                        cursorBrush = SolidColor(colors.primary),
+                        decorationBox = { innerTextField ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .background(colors.surfaceContainer, inputShape)
+                                    .border(1.dp, colors.outlineVariant, inputShape)
+                                    .padding(horizontal = 15.dp, vertical = 11.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (draft.isEmpty()) {
+                                    Text(
+                                        if (editing != null) "Edit message" else "Message",
+                                        style = inputStyle,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+                    var scheduleMenu by remember { mutableStateOf(false) }
+                    Box {
+                        ComposerIcon(
+                            icon = Icons.Filled.Schedule,
+                            description = "Schedule message",
+                            onClick = { scheduleMenu = true },
                         )
+                        DropdownMenu(
+                            expanded = scheduleMenu,
+                            onDismissRequest = { scheduleMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("In 1 hour") },
+                                onClick = {
+                                    scheduleMenu = false
+                                    if (draft.isNotBlank()) onSchedule(draft, 3_600L)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Tomorrow") },
+                                onClick = {
+                                    scheduleMenu = false
+                                    if (draft.isNotBlank()) onSchedule(draft, 86_400L)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("In 1 week") },
+                                enabled = false,
+                                onClick = { scheduleMenu = false },
+                            )
+                        }
                     }
-                }
-                TextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text(if (editing != null) "Edit message" else "Message") },
-                    maxLines = 5,
-                    enabled = !sending,
-                    shape = RoundedCornerShape(24.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ),
-                )
-                IconButton(onClick = onRecordVideoNote) {
-                    Icon(Icons.Filled.PhotoCamera, contentDescription = "Record video note")
-                }
-                FilledIconButton(
-                    onClick = {
+                    ComposerIcon(Icons.Filled.PhotoCamera, "Record video note", onRecordVideoNote)
+                    val submitDraft = {
                         val body = draft.trim()
                         if (body.isNotEmpty()) {
                             if (!sending) onSend(body)
                         } else {
                             requestVoice()
                         }
-                    },
-                    enabled = !sending,
-                    modifier = Modifier.size(48.dp),
+                    }
+                    val action = when {
+                        !hasDraft -> ComposerAction.Voice
+                        editing != null -> ComposerAction.SaveEdit
+                        else -> ComposerAction.Send
+                    }
+                    ComposerActionButton(action, submitDraft, enabled = !sending)
+                }
+            }
+        }
+    }
+}
+
+private enum class ComposerAction(val icon: ImageVector, val description: String) {
+    Voice(Icons.Filled.Mic, "Voice message"),
+    Send(Icons.AutoMirrored.Filled.Send, "Send"),
+    SaveEdit(Icons.Filled.Check, "Save edit"),
+}
+
+@Composable
+private fun ComposerActionButton(action: ComposerAction, onClick: () -> Unit, enabled: Boolean) {
+    val motionEnabled = LocalAyuMotionEnabled.current
+    val filledColors = IconButtonDefaults.filledIconButtonColors()
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(48.dp).semantics { contentDescription = action.description },
+        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+    ) {
+        AnimatedContent(
+            targetState = action,
+            modifier = Modifier.size(40.dp),
+            contentAlignment = Alignment.Center,
+            transitionSpec = {
+                val transform = if (motionEnabled) {
+                    (fadeIn(AyuMotion.tween(AyuMotion.Standard)) +
+                        scaleIn(AyuMotion.tween(AyuMotion.Standard), initialScale = 0.86f)) togetherWith
+                        (fadeOut(AyuMotion.tween(AyuMotion.Quick)) +
+                            scaleOut(AyuMotion.tween(AyuMotion.Quick), targetScale = 0.86f))
+                } else {
+                    EnterTransition.None togetherWith ExitTransition.None
+                }
+                transform.using(null)
+            },
+            label = "Composer action",
+        ) { shown ->
+            if (shown == ComposerAction.Voice) {
+                Icon(shown.icon, contentDescription = null, modifier = Modifier.size(24.dp))
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        color = if (enabled) filledColors.containerColor else filledColors.disabledContainerColor,
+                        shape = CircleShape,
+                    ),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (draft.isBlank()) {
-                            Icons.Filled.Mic
-                        } else {
-                            Icons.AutoMirrored.Filled.Send
-                        },
-                        contentDescription = if (draft.isBlank()) {
-                            "Voice message"
-                        } else {
-                            "Send"
-                        },
+                        imageVector = shown.icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
+                        tint = if (enabled) filledColors.contentColor else filledColors.disabledContentColor,
                     )
                 }
             }
-            }
         }
+    }
+}
+
+@Composable
+private fun AnimatedComposerBanner(
+    title: String,
+    target: Message?,
+    dismissDescription: String,
+    onDismiss: () -> Unit,
+) {
+    val motionEnabled = LocalAyuMotionEnabled.current
+    AnimatedContent(
+        targetState = target,
+        modifier = Modifier.fillMaxWidth(),
+        contentKey = { it != null },
+        transitionSpec = {
+            val timing = AyuMotion.Standard
+            if (motionEnabled) {
+                ((slideInVertically(AyuMotion.tween(timing)) { -it / 2 } +
+                    fadeIn(AyuMotion.tween(timing))) togetherWith
+                    (slideOutVertically(AyuMotion.tween(timing)) { -it / 2 } +
+                        fadeOut(AyuMotion.tween(timing)))).using(
+                    SizeTransform { _, _ -> AyuMotion.tween(timing) },
+                )
+            } else {
+                (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            }
+        },
+        label = title,
+    ) { shown ->
+        if (shown != null) {
+            ComposerBanner(title, shown, dismissDescription, onDismiss, dismissEnabled = target != null)
+        }
+    }
+}
+
+@Composable
+private fun ComposerIcon(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(48.dp),
+        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+    ) {
+        Icon(icon, contentDescription = description, modifier = Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun ComposerBanner(
+    title: String,
+    target: Message,
+    dismissDescription: String,
+    onDismiss: () -> Unit,
+    dismissEnabled: Boolean = true,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 6.dp, top = 5.dp)
+            .background(colors.surfaceContainerLow, RoundedCornerShape(14.dp))
+            .padding(start = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(width = 3.dp, height = 29.dp)
+                .background(colors.primary, RoundedCornerShape(2.dp)),
+        )
+        Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                target.text.take(80).ifBlank { "Message" },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        ComposerIcon(Icons.Filled.Close, dismissDescription, onDismiss, enabled = dismissEnabled)
     }
 }
 
@@ -880,19 +1176,21 @@ private fun formatVoiceTimer(seconds: Int): String {
 
 @Composable
 private fun DaySeparator(label: String) {
+    val colors = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 9.dp),
         horizontalArrangement = Arrangement.Center,
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(50),
+            color = colors.surfaceContainerHighest.copy(alpha = 0.82f),
+            contentColor = colors.onSurfaceVariant,
+            border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.32f)),
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
     }
@@ -923,3 +1221,15 @@ private fun EmptyMessages(error: String?, onRetry: () -> Unit) {
 
 private fun dayKey(unixSeconds: Long, zone: ZoneId): Int =
     Instant.ofEpochSecond(unixSeconds).atZone(zone).toLocalDate().toEpochDay().toInt()
+
+private fun ChatUiState.isFiltered(message: Message): Boolean =
+    message.id !in revealedFiltered &&
+        message.text.isNotBlank() &&
+        filterRegexes.any { it.containsMatchIn(message.text) }
+
+private fun Message.canGroupWith(other: Message): Boolean =
+    outgoing == other.outgoing &&
+        (outgoing || (senderId != null && senderId == other.senderId)) &&
+        (media?.kind != MediaKind.STICKER || text.isNotBlank()) &&
+        (other.media?.kind != MediaKind.STICKER || other.text.isNotBlank()) &&
+        kotlin.math.abs(sentAt - other.sentAt) <= 300L
