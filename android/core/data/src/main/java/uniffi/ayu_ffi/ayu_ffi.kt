@@ -769,6 +769,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_story_media(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_thumbnail(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_edit_message(
@@ -788,6 +790,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_pinned_message(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_stories(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code(
     ): Int
@@ -814,6 +818,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_online(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_state(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_stories(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_submit_code(
     ): Int
@@ -959,6 +965,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_media(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_story_media(`ptr`: Long,`peerId`: Long,`storyId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_thumbnail(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,`maxWidth`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_edit_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -979,6 +987,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_poll_updates(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_read_stories(`ptr`: Long,`peerId`: Long,`maxId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_schedule_message(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`sendAt`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1004,6 +1014,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_online(`ptr`: Long,`online`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_stories(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_code(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1287,6 +1299,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media() and 0xFFFF) != 3005) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_story_media() and 0xFFFF) != 14123) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_thumbnail() and 0xFFFF) != 63955) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1315,6 +1330,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates() and 0xFFFF) != 30590) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_stories() and 0xFFFF) != 13910) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code() and 0xFFFF) != 5881) {
@@ -1354,6 +1372,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_state() and 0xFFFF) != 43238) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_stories() and 0xFFFF) != 12621) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_submit_code() and 0xFFFF) != 56912) {
@@ -1989,6 +2010,11 @@ public interface AyuCoreInterface {
     fun `telegramDownloadMedia`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
     
     /**
+     * Downloads one story's media into an app-owned path.
+     */
+    fun `telegramDownloadStoryMedia`(`peerId`: kotlin.Long, `storyId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
+    
+    /**
      * Downloads a small thumbnail (JPEG) for one message's media.
      */
     fun `telegramDownloadThumbnail`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String, `maxWidth`: kotlin.UInt): kotlin.ULong
@@ -2040,6 +2066,11 @@ public interface AyuCoreInterface {
      * foreground loop; updates are bounded in Rust and never block the network.
      */
     fun `telegramPollUpdates`(): kotlin.UInt
+    
+    /**
+     * Marks stories as viewed unless Ghost Mode hides story views.
+     */
+    fun `telegramReadStories`(`peerId`: kotlin.Long, `maxId`: kotlin.Long): kotlin.Boolean
     
     fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState
     
@@ -2095,6 +2126,11 @@ public interface AyuCoreInterface {
     fun `telegramSetOnline`(`online`: kotlin.Boolean): kotlin.Boolean
     
     fun `telegramState`(): FfiTelegramState
+    
+    /**
+     * Active stories grouped by peer, with chat titles from the local cache.
+     */
+    fun `telegramStories`(): List<FfiStoryPeer>
     
     fun `telegramSubmitCode`(`code`: kotlin.String): FfiTelegramState
     
@@ -2997,6 +3033,26 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * Downloads one story's media into an app-owned path.
+     */
+    @Throws(AyuException::class)override fun `telegramDownloadStoryMedia`(`peerId`: kotlin.Long, `storyId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_download_story_media(
+        it,
+        
+        FfiConverterLong.lower(`peerId`),
+        FfiConverterLong.lower(`storyId`),
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Downloads a small thumbnail (JPEG) for one message's media.
      */
     @Throws(AyuException::class)override fun `telegramDownloadThumbnail`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String, `maxWidth`: kotlin.UInt): kotlin.ULong {
@@ -3181,6 +3237,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_poll_updates(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Marks stories as viewed unless Ghost Mode hides story views.
+     */
+    @Throws(AyuException::class)override fun `telegramReadStories`(`peerId`: kotlin.Long, `maxId`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_read_stories(
+        it,
+        
+        FfiConverterLong.lower(`peerId`),
+        FfiConverterLong.lower(`maxId`),_status)
 }
     }
     )
@@ -3418,6 +3493,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_state(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Active stories grouped by peer, with chat titles from the local cache.
+     */
+    @Throws(AyuException::class)override fun `telegramStories`(): List<FfiStoryPeer> {
+            return FfiConverterSequenceTypeFfiStoryPeer.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_stories(
         it,
         _status)
 }
@@ -4708,6 +4800,112 @@ public object FfiConverterTypeFfiStoreStats: FfiConverterRustBuffer<FfiStoreStat
 
 
 
+data class FfiStory (
+    var `id`: kotlin.Long
+    , 
+    var `date`: kotlin.Long
+    , 
+    var `expires`: kotlin.Long
+    , 
+    var `viewed`: kotlin.Boolean
+    , 
+    var `caption`: kotlin.String
+    , 
+    var `media`: FfiMedia?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiStory: FfiConverterRustBuffer<FfiStory> {
+    override fun read(buf: ByteBuffer): FfiStory {
+        return FfiStory(
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalTypeFfiMedia.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiStory) = (
+            FfiConverterLong.allocationSize(value.`id`) +
+            FfiConverterLong.allocationSize(value.`date`) +
+            FfiConverterLong.allocationSize(value.`expires`) +
+            FfiConverterBoolean.allocationSize(value.`viewed`) +
+            FfiConverterString.allocationSize(value.`caption`) +
+            FfiConverterOptionalTypeFfiMedia.allocationSize(value.`media`)
+    )
+
+    override fun write(value: FfiStory, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`id`, buf)
+            FfiConverterLong.write(value.`date`, buf)
+            FfiConverterLong.write(value.`expires`, buf)
+            FfiConverterBoolean.write(value.`viewed`, buf)
+            FfiConverterString.write(value.`caption`, buf)
+            FfiConverterOptionalTypeFfiMedia.write(value.`media`, buf)
+    }
+}
+
+
+
+data class FfiStoryPeer (
+    var `peerId`: kotlin.Long
+    , 
+    var `title`: kotlin.String
+    , 
+    var `maxReadId`: kotlin.Long
+    , 
+    var `stories`: List<FfiStory>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiStoryPeer: FfiConverterRustBuffer<FfiStoryPeer> {
+    override fun read(buf: ByteBuffer): FfiStoryPeer {
+        return FfiStoryPeer(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterSequenceTypeFfiStory.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiStoryPeer) = (
+            FfiConverterLong.allocationSize(value.`peerId`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterLong.allocationSize(value.`maxReadId`) +
+            FfiConverterSequenceTypeFfiStory.allocationSize(value.`stories`)
+    )
+
+    override fun write(value: FfiStoryPeer, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`peerId`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterLong.write(value.`maxReadId`, buf)
+            FfiConverterSequenceTypeFfiStory.write(value.`stories`, buf)
+    }
+}
+
+
+
 data class FfiTelegramState (
     var `step`: FfiLoginStep
     , 
@@ -5982,6 +6180,62 @@ public object FfiConverterSequenceTypeFfiReaction: FfiConverterRustBuffer<List<F
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiReaction.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiStory: FfiConverterRustBuffer<List<FfiStory>> {
+    override fun read(buf: ByteBuffer): List<FfiStory> {
+        val len = buf.getInt()
+        return List<FfiStory>(len) {
+            FfiConverterTypeFfiStory.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiStory>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiStory.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiStory>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiStory.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiStoryPeer: FfiConverterRustBuffer<List<FfiStoryPeer>> {
+    override fun read(buf: ByteBuffer): List<FfiStoryPeer> {
+        val len = buf.getInt()
+        return List<FfiStoryPeer>(len) {
+            FfiConverterTypeFfiStoryPeer.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiStoryPeer>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiStoryPeer.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiStoryPeer>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiStoryPeer.write(it, buf)
         }
     }
 }

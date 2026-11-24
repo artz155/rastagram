@@ -124,6 +124,24 @@ pub struct FfiDeletedMessage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiStory {
+    pub id: i64,
+    pub date: i64,
+    pub expires: i64,
+    pub viewed: bool,
+    pub caption: String,
+    pub media: Option<FfiMedia>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiStoryPeer {
+    pub peer_id: i64,
+    pub title: String,
+    pub max_read_id: i64,
+    pub stories: Vec<FfiStory>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPluginScript {
     /// Absolute path of the extracted plugin directory or script.
     pub path: String,
@@ -1373,6 +1391,75 @@ impl AyuCore {
             message
                 .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent))),
         )
+    }
+
+    /// Active stories grouped by peer, with chat titles from the local cache.
+    pub fn telegram_stories(&self) -> AyuResult<Vec<FfiStoryPeer>> {
+        let peers = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.fetch_stories()?
+        };
+        let state = self.lock();
+        let mut result = Vec::with_capacity(peers.len());
+        for peer in peers {
+            let title = state
+                .store
+                .chat(peer.peer_id)?
+                .map(|chat| chat.title)
+                .unwrap_or_default();
+            result.push(FfiStoryPeer {
+                peer_id: peer.peer_id,
+                title,
+                max_read_id: peer.max_read_id,
+                stories: peer
+                    .stories
+                    .into_iter()
+                    .map(|story| FfiStory {
+                        id: story.id,
+                        date: story.date,
+                        expires: story.expires,
+                        viewed: story.viewed,
+                        caption: story.caption,
+                        media: story.media.map(media_to_ffi),
+                    })
+                    .collect(),
+            });
+        }
+        Ok(result)
+    }
+
+    /// Downloads one story's media into an app-owned path.
+    pub fn telegram_download_story_media(
+        &self,
+        peer_id: i64,
+        story_id: i64,
+        path: String,
+    ) -> AyuResult<u64> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.download_story_media(peer_id, story_id, std::path::Path::new(&path))?)
+    }
+
+    /// Marks stories as viewed unless Ghost Mode hides story views.
+    pub fn telegram_read_stories(&self, peer_id: i64, max_id: i64) -> AyuResult<bool> {
+        let allowed = {
+            let state = self.lock();
+            !state.ghost.settings().hide_story_views
+        };
+        if !allowed {
+            return Ok(false);
+        }
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.read_stories(peer_id, max_id)?;
+        Ok(true)
     }
 
     /// Name, username and phone of the signed-in account.

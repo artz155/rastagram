@@ -135,6 +135,26 @@ pub struct RemoteSelfProfile {
     pub phone: Option<String>,
 }
 
+/// One story item, flattened for the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteStory {
+    pub id: i64,
+    pub peer_id: i64,
+    pub date: i64,
+    pub expires: i64,
+    pub caption: String,
+    pub viewed: bool,
+    pub media: Option<MediaRef>,
+}
+
+/// All active stories of one peer, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteStoryPeer {
+    pub peer_id: i64,
+    pub max_read_id: i64,
+    pub stories: Vec<RemoteStory>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteUpdate {
     NewMessage(RemoteMessage),
@@ -923,6 +943,109 @@ impl TelegramSession {
         })
     }
 
+    /// Active stories of every peer the account follows, oldest item first.
+    pub fn fetch_stories(&mut self) -> Result<Vec<RemoteStoryPeer>, MtError> {
+        use grammers_client::tl;
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::stories::GetAllStories {
+                next: false,
+                hidden: false,
+                state: None,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::stories::AllStories::Stories(all) = response else {
+            return Ok(Vec::new());
+        };
+        let mut result = Vec::new();
+        for peer in all.peer_stories {
+            let tl::enums::PeerStories::Stories(peer) = peer;
+            let peer_id = match &peer.peer {
+                tl::enums::Peer::User(user) => user.user_id,
+                tl::enums::Peer::Chat(chat) => -chat.chat_id,
+                tl::enums::Peer::Channel(channel) => -(1_000_000_000_000 + channel.channel_id),
+            };
+            let max_read_id = i64::from(peer.max_read_id.unwrap_or(0));
+            let mut stories = Vec::new();
+            for item in peer.stories {
+                let tl::enums::StoryItem::Item(item) = item else {
+                    continue;
+                };
+                let (media, _) = story_media(&item.media);
+                stories.push(RemoteStory {
+                    id: i64::from(item.id),
+                    peer_id,
+                    date: i64::from(item.date),
+                    expires: i64::from(item.expire_date),
+                    caption: item.caption.clone().unwrap_or_default(),
+                    viewed: i64::from(item.id) <= max_read_id,
+                    media,
+                });
+            }
+            if !stories.is_empty() {
+                result.push(RemoteStoryPeer {
+                    peer_id,
+                    max_read_id,
+                    stories,
+                });
+            }
+        }
+        Ok(result)
+    }
+
+    /// Downloads the full media of one story into `destination`.
+    pub fn download_story_media(
+        &mut self,
+        peer_id: i64,
+        story_id: i64,
+        destination: &std::path::Path,
+    ) -> Result<u64, MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(peer_id)?;
+        let input: tl::enums::InputPeer = peer.into();
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::stories::GetStoriesById {
+                peer: input,
+                id: vec![story_id.clamp(1, i32::MAX as i64) as i32],
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::stories::Stories::Stories(stories) = response;
+        let media = stories
+            .stories
+            .into_iter()
+            .find_map(|item| {
+                let tl::enums::StoryItem::Item(item) = item else {
+                    return None;
+                };
+                story_media(&item.media).1
+            })
+            .ok_or_else(|| MtError::Config("story has no downloadable media".into()))?;
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        self.runtime
+            .block_on(self.client.download_media(&media, destination))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        file_size(destination)
+    }
+
+    /// Marks stories up to `max_id` as read on the server. The Ghost policy is
+    /// applied by the FFI facade before this is called.
+    pub fn read_stories(&mut self, peer_id: i64, max_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(peer_id)?;
+        let input: tl::enums::InputPeer = peer.into();
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::stories::ReadStories {
+                peer: input,
+                max_id: max_id.clamp(1, i32::MAX as i64) as i32,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
     /// Translates one message through Telegram's server-side translator.
     pub fn translate_message(
         &mut self,
@@ -1365,7 +1488,12 @@ fn remote_update(update: &grammers_client::update::Update) -> Option<RemoteUpdat
 }
 
 fn remote_media(message: &grammers_client::message::Message) -> Option<MediaRef> {
-    match message.media()? {
+    media_metadata(&message.media()?)
+}
+
+/// Metadata for any grammers media value (messages and stories share it).
+fn media_metadata(media: &Media) -> Option<MediaRef> {
+    match media {
         Media::Photo(photo) => {
             let (width, height) = photo_dimensions(&photo).unwrap_or((None, None));
             Some(MediaRef {
@@ -1450,6 +1578,24 @@ fn file_size(path: &std::path::Path) -> Result<u64, MtError> {
     std::fs::metadata(path)
         .map(|metadata| metadata.len())
         .map_err(|error| MtError::Session(error.to_string()))
+}
+
+fn story_media(
+    raw: &grammers_client::tl::enums::MessageMedia,
+) -> (Option<MediaRef>, Option<Media>) {
+    use grammers_client::tl;
+    let media = match raw {
+        tl::enums::MessageMedia::Photo(photo) => {
+            Media::Photo(grammers_client::media::Photo { raw: photo.clone() })
+        }
+        tl::enums::MessageMedia::Document(document) => {
+            Media::Document(grammers_client::media::Document {
+                raw: document.clone(),
+            })
+        }
+        _ => return (None, None),
+    };
+    (media_metadata(&media), Some(media))
 }
 
 /// Pixel dimensions of the largest thumbnail, when Telegram reports them.
