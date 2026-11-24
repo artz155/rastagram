@@ -54,21 +54,22 @@ fun ContactsScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val strings = LocalUiStrings.current
 
     LaunchedEffect(Unit) {
         container.telegramRepository.contacts()
             .onSuccess { contacts = it }
-            .onFailure { error = it.message ?: "could not load contacts" }
+            .onFailure { error = it.message ?: strings.couldNotLoadContacts }
         loading = false
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Contacts") },
+                title = { Text(strings.contacts) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 },
             )
@@ -79,7 +80,7 @@ fun ContactsScreen(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
-                label = { Text("Filter contacts") },
+                label = { Text(strings.filterContacts) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             )
             when {
@@ -95,7 +96,7 @@ fun ContactsScreen(
                 )
 
                 contacts.isEmpty() -> Text(
-                    text = "No saved contacts on this account.",
+                    text = strings.noSavedContacts,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -117,7 +118,7 @@ fun ContactsScreen(
                                             container.telegramRepository.startChat(username)
                                                 .onSuccess(onOpenChat)
                                                 .onFailure {
-                                                    error = it.message ?: "could not open chat"
+                                                    error = it.message ?: strings.couldNotOpenChat
                                                 }
                                         }
                                     }

@@ -27,8 +27,8 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Mute timers (1h/8h/2d/forever) | ✅ |
 | New chat by @username | ✅ |
 | Contact list and opening a contact | ✅ |
-| Create group / channel | ❌ |
-| Group members, admin actions, invite links | ❌ |
+| Create group (contacts multi-select) | ✅ |
+| Create channel (API ready, no UI yet) | 🟡 |
 | Secret chats | ⛔ (needs end-to-end crypto implementation) |
 
 ## Messages
@@ -43,7 +43,8 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Global server search merged with local | ✅ |
 | Read receipts with Ghost Mode | ✅ |
 | Typing indicators (sending) | 🟡 (receiving not surfaced) |
-| Message links / copy link | ❌ |
+| Text formatting (bold/italic/strike/code/links/mentions) | ✅ |
+| Copy message link | ❌ |
 | Polls, location, contact cards | ❌ |
 | Inline bots, buttons, web pages preview | ❌ |
 
@@ -91,7 +92,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Custom themes, fonts, icon packs | ❌ |
 | Notifications with per-chat alerts, muted skip | ✅ |
 | Notification settings UI (sound, previews, exceptions) | ❌ |
-| Language selection/localisation | ❌ |
+| Localisation | EN + RU (173-key table, auto by system locale) |
 
 ## Calls and live features
 | Feature | Status |

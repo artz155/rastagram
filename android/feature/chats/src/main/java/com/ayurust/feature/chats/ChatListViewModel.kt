@@ -13,6 +13,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 
+/**
+ * State of the "New group" flow while the server request is in flight.
+ */
+data class GroupCreationState(
+    val creating: Boolean = false,
+    val error: String? = null,
+)
+
 class ChatListViewModel(
     private val repository: ChatRepository,
     private val telegram: TelegramRepository,
@@ -28,6 +36,10 @@ class ChatListViewModel(
     /** Set after "@username" resolves; the app opens the conversation. */
     val startedChat: StateFlow<Chat?> = _startedChat.asStateFlow()
 
+    private val _groupCreation = MutableStateFlow(GroupCreationState())
+    /** Progress and failure of the "New group" screen. */
+    val groupCreation: StateFlow<GroupCreationState> = _groupCreation.asStateFlow()
+
     fun startChat(username: String) {
         if (username.isBlank()) return
         viewModelScope.launch {
@@ -37,6 +49,34 @@ class ChatListViewModel(
                     repository.refresh()
                 }
         }
+    }
+
+    /**
+     * Creates a basic group with [memberIds] and opens it through
+     * [startedChat] once Telegram confirms the new chat.
+     */
+    fun createGroup(title: String, memberIds: List<Long>) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty() || memberIds.isEmpty() || _groupCreation.value.creating) return
+        _groupCreation.value = GroupCreationState(creating = true)
+        viewModelScope.launch {
+            telegram.createGroup(trimmed, memberIds)
+                .onSuccess { chat ->
+                    _groupCreation.value = GroupCreationState()
+                    _startedChat.value = chat
+                    repository.refresh()
+                }
+                .onFailure { error ->
+                    _groupCreation.value = GroupCreationState(
+                        error = error.message ?: "Could not create the group",
+                    )
+                }
+        }
+    }
+
+    /** Clears a failed group creation so the form can be retried cleanly. */
+    fun clearGroupCreationError() {
+        _groupCreation.update { it.copy(error = null) }
     }
 
     fun consumeStartedChat() {

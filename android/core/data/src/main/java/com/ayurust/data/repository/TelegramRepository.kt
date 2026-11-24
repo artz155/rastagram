@@ -217,6 +217,22 @@ class TelegramRepository(
         it.telegramStartChat(username)
     }
 
+    /** Creates a basic Telegram group and returns the local chat row. */
+    suspend fun createGroup(
+        title: String,
+        memberIds: List<Long>,
+    ): Result<com.ayurust.data.model.Chat> = callResult {
+        it.telegramCreateGroup(title.trim(), memberIds)
+    }
+
+    /** Creates a broadcast channel and returns the local chat row. */
+    suspend fun createChannel(
+        title: String,
+        about: String,
+    ): Result<com.ayurust.data.model.Chat> = callResult {
+        it.telegramCreateChannel(title.trim(), about.trim())
+    }
+
     suspend fun stories(): Result<List<com.ayurust.data.model.StoryPeer>> = callResult {
         it.telegramStories()
     }

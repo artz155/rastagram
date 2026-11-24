@@ -61,11 +61,12 @@ fun ProfileScreen(
     var editError by remember { mutableStateOf<String?>(null) }
     var localName by remember { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val strings = LocalUiStrings.current
     val displayName = localName ?: profile?.name?.trim().orEmpty()
         .ifBlank { me?.trim().orEmpty() }
-        .ifBlank { "Telegram account" }
+        .ifBlank { strings.telegramAccount }
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Профиль") }) },
+        topBar = { TopAppBar(title = { Text(strings.profile) }) },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -105,7 +106,7 @@ fun ProfileScreen(
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
                             ) {
                                 Text(
-                                    text = "Premium",
+                                    text = strings.premium,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -116,7 +117,7 @@ fun ProfileScreen(
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "AyuRust · Rust core",
+                        text = strings.ayuRustCore,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -125,8 +126,8 @@ fun ProfileScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ProfileRow(
                 icon = Icons.Filled.Edit,
-                title = "Edit profile",
-                subtitle = "Change your name and bio",
+                title = strings.editProfile,
+                subtitle = strings.editProfileSubtitle,
                 onClick = {
                     editName = displayName
                     editBio = ""
@@ -136,20 +137,20 @@ fun ProfileScreen(
             )
             ProfileRow(
                 icon = Icons.Filled.Settings,
-                title = "Настройки",
-                subtitle = "Ghost Mode, уведомления, диагностика",
+                title = strings.settings,
+                subtitle = strings.settingsSubtitle,
                 onClick = onOpenSettings,
             )
             ProfileRow(
                 icon = Icons.Filled.Extension,
-                title = "Плагины",
-                subtitle = "Установка, права, подписи",
+                title = strings.plugins,
+                subtitle = strings.pluginsSubtitle,
                 onClick = onOpenPlugins,
             )
             ProfileRow(
                 icon = Icons.AutoMirrored.Filled.Logout,
-                title = "Выйти из аккаунта",
-                subtitle = "Локальная сессия и кэш останутся на устройстве",
+                title = strings.logout,
+                subtitle = strings.logoutSubtitle,
                 tint = MaterialTheme.colorScheme.error,
                 onClick = { confirmLogout = true },
             )
@@ -159,13 +160,13 @@ fun ProfileScreen(
     if (editOpen) {
         AlertDialog(
             onDismissRequest = { editOpen = false },
-            title = { Text("Edit profile") },
+            title = { Text(strings.editProfile) },
             text = {
                 Column {
                     OutlinedTextField(
                         value = editName,
                         onValueChange = { editName = it },
-                        label = { Text("Name") },
+                        label = { Text(strings.name) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -173,7 +174,7 @@ fun ProfileScreen(
                     OutlinedTextField(
                         value = editBio,
                         onValueChange = { editBio = it },
-                        label = { Text("Bio") },
+                        label = { Text(strings.bio) },
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -201,13 +202,13 @@ fun ProfileScreen(
                                     localName = editName.trim()
                                     editOpen = false
                                 }
-                                .onFailure { editError = it.message ?: "could not save" }
+                                .onFailure { editError = it.message ?: strings.couldNotSave }
                         }
                     },
-                ) { Text("Save") }
+                ) { Text(strings.save) }
             },
             dismissButton = {
-                TextButton(onClick = { editOpen = false }) { Text("Cancel") }
+                TextButton(onClick = { editOpen = false }) { Text(strings.cancel) }
             },
         )
     }
@@ -215,18 +216,18 @@ fun ProfileScreen(
     if (confirmLogout) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
-            title = { Text("Выйти из аккаунта?") },
-            text = { Text("Сессия MTProto будет удалена, потребуется новый вход по коду.") },
+            title = { Text(strings.logoutConfirmTitle) },
+            text = { Text(strings.logoutConfirmText) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         confirmLogout = false
                         onLogout()
                     },
-                ) { Text("Выйти") }
+                ) { Text(strings.signOut) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) { Text("Отмена") }
+                TextButton(onClick = { confirmLogout = false }) { Text(strings.cancel) }
             },
         )
     }

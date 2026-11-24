@@ -23,7 +23,7 @@ use grammers_client::media::Media;
 use grammers_client::message::InputMessage;
 use grammers_client::peer::Peer;
 use grammers_client::{Client, SignInError};
-use grammers_session::types::{PeerId, PeerRef};
+use grammers_session::types::{PeerAuth, PeerId, PeerRef};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::runtime::Runtime;
@@ -224,6 +224,9 @@ pub struct TelegramSession {
     peers: BTreeMap<i64, PeerRef>,
     /// Resolved peer objects, kept only for profile-photo download.
     peer_objects: BTreeMap<i64, Peer>,
+    /// Raw `InputUser` values for saved contacts, required to invite them to a
+    /// new group. Filled by [`TelegramSession::fetch_contacts`].
+    contact_inputs: BTreeMap<i64, grammers_client::tl::enums::InputUser>,
     /// Recent stickers with everything needed to send and preview them.
     stickers: BTreeMap<i64, StickerEntry>,
     me: Option<String>,
@@ -301,6 +304,7 @@ impl TelegramSession {
             password_token: None,
             peers: BTreeMap::new(),
             peer_objects: BTreeMap::new(),
+            contact_inputs: BTreeMap::new(),
             stickers: BTreeMap::new(),
             me: None,
             updates,
@@ -435,6 +439,7 @@ impl TelegramSession {
         self.password_token = None;
         self.peers.clear();
         self.peer_objects.clear();
+        self.contact_inputs.clear();
         self.me = None;
         Ok(())
     }
@@ -1053,6 +1058,17 @@ impl TelegramSession {
             if !saved.contains(&user.id) {
                 continue;
             }
+            // A contact always carries an access hash; it is what lets
+            // `messages.createChat` invite this account later.
+            if let Some(access_hash) = user.access_hash {
+                self.contact_inputs.insert(
+                    user.id,
+                    tl::enums::InputUser::User(tl::types::InputUser {
+                        user_id: user.id,
+                        access_hash,
+                    }),
+                );
+            }
             let first = user.first_name.clone().unwrap_or_default();
             let last = user.last_name.clone().unwrap_or_default();
             let name = format!("{first} {last}").trim().to_string();
@@ -1104,6 +1120,144 @@ impl TelegramSession {
             chat_id,
             title,
             kind,
+        })
+    }
+
+    /// Creates a basic group with saved contacts and caches the resulting peer
+    /// so a message can be sent immediately.
+    ///
+    /// `member_ids` are Telegram user ids from [`TelegramSession::fetch_contacts`].
+    /// Duplicates and non-positive ids are ignored; the title and at least one
+    /// member are required. Contacts not cached yet are refreshed once.
+    pub fn create_group(
+        &mut self,
+        title: &str,
+        member_ids: &[i64],
+    ) -> Result<ResolvedChat, MtError> {
+        use grammers_client::tl;
+
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(MtError::Config("group title is empty".into()));
+        }
+        let mut members = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for member_id in member_ids {
+            if *member_id > 0 && seen.insert(*member_id) {
+                members.push(*member_id);
+            }
+        }
+        if members.is_empty() {
+            return Err(MtError::Config("group needs at least one member".into()));
+        }
+        if members
+            .iter()
+            .any(|member_id| !self.contact_inputs.contains_key(member_id))
+        {
+            // The UI loads contacts before showing the picker; refreshing here
+            // keeps the Rust API usable when called on its own.
+            self.fetch_contacts()?;
+        }
+        let mut users = Vec::with_capacity(members.len());
+        for member_id in &members {
+            let input = self.contact_inputs.get(member_id).cloned().ok_or_else(|| {
+                MtError::Config(format!("member {member_id} is not a saved contact"))
+            })?;
+            users.push(input);
+        }
+
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::messages::CreateChat {
+                users,
+                title: title.to_string(),
+                ttl_period: None,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::messages::InvitedUsers::Users(invited) = response;
+        let Some((raw_chat_id, raw_chat)) = locate_created_group(&invited.updates, title) else {
+            return Err(MtError::Session(
+                "created group was not returned in updates".into(),
+            ));
+        };
+        let chat_id = -raw_chat_id;
+        let reference = PeerId::chat(raw_chat_id)
+            .ok_or_else(|| MtError::Session("created group has no valid id".into()))?
+            .to_ambient_ref();
+        self.peers.insert(chat_id, reference);
+        let created_title = raw_chat
+            .as_ref()
+            .map(|chat| chat.title.clone())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| title.to_string());
+        if let Some(chat) = raw_chat {
+            self.peer_objects.insert(
+                chat_id,
+                Peer::from_raw(&self.client, tl::enums::Chat::Chat(chat)),
+            );
+        }
+        Ok(ResolvedChat {
+            chat_id,
+            title: created_title,
+            kind: RemoteChatKind::Group,
+        })
+    }
+
+    /// Creates a broadcast channel and caches the resulting peer so the owner
+    /// can post immediately.
+    ///
+    /// Only a title is required; `about` may be empty. The channel starts
+    /// without subscribers, which is how Telegram creates broadcast channels.
+    pub fn create_channel(&mut self, title: &str, about: &str) -> Result<ResolvedChat, MtError> {
+        use grammers_client::tl;
+
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(MtError::Config("channel title is empty".into()));
+        }
+        let updates = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::channels::CreateChannel {
+                broadcast: true,
+                megagroup: false,
+                for_import: false,
+                forum: false,
+                title: title.to_string(),
+                about: about.trim().to_string(),
+                geo_point: None,
+                address: None,
+                ttl_period: None,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let channel = locate_created_channel(&updates, title).ok_or_else(|| {
+            MtError::Session("created channel was not returned in updates".into())
+        })?;
+        let chat_id = -(1_000_000_000_000 + channel.id);
+        let peer_id = PeerId::channel(channel.id)
+            .ok_or_else(|| MtError::Session("created channel has no valid id".into()))?;
+        let peer = Peer::from_raw(&self.client, tl::enums::Chat::Channel(channel.clone()));
+        let reference = match channel.access_hash {
+            Some(hash) => PeerRef {
+                id: peer_id,
+                auth: PeerAuth::from_hash(hash),
+            },
+            None => self
+                .runtime
+                .block_on(peer.to_ref())
+                .map_err(|error| MtError::Network(error.to_string()))?
+                .ok_or_else(|| MtError::Session("created channel has no authority".into()))?,
+        };
+        self.peers.insert(chat_id, reference);
+        self.peer_objects.insert(chat_id, peer);
+        let created_title = if channel.title.is_empty() {
+            title.to_string()
+        } else {
+            channel.title
+        };
+        Ok(ResolvedChat {
+            chat_id,
+            title: created_title,
+            kind: RemoteChatKind::Channel,
         })
     }
 
@@ -1958,6 +2112,109 @@ fn raw_dialog_muted(dialog: &grammers_client::peer::Dialog, now_secs: i64) -> bo
             .mute_until
             .is_some_and(|until| i64::from(until) > now_secs),
     }
+}
+
+/// Update list and sibling chat objects carried by a full `updates` container.
+fn updates_payload(
+    updates: &grammers_client::tl::enums::Updates,
+) -> Option<(
+    &[grammers_client::tl::enums::Update],
+    &[grammers_client::tl::enums::Chat],
+)> {
+    use grammers_client::tl::enums::Updates;
+    match updates {
+        Updates::Updates(value) => Some((&value.updates, &value.chats)),
+        Updates::Combined(value) => Some((&value.updates, &value.chats)),
+        _ => None,
+    }
+}
+
+/// Telegram id of the small group referenced by a creation update.
+fn created_group_id(update: &grammers_client::tl::enums::Update) -> Option<i64> {
+    use grammers_client::tl::enums::{Message, Peer, Update};
+    match update {
+        Update::ChatParticipants(participants) => Some(participants.participants.chat_id()),
+        Update::NewMessage(message) => {
+            let Message::Message(message) = &message.message else {
+                return None;
+            };
+            match &message.peer_id {
+                Peer::Chat(peer) => Some(peer.chat_id),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Extracts the new small group from the updates returned by
+/// `messages.createChat`.
+///
+/// Modern layers do not send `updateNewChat`, so the chat object in
+/// `updates.chats` is authoritative. Some server responses only carry the
+/// service message or participant update; those still yield the id, which is
+/// enough for a small group (it needs no access hash).
+fn locate_created_group(
+    updates: &grammers_client::tl::enums::Updates,
+    expected_title: &str,
+) -> Option<(i64, Option<grammers_client::tl::types::Chat>)> {
+    use grammers_client::tl::enums::Updates;
+
+    if let Some((list, chats)) = updates_payload(updates) {
+        let mut fallback = None;
+        let mut fallback_count = 0;
+        for chat in chats {
+            let grammers_client::tl::enums::Chat::Chat(chat) = chat else {
+                continue;
+            };
+            if chat.title == expected_title {
+                return Some((chat.id, Some(chat.clone())));
+            }
+            fallback_count += 1;
+            fallback.get_or_insert(chat);
+        }
+        if fallback_count == 1 {
+            if let Some(chat) = fallback {
+                return Some((chat.id, Some(chat.clone())));
+            }
+        }
+        if let Some(chat_id) = list.iter().find_map(created_group_id) {
+            return Some((chat_id, None));
+        }
+    }
+    if let Updates::UpdateShort(short) = updates {
+        if let Some(chat_id) = created_group_id(&short.update) {
+            return Some((chat_id, None));
+        }
+    }
+    None
+}
+
+/// Extracts the new broadcast channel from the updates returned by
+/// `channels.createChannel`.
+fn locate_created_channel(
+    updates: &grammers_client::tl::enums::Updates,
+    expected_title: &str,
+) -> Option<grammers_client::tl::types::Channel> {
+    use grammers_client::tl::enums::Chat;
+
+    let (_, chats) = updates_payload(updates)?;
+    let mut fallback = None;
+    let mut fallback_count = 0;
+    for chat in chats {
+        let Chat::Channel(channel) = chat else {
+            continue;
+        };
+        if channel.title == expected_title {
+            return Some(channel.clone());
+        }
+        fallback_count += 1;
+        fallback.get_or_insert(channel);
+    }
+    if fallback_count == 1 {
+        return fallback.cloned();
+    }
+    None
 }
 
 fn remote_update(update: &grammers_client::update::Update) -> Option<RemoteUpdate> {

@@ -1659,6 +1659,76 @@ impl AyuCore {
         Ok(chat)
     }
 
+    /// Creates a basic group with saved contacts and registers a local chat row.
+    pub fn telegram_create_group(&self, title: String, member_ids: Vec<i64>) -> AyuResult<FfiChat> {
+        let created = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.create_group(&title, &member_ids)?
+        };
+        let chat = FfiChat {
+            id: created.chat_id,
+            kind: match created.kind {
+                RemoteChatKind::Private => FfiChatKind::Private,
+                RemoteChatKind::Group => FfiChatKind::Group,
+                RemoteChatKind::Channel => FfiChatKind::Channel,
+                RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
+            },
+            title: created.title,
+            last_message_preview: String::new(),
+            last_message_ts: 0,
+            last_message_id: 0,
+            unread_count: 0,
+            pinned: false,
+            muted: false,
+            archived: false,
+            avatar_color: avatar_color(created.chat_id),
+            folder_ids: Vec::new(),
+        };
+        let mut state = self.lock();
+        state
+            .store
+            .upsert_chat(&chat.clone().into(), now_unix_ms())?;
+        Ok(chat)
+    }
+
+    /// Creates a broadcast channel and registers a local chat row.
+    pub fn telegram_create_channel(&self, title: String, about: String) -> AyuResult<FfiChat> {
+        let created = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.create_channel(&title, &about)?
+        };
+        let chat = FfiChat {
+            id: created.chat_id,
+            kind: match created.kind {
+                RemoteChatKind::Private => FfiChatKind::Private,
+                RemoteChatKind::Group => FfiChatKind::Group,
+                RemoteChatKind::Channel => FfiChatKind::Channel,
+                RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
+            },
+            title: created.title,
+            last_message_preview: String::new(),
+            last_message_ts: 0,
+            last_message_id: 0,
+            unread_count: 0,
+            pinned: false,
+            muted: false,
+            archived: false,
+            avatar_color: avatar_color(created.chat_id),
+            folder_ids: Vec::new(),
+        };
+        let mut state = self.lock();
+        state
+            .store
+            .upsert_chat(&chat.clone().into(), now_unix_ms())?;
+        Ok(chat)
+    }
+
     /// Updates the signed-in account's name and bio.
     pub fn telegram_update_profile(
         &self,

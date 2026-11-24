@@ -53,6 +53,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ayurust.app.ui.ContactsScreen
 import com.ayurust.app.ui.DeletedMessagesScreen
+import com.ayurust.app.ui.GroupCreateScreen
 import com.ayurust.app.ui.ChatInfoScreen
 import com.ayurust.app.ui.LoginScreen
 import com.ayurust.app.ui.LoginViewModel
@@ -80,6 +81,7 @@ private sealed interface Screen {
     data object Stories : Screen
     data class ChatInfo(val chatId: Long, val title: String) : Screen
     data object Contacts : Screen
+    data object GroupCreate : Screen
 }
 
 /**
@@ -186,6 +188,7 @@ fun AyuApp(
     var infoChatId by rememberSaveable { mutableLongStateOf(0L) }
     var infoChatTitle by rememberSaveable { mutableStateOf("") }
     var showContacts by rememberSaveable { mutableStateOf(false) }
+    var showGroupCreate by rememberSaveable { mutableStateOf(false) }
 
     // Shared between the chat-list strip and the full-screen viewer so both see
     // the same downloaded media and read state.
@@ -210,11 +213,13 @@ fun AyuApp(
     )
     val avatars by chatListViewModel.avatars.collectAsState()
     val startedChat by chatListViewModel.startedChat.collectAsState()
+    val groupCreation by chatListViewModel.groupCreation.collectAsState()
 
     LaunchedEffect(startedChat?.id) {
         startedChat?.let { chat ->
             chatTitle = chat.displayTitle
             chatId = chat.id
+            showGroupCreate = false
             chatListViewModel.consumeStartedChat()
         }
     }
@@ -228,6 +233,7 @@ fun AyuApp(
     }
 
     val screen: Screen = when {
+        showGroupCreate -> Screen.GroupCreate
         showContacts -> Screen.Contacts
         infoChatId != 0L -> Screen.ChatInfo(infoChatId, infoChatTitle)
         storiesPeerId != 0L -> Screen.Stories
@@ -254,6 +260,10 @@ fun AyuApp(
             }
             is Screen.ChatInfo -> infoChatId = 0L
             Screen.Contacts -> showContacts = false
+            Screen.GroupCreate -> {
+                showGroupCreate = false
+                chatListViewModel.clearGroupCreationError()
+            }
             Screen.Chats -> Unit
         }
     }
@@ -266,6 +276,7 @@ fun AyuApp(
             storiesViewModel.close()
             storiesPeerId = 0L
             showProfile = false
+            showGroupCreate = false
             chatTitle = initialChatTitle.ifBlank { "Chat" }
             chatId = initialChatId
         }
@@ -319,6 +330,7 @@ fun AyuApp(
                     onMarkRead = chatListViewModel::markRead,
                     onDeleteChat = chatListViewModel::deleteChat,
                     onStartChat = chatListViewModel::startChat,
+                    onOpenGroupCreate = { showGroupCreate = true },
                     onOpenContacts = { showContacts = true },
                 )
             }
@@ -344,6 +356,18 @@ fun AyuApp(
                     chatId = chat.id
                     showContacts = false
                 },
+            )
+
+            Screen.GroupCreate -> GroupCreateScreen(
+                container = container,
+                creating = groupCreation.creating,
+                createError = groupCreation.error,
+                onBack = {
+                    showGroupCreate = false
+                    chatListViewModel.clearGroupCreationError()
+                },
+                onCreate = chatListViewModel::createGroup,
+                onDismissError = chatListViewModel::clearGroupCreationError,
             )
 
             is Screen.ChatInfo -> ChatInfoScreen(

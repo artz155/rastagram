@@ -62,6 +62,7 @@ fun SettingsScreen(
     val startup by container.startup.state.collectAsState()
     val telegram by container.telegramRepository.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val strings = LocalUiStrings.current
 
     var stats by remember { mutableStateOf<CoreStats?>(null) }
     var lifecycle by remember { mutableStateOf<CoreLifecycleState?>(null) }
@@ -92,10 +93,10 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Ghost Mode & diagnostics") },
+                title = { Text(strings.settingsTitle) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 },
             )
@@ -114,13 +115,13 @@ fun SettingsScreen(
             item(key = "account") {                Card {
                     Column(Modifier.padding(14.dp)) {
                         Text(
-                            telegram.me ?: "Telegram account",
+                            telegram.me ?: strings.telegramAccount,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            if (telegram.authorized) "Connected through the Rust MTProto core"
-                            else "Not signed in",
+                            if (telegram.authorized) strings.settingsConnected
+                            else strings.notSignedIn,
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Spacer(Modifier.height(8.dp))
@@ -134,7 +135,7 @@ fun SettingsScreen(
                                 }
                             },
                         ) {
-                            Text("Sign out")
+                            Text(strings.signOut)
                         }
                     }
                 }
@@ -143,16 +144,15 @@ fun SettingsScreen(
             item(key = "plugins") {
                 Card {
                     Column(Modifier.padding(14.dp)) {
-                        Text("Plugins", fontWeight = FontWeight.SemiBold)
+                        Text(strings.plugins, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Install .ayup or legacy .py plugins, review permissions and " +
-                                "control grants. Code is not executed until enabled.",
+                            strings.settingsPluginsDescription,
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(onClick = onOpenPlugins) {
-                            Text("Manage plugins")
+                            Text(strings.managePlugins)
                         }
                     }
                 }
@@ -161,12 +161,10 @@ fun SettingsScreen(
             item(key = "intro") {
                 Card {
                     Column(Modifier.padding(14.dp)) {
-                        Text("No background service", fontWeight = FontWeight.SemiBold)
+                        Text(strings.noBackgroundService, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Every option below is a policy checked at the exact call site that would " +
-                                "report your state. There is no polling loop, timer or foreground service " +
-                                "for Ghost Mode; a disabled option costs nothing at runtime.",
+                            strings.noBackgroundServiceDescription,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -175,9 +173,8 @@ fun SettingsScreen(
 
             item(key = "settings") {
                 SettingSwitch(
-                    title = "Hide online status",
-                    description = "Skips account.updateStatus(online) while the app is hidden. " +
-                        "While you are actively using the app, Telegram still considers you online.",
+                    title = strings.hideOnlineStatus,
+                    description = strings.hideOnlineStatusDescription,
                     checked = ghost.hideOnlineStatus,
                     onCheckedChange = { value ->
                         scope.launch {
@@ -188,8 +185,8 @@ fun SettingsScreen(
             }
             item(key = "typing") {
                 SettingSwitch(
-                    title = "Hide typing",
-                    description = "Never sends messages.setTyping. A typing notification already delivered cannot be retracted.",
+                    title = strings.hideTyping,
+                    description = strings.hideTypingDescription,
                     checked = ghost.hideTyping,
                     onCheckedChange = { value ->
                         scope.launch {
@@ -200,9 +197,8 @@ fun SettingsScreen(
             }
             item(key = "reads") {
                 SettingSwitch(
-                    title = "Hide read receipts",
-                    description = "Skips messages.readHistory. The dialog also stays unread on the server, " +
-                        "including on your other devices; local unread state is cleared independently.",
+                    title = strings.hideReadReceipts,
+                    description = strings.hideReadReceiptsDescription,
                     checked = ghost.hideReadReceipts,
                     onCheckedChange = { value ->
                         scope.launch {
@@ -213,8 +209,8 @@ fun SettingsScreen(
             }
             item(key = "stories") {
                 SettingSwitch(
-                    title = "Hide story views",
-                    description = "Skips stories.readStories, so viewing a story is not reported by this client.",
+                    title = strings.hideStoryViews,
+                    description = strings.hideStoryViewsDescription,
                     checked = ghost.hideStoryViews,
                     onCheckedChange = { value ->
                         scope.launch {
@@ -226,8 +222,7 @@ fun SettingsScreen(
 
             item(key = "protocol-note") {
                 Text(
-                    "Protocol limits: secret chats generate read receipts inside the protocol, and other " +
-                        "sessions of the same account are not affected by these switches.",
+                    strings.protocolLimits,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -235,13 +230,12 @@ fun SettingsScreen(
 
             item(key = "ayugram-header") {
                 Spacer(Modifier.height(8.dp))
-                Text("AyuGram", style = MaterialTheme.typography.titleMedium)
+                Text(strings.ayugram, style = MaterialTheme.typography.titleMedium)
             }
             item(key = "anti-recall") {
                 SettingSwitch(
-                    title = "Keep deleted messages",
-                    description = "Anti-recall: when someone deletes a message, the text stays in this " +
-                        "device's cache with a trash marker instead of disappearing. Media metadata is cleared.",
+                    title = strings.keepDeletedMessages,
+                    description = strings.keepDeletedMessagesDescription,
                     checked = antiRecall,
                     onCheckedChange = { value ->
                         scope.launch { container.ghostRepository.setAntiRecall(value) }
@@ -250,18 +244,18 @@ fun SettingsScreen(
             }
             item(key = "deleted-viewer") {
                 SettingAction(
-                    title = "Deleted messages",
-                    description = "Browse everything kept by anti-recall, newest first.",
+                    title = strings.deletedMessages,
+                    description = strings.deletedMessagesDescription,
                     onClick = onOpenDeleted,
                 )
             }
             item(key = "app-lock") {
                 SettingAction(
-                    title = "App lock",
+                    title = strings.appLock,
                     description = if (container.appLock.isEnabled) {
-                        "A PIN is required to open the app after it leaves the foreground."
+                        strings.appLockEnabledDescription
                     } else {
-                        "Protect the app with a 4-8 digit PIN. Stored as a PBKDF2 hash."
+                        strings.appLockDisabledDescription
                     },
                     onClick = {
                         lockPin = ""
@@ -273,9 +267,8 @@ fun SettingsScreen(
             }
             item(key = "filters") {
                 SettingAction(
-                    title = "Message filters",
-                    description = "One regular expression per line. Matching messages are collapsed " +
-                        "in the chat and can be revealed with a tap.",
+                    title = strings.messageFilters,
+                    description = strings.messageFiltersDescription,
                     onClick = {
                         scope.launch {
                             filtersText = container.messageRepository.filters().orEmpty()
@@ -286,27 +279,26 @@ fun SettingsScreen(
             }
             item(key = "appearance") {
                 SettingAction(
-                    title = "Appearance · " + when (container.appearance.mode) {
-                        com.ayurust.app.security.Appearance.Mode.SYSTEM -> "System"
-                        com.ayurust.app.security.Appearance.Mode.LIGHT -> "Light"
-                        com.ayurust.app.security.Appearance.Mode.DARK -> "Dark"
+                    title = strings.appearance + " · " + when (container.appearance.mode) {
+                        com.ayurust.app.security.Appearance.Mode.SYSTEM -> strings.themeSystem
+                        com.ayurust.app.security.Appearance.Mode.LIGHT -> strings.themeLight
+                        com.ayurust.app.security.Appearance.Mode.DARK -> strings.themeDark
                     },
-                    description = "Tap to cycle between system, light and dark themes.",
+                    description = strings.appearanceDescription,
                     onClick = { container.appearance.cycle() },
                 )
             }
             item(key = "media-cache") {
                 SettingAction(
-                    title = "Media cache · ${formatByteSize(mediaBytes)}",
-                    description = cacheNotice ?: "Thumbnails, playback files and the outbox live in " +
-                        "the app cache. Clearing is safe; media re-downloads on demand.",
+                    title = "${strings.mediaCache} · ${formatByteSize(mediaBytes)}",
+                    description = cacheNotice ?: strings.mediaCacheDescription,
                     onClick = {
                         scope.launch {
                             val freed = runCatching { container.cacheRepository.clearMedia() }
                                 .getOrDefault(0L)
                             mediaBytes = runCatching { container.cacheRepository.mediaBytes() }
                                 .getOrDefault(0L)
-                            cacheNotice = "Cleared ${formatByteSize(freed)}"
+                            cacheNotice = strings.cacheCleared.format(formatByteSize(freed))
                         }
                     },
                 )
@@ -314,20 +306,20 @@ fun SettingsScreen(
 
             item(key = "diag-header") {
                 Spacer(Modifier.height(8.dp))
-                Text("Diagnostics", style = MaterialTheme.typography.titleMedium)
+                Text(strings.diagnostics, style = MaterialTheme.typography.titleMedium)
             }
 
             item(key = "diag") {
                 Card {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        DiagRow("Core", bridgeStatus.display())
-                        DiagRow("Startup phase", startup.phase.name)
-                        DiagRow("Lifecycle", lifecycle?.name ?: "—")
-                        DiagRow("Schema version", stats?.schemaVersion?.toString() ?: "—")
-                        DiagRow("Chats", stats?.chats?.toString() ?: "—")
-                        DiagRow("Messages", stats?.messages?.toString() ?: "—")
-                        DiagRow("Database size", stats?.databaseBytes?.let(::formatByteSize) ?: "—")
-                        checkResult?.let { DiagRow("Quick check", it) }
+                        DiagRow(strings.core, bridgeStatus.display(strings))
+                        DiagRow(strings.startupPhase, startup.phase.name)
+                        DiagRow(strings.lifecycle, lifecycle?.name ?: "—")
+                        DiagRow(strings.schemaVersion, stats?.schemaVersion?.toString() ?: "—")
+                        DiagRow(strings.chats, stats?.chats?.toString() ?: "—")
+                        DiagRow(strings.messages, stats?.messages?.toString() ?: "—")
+                        DiagRow(strings.databaseSize, stats?.databaseBytes?.let(::formatByteSize) ?: "—")
+                        checkResult?.let { DiagRow(strings.quickCheck, it) }
                     }
                 }
             }
@@ -341,28 +333,32 @@ fun SettingsScreen(
                                 busy = true
                                 val bridge = container.bridgeProvider.bridge
                                 checkResult = if (bridge == null) {
-                                    "Rust core unavailable"
+                                    strings.rustCoreUnavailable
                                 } else {
                                     runCatching { bridge.quickCheck() }.fold(
-                                        onSuccess = { ok -> if (ok) "OK" else "Integrity check failed" },
-                                        onFailure = { error -> "Error: ${error.message}" },
+                                        onSuccess = { ok ->
+                                            if (ok) strings.ok else strings.integrityCheckFailed
+                                        },
+                                        onFailure = { error ->
+                                            strings.errorWithMessage.format(error.message)
+                                        },
                                     )
                                 }
                                 busy = false
                             }
                         },
-                    ) { Text("SQLite check") }
+                    ) { Text(strings.sqliteCheck) }
                     OutlinedButton(
                         enabled = !busy,
                         onClick = {
                             scope.launch {
                                 busy = true
                                 runCatching { container.bridgeProvider.bridge?.maintenance() }
-                                checkResult = "PRAGMA optimize done"
+                                checkResult = strings.pragmaOptimizeDone
                                 busy = false
                             }
                         },
-                    ) { Text("Maintenance") }
+                    ) { Text(strings.maintenance) }
                 }
             }
 
@@ -372,22 +368,21 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Ghost activity log", style = MaterialTheme.typography.titleMedium)
+                    Text(strings.ghostActivityLog, style = MaterialTheme.typography.titleMedium)
                     OutlinedButton(
                         onClick = {
                             scope.launch {
                                 container.ghostRepository.clearAudit()
                             }
                         },
-                    ) { Text("Clear") }
+                    ) { Text(strings.clear) }
                 }
             }
 
             if (audit.isEmpty()) {
                 item(key = "audit-empty") {
                     Text(
-                        "No decisions recorded yet. The log fills when the network layer asks the policy " +
-                            "before a status-bearing request.",
+                        strings.auditEmpty,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -400,7 +395,7 @@ fun SettingsScreen(
                     Column {
                         Text(
                             "${formatMessageTime(entry.atUnixMs / 1000)}  ${entry.method}  " +
-                                if (entry.suppressed) "SUPPRESSED" else "allowed",
+                                if (entry.suppressed) strings.suppressed else strings.allowed,
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                             color = if (entry.suppressed) {
@@ -427,14 +422,14 @@ fun SettingsScreen(
         val enabled = container.appLock.isEnabled
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { lockOpen = false },
-            title = { Text(if (enabled) "Turn off app lock" else "Set app lock PIN") },
+            title = { Text(if (enabled) strings.turnOffAppLock else strings.setAppLockPin) },
             text = {
                 Column {
                     Text(
                         if (enabled) {
-                            "Enter the current PIN to remove the lock."
+                            strings.enterCurrentPin
                         } else {
-                            "Choose a 4-8 digit PIN. It is stored as a PBKDF2 hash, not as plain text."
+                            strings.choosePinDescription
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -443,7 +438,7 @@ fun SettingsScreen(
                     androidx.compose.material3.OutlinedTextField(
                         value = lockPin,
                         onValueChange = { lockPin = it.filter(Char::isDigit).take(8) },
-                        label = { Text("PIN") },
+                        label = { Text(strings.pinCode) },
                         singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
@@ -456,7 +451,7 @@ fun SettingsScreen(
                         androidx.compose.material3.OutlinedTextField(
                             value = lockConfirm,
                             onValueChange = { lockConfirm = it.filter(Char::isDigit).take(8) },
-                            label = { Text("Repeat PIN") },
+                            label = { Text(strings.repeatPin) },
                             singleLine = true,
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                 keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
@@ -479,32 +474,34 @@ fun SettingsScreen(
                                 container.appLock.disable()
                                 lockOpen = false
                             } else {
-                                lockError = "Wrong PIN"
+                                lockError = strings.wrongPin
                             }
                         } else if (lockPin.length < 4) {
-                            lockError = "PIN must have at least 4 digits"
+                            lockError = strings.pinTooShort
                         } else if (lockPin != lockConfirm) {
-                            lockError = "PINs do not match"
+                            lockError = strings.pinsDoNotMatch
                         } else {
                             container.appLock.setPin(lockPin)
                             lockOpen = false
                         }
                     },
-                ) { Text(if (enabled) "Turn off" else "Save") }
+                ) { Text(if (enabled) strings.turnOff else strings.save) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { lockOpen = false }) { Text("Cancel") }
+                androidx.compose.material3.TextButton(onClick = { lockOpen = false }) {
+                    Text(strings.cancel)
+                }
             },
         )
     }
     if (filtersOpen) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { filtersOpen = false },
-            title = { Text("Message filters") },
+            title = { Text(strings.messageFilters) },
             text = {
                 Column {
                     Text(
-                        "One regular expression per line. Lines starting with # are ignored.",
+                        strings.filtersDialogDescription,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -515,7 +512,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 5,
                         maxLines = 10,
-                        placeholder = { Text("(?i)giveaway\n# comments are ignored") },
+                        placeholder = { Text(strings.filtersPlaceholder) },
                     )
                 }
             },
@@ -527,11 +524,11 @@ fun SettingsScreen(
                             filtersOpen = false
                         }
                     },
-                ) { Text("Save") }
+                ) { Text(strings.save) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { filtersOpen = false }) {
-                    Text("Cancel")
+                    Text(strings.cancel)
                 }
             },
         )
@@ -600,9 +597,9 @@ private fun DiagRow(label: String, value: String) {
     }
 }
 
-private fun BridgeStatus.display(): String = when (this) {
-    BridgeStatus.Idle -> "idle"
-    BridgeStatus.Loading -> "loading"
-    is BridgeStatus.Ready -> "ready ($coreVersion)"
-    is BridgeStatus.Unavailable -> "unavailable"
+private fun BridgeStatus.display(strings: UiStrings): String = when (this) {
+    BridgeStatus.Idle -> strings.bridgeIdle
+    BridgeStatus.Loading -> strings.bridgeLoading
+    is BridgeStatus.Ready -> strings.bridgeReady.format(coreVersion)
+    is BridgeStatus.Unavailable -> strings.bridgeUnavailable
 }

@@ -46,6 +46,7 @@ fun LoginScreen(
     onRetry: () -> Unit,
     onResetCredentials: () -> Unit,
 ) {
+    val strings = LocalUiStrings.current
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -58,7 +59,7 @@ fun LoginScreen(
             Text("AyuRust", style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Telegram client with a Rust core",
+                strings.loginSubtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -75,7 +76,7 @@ fun LoginScreen(
                                 modifier = Modifier.align(Alignment.CenterHorizontally),
                             )
                             Text(
-                                "Restoring session…",
+                                strings.restoringSession,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.align(Alignment.CenterHorizontally),
                             )
@@ -87,22 +88,22 @@ fun LoginScreen(
                         )
 
                         state.auth.step == TelegramLoginStep.AUTHORIZED -> {
-                            Text("Signed in", style = MaterialTheme.typography.titleLarge)
-                            Text(state.auth.me ?: "Telegram account")
+                            Text(strings.signedIn, style = MaterialTheme.typography.titleLarge)
+                            Text(state.auth.me ?: strings.telegramAccount)
                         }
 
                         state.auth.step == TelegramLoginStep.AWAITING_PASSWORD -> {
-                            Text("Two-step verification", style = MaterialTheme.typography.titleLarge)
+                            Text(strings.twoStepVerification, style = MaterialTheme.typography.titleLarge)
                             state.auth.passwordHint?.let {
-                                Text("Hint: $it", style = MaterialTheme.typography.bodySmall)
+                                Text(strings.hint.format(it), style = MaterialTheme.typography.bodySmall)
                             }
                             PasswordForm(busy = state.busy || state.floodWaitSeconds > 0, onSubmit = onSubmitPassword)
                         }
 
                         state.auth.step == TelegramLoginStep.AWAITING_CODE -> {
-                            Text("Enter the code", style = MaterialTheme.typography.titleLarge)
+                            Text(strings.enterCode, style = MaterialTheme.typography.titleLarge)
                             Text(
-                                state.auth.phone ?: "Sent by Telegram",
+                                state.auth.phone ?: strings.sentByTelegram,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             CodeForm(
@@ -113,14 +114,14 @@ fun LoginScreen(
                         }
 
                         else -> {
-                            Text("Sign in", style = MaterialTheme.typography.titleLarge)
+                            Text(strings.signIn, style = MaterialTheme.typography.titleLarge)
                             PhoneForm(busy = state.busy || state.floodWaitSeconds > 0, onSubmit = onSendCode)
                         }
                     }
 
                     state.floodWaitSeconds.takeIf { it > 0 }?.let { seconds ->
                         Text(
-                            "Telegram rate limit: ${seconds}s remaining",
+                            strings.rateLimit.format(seconds),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -142,7 +143,7 @@ fun LoginScreen(
                             onClick = onRetry,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         ) {
-                            Text("Retry")
+                            Text(strings.retry)
                         }
                     }
                     if (!state.needsCredentials && state.auth.step != TelegramLoginStep.AUTHORIZED) {
@@ -150,7 +151,7 @@ fun LoginScreen(
                             onClick = onResetCredentials,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         ) {
-                            Text("Change API credentials")
+                            Text(strings.changeApiCredentials)
                         }
                     }
                 }
@@ -163,14 +164,15 @@ fun LoginScreen(
 private fun CredentialsForm(busy: Boolean, onSave: (String, String) -> Unit) {
     var apiId by remember { mutableStateOf("") }
     var apiHash by remember { mutableStateOf("") }
+    val strings = LocalUiStrings.current
     Text(
-        "Enter the api_id and api_hash from my.telegram.org. They are encrypted with Android Keystore.",
+        strings.credentialsHint,
         style = MaterialTheme.typography.bodySmall,
     )
     OutlinedTextField(
         value = apiId,
         onValueChange = { apiId = it.filter(Char::isDigit) },
-        label = { Text("API ID") },
+        label = { Text(strings.apiId) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         singleLine = true,
         enabled = !busy,
@@ -179,7 +181,7 @@ private fun CredentialsForm(busy: Boolean, onSave: (String, String) -> Unit) {
     OutlinedTextField(
         value = apiHash,
         onValueChange = { apiHash = it.trim() },
-        label = { Text("API hash") },
+        label = { Text(strings.apiHash) },
         singleLine = true,
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
@@ -189,18 +191,19 @@ private fun CredentialsForm(busy: Boolean, onSave: (String, String) -> Unit) {
         enabled = !busy && apiId.isNotBlank() && apiHash.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Text("Continue")
+        Text(strings.continueAction)
     }
 }
 
 @Composable
 private fun PhoneForm(busy: Boolean, onSubmit: (String) -> Unit) {
     var phone by remember { mutableStateOf("+") }
+    val strings = LocalUiStrings.current
     OutlinedTextField(
         value = phone,
         onValueChange = { phone = it },
-        label = { Text("Phone number") },
-        placeholder = { Text("+15551234567") },
+        label = { Text(strings.phoneNumber) },
+        placeholder = { Text(strings.phonePlaceholder) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         singleLine = true,
         enabled = !busy,
@@ -211,11 +214,10 @@ private fun PhoneForm(busy: Boolean, onSubmit: (String) -> Unit) {
         enabled = !busy && phone.length >= 8,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Text("Send code")
+        Text(strings.sendCode)
     }
     Text(
-        "AyuRust is an unofficial client. Your phone number, login code and " +
-            "messages go directly to Telegram; nothing is sent to the developer.",
+        strings.loginDisclaimer,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -228,10 +230,11 @@ private fun CodeForm(
     onResend: () -> Unit,
 ) {
     var code by remember { mutableStateOf("") }
+    val strings = LocalUiStrings.current
     OutlinedTextField(
         value = code,
         onValueChange = { code = it.filter(Char::isDigit).take(6) },
-        label = { Text("Login code") },
+        label = { Text(strings.loginCode) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
         singleLine = true,
         enabled = !busy,
@@ -242,24 +245,25 @@ private fun CodeForm(
         enabled = !busy && code.length >= 4,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Text("Sign in")
+        Text(strings.signIn)
     }
     TextButton(
         onClick = onResend,
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Text("Resend code")
+        Text(strings.resendCode)
     }
 }
 
 @Composable
 private fun PasswordForm(busy: Boolean, onSubmit: (String) -> Unit) {
     var password by remember { mutableStateOf("") }
+    val strings = LocalUiStrings.current
     OutlinedTextField(
         value = password,
         onValueChange = { password = it },
-        label = { Text("Password") },
+        label = { Text(strings.password) },
         visualTransformation = PasswordVisualTransformation(),
         singleLine = true,
         enabled = !busy,
@@ -270,6 +274,6 @@ private fun PasswordForm(busy: Boolean, onSubmit: (String) -> Unit) {
         enabled = !busy && password.isNotEmpty(),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Text("Sign in")
+        Text(strings.signIn)
     }
 }

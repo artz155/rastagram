@@ -47,6 +47,7 @@ fun DeletedMessagesScreen(
     var entries by remember { mutableStateOf<List<DeletedMessage>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    val strings = LocalUiStrings.current
 
     LaunchedEffect(Unit) {
         runCatching { container.messageRepository.deleted(200) }
@@ -55,7 +56,7 @@ fun DeletedMessagesScreen(
                 loading = false
             }
             .onFailure {
-                error = it.message ?: "could not read the local cache"
+                error = it.message ?: strings.couldNotReadCache
                 loading = false
             }
     }
@@ -63,10 +64,10 @@ fun DeletedMessagesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Deleted messages") },
+                title = { Text(strings.deletedMessages) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 },
             )
@@ -77,14 +78,14 @@ fun DeletedMessagesScreen(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
-            ) { Text("Loading…") }
+            ) { Text(strings.loading) }
 
             error != null -> Column(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("Could not read deleted messages", style = MaterialTheme.typography.titleMedium)
+                Text(strings.couldNotReadDeleted, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall)
             }
@@ -94,10 +95,10 @@ fun DeletedMessagesScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("Nothing deleted yet", style = MaterialTheme.typography.titleMedium)
+                Text(strings.nothingDeletedYet, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Messages deleted by other people appear here while anti-recall is on.",
+                    strings.deletedHint,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -119,7 +120,7 @@ fun DeletedMessagesScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = entry.chatTitle.ifBlank { "Chat" },
+                                    text = entry.chatTitle.ifBlank { strings.chat },
                                     style = MaterialTheme.typography.titleSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -133,7 +134,7 @@ fun DeletedMessagesScreen(
                             }
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = entry.message.text.ifBlank { "(media message)" },
+                                text = entry.message.text.ifBlank { strings.mediaMessage },
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,

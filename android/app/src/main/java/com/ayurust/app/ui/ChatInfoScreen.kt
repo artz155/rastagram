@@ -61,6 +61,7 @@ fun ChatInfoScreen(
     var chat by remember(chatId) { mutableStateOf<Chat?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val strings = LocalUiStrings.current
 
     LaunchedEffect(chatId) {
         chat = container.chatRepository.state.value.chats.firstOrNull { it.id == chatId }
@@ -69,10 +70,10 @@ fun ChatInfoScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Chat info") },
+                title = { Text(strings.chatInfo) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 },
             )
@@ -92,24 +93,24 @@ fun ChatInfoScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 InitialsAvatar(
-                    title = current?.title ?: "Chat",
+                    title = current?.title ?: strings.chat,
                     color = current?.avatarColor ?: 0xFF3390EC.toInt(),
                     size = 72.dp,
                 )
                 Spacer(Modifier.padding(horizontal = 8.dp))
                 Column {
                     Text(
-                        text = current?.displayTitle ?: "Chat",
+                        text = current?.displayTitle ?: strings.chat,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         text = when (current?.kind) {
-                            ChatKind.PRIVATE -> "Private chat"
-                            ChatKind.GROUP -> "Group"
-                            ChatKind.CHANNEL -> "Channel"
-                            ChatKind.SAVED_MESSAGES -> "Saved messages"
-                            ChatKind.SECRET -> "Secret chat"
+                            ChatKind.PRIVATE -> strings.privateChat
+                            ChatKind.GROUP -> strings.group
+                            ChatKind.CHANNEL -> strings.channel
+                            ChatKind.SAVED_MESSAGES -> strings.savedMessages
+                            ChatKind.SECRET -> strings.secretChat
                             null -> ""
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -121,14 +122,14 @@ fun ChatInfoScreen(
             if (current != null) {
                 InfoRow(
                     icon = Icons.Filled.Search,
-                    title = "Search in chat",
-                    subtitle = "Find messages by text",
+                    title = strings.searchInChat,
+                    subtitle = strings.searchInChatSubtitle,
                     onClick = onOpenSearch,
                 )
                 InfoRow(
                     icon = Icons.Filled.NotificationsOff,
-                    title = if (current.muted) "Unmute" else "Mute",
-                    subtitle = "Stop notifications for this chat",
+                    title = if (current.muted) strings.unmute else strings.mute,
+                    subtitle = strings.muteSubtitle,
                     onClick = {
                         scope.launch {
                             container.telegramRepository.setMuted(current.id, !current.muted)
@@ -140,8 +141,8 @@ fun ChatInfoScreen(
                 )
                 InfoRow(
                     icon = Icons.Filled.PushPin,
-                    title = if (current.pinned) "Unpin" else "Pin",
-                    subtitle = "Keep this chat above the others",
+                    title = if (current.pinned) strings.unpin else strings.pin,
+                    subtitle = strings.pinSubtitle,
                     onClick = {
                         scope.launch {
                             container.chatRepository.setPinned(current.id, !current.pinned)
@@ -152,8 +153,8 @@ fun ChatInfoScreen(
                 )
                 InfoRow(
                     icon = Icons.Filled.Delete,
-                    title = "Delete chat",
-                    subtitle = "Remove it from this device",
+                    title = strings.deleteChat,
+                    subtitle = strings.deleteChatSubtitle,
                     tint = MaterialTheme.colorScheme.error,
                     onClick = { confirmDelete = true },
                 )
@@ -164,8 +165,8 @@ fun ChatInfoScreen(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete chat?") },
-            text = { Text("The chat is removed from this device. Messages are not deleted on Telegram.") },
+            title = { Text(strings.deleteChatQuestion) },
+            text = { Text(strings.deleteChatText) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -175,10 +176,10 @@ fun ChatInfoScreen(
                             onBack()
                         }
                     },
-                ) { Text("Delete") }
+                ) { Text(strings.delete) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmDelete = false }) { Text(strings.cancel) }
             },
         )
     }

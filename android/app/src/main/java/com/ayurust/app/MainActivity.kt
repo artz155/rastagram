@@ -33,18 +33,20 @@ class MainActivity : ComponentActivity() {
             val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
             val darkTheme = container.appearance.isDark(systemDark)
             AyuTheme(darkTheme = darkTheme) {
-                if (container.appLock.locked) {
-                    com.ayurust.app.ui.LockScreen(
-                        lock = container.appLock,
-                        onUnlocked = {},
-                    )
-                } else {
-                    AyuApp(
-                        container = container,
-                        initialChatId = openChatId,
-                        initialChatTitle = openChatTitle,
-                        openNonce = openNonce,
-                    )
+                com.ayurust.app.ui.ProvideUiStrings {
+                    if (container.appLock.locked) {
+                        com.ayurust.app.ui.LockScreen(
+                            lock = container.appLock,
+                            onUnlocked = {},
+                        )
+                    } else {
+                        AyuApp(
+                            container = container,
+                            initialChatId = openChatId,
+                            initialChatTitle = openChatTitle,
+                            openNonce = openNonce,
+                        )
+                    }
                 }
             }
         }

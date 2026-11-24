@@ -135,6 +135,10 @@ class ChatRepositoryTest {
             toLang: String,
         ): String = ""
         override suspend fun telegramStartChat(username: String): Chat = error("not used")
+        override suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat =
+            error("not used")
+        override suspend fun telegramCreateChannel(title: String, about: String): Chat =
+            error("not used")
         override suspend fun telegramContacts() = emptyList<com.ayurust.data.model.Contact>()
         override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> =
             emptyList()

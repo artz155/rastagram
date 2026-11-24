@@ -765,6 +765,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_contacts(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_create_channel(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_create_group(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_message(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_avatar(
@@ -984,6 +988,10 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_stats(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_contacts(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_create_channel(`ptr`: Long,`title`: RustBuffer.ByValue,`about`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_create_group(`ptr`: Long,`title`: RustBuffer.ByValue,`memberIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_delete_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1339,6 +1347,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_contacts() and 0xFFFF) != 31840) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_create_channel() and 0xFFFF) != 57573) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_create_group() and 0xFFFF) != 26118) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_message() and 0xFFFF) != 52769) {
@@ -2088,6 +2102,16 @@ public interface AyuCoreInterface {
      * Saved contacts for the contacts screen.
      */
     fun `telegramContacts`(): List<FfiContact>
+    
+    /**
+     * Creates a broadcast channel and registers a local chat row.
+     */
+    fun `telegramCreateChannel`(`title`: kotlin.String, `about`: kotlin.String): FfiChat
+    
+    /**
+     * Creates a basic group with saved contacts and registers a local chat row.
+     */
+    fun `telegramCreateGroup`(`title`: kotlin.String, `memberIds`: List<kotlin.Long>): FfiChat
     
     fun `telegramDeleteMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long)
     
@@ -3129,6 +3153,44 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_contacts(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Creates a broadcast channel and registers a local chat row.
+     */
+    @Throws(AyuException::class)override fun `telegramCreateChannel`(`title`: kotlin.String, `about`: kotlin.String): FfiChat {
+            return FfiConverterTypeFfiChat.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_create_channel(
+        it,
+        
+        FfiConverterString.lower(`title`),
+        FfiConverterString.lower(`about`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Creates a basic group with saved contacts and registers a local chat row.
+     */
+    @Throws(AyuException::class)override fun `telegramCreateGroup`(`title`: kotlin.String, `memberIds`: List<kotlin.Long>): FfiChat {
+            return FfiConverterTypeFfiChat.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_create_group(
+        it,
+        
+        FfiConverterString.lower(`title`),
+        FfiConverterSequenceLong.lower(`memberIds`),_status)
 }
     }
     )

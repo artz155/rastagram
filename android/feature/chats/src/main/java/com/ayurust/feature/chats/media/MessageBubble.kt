@@ -1,5 +1,6 @@
 package com.ayurust.feature.chats.media
 
+import android.content.ActivityNotFoundException
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
@@ -70,8 +71,13 @@ import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -363,11 +369,27 @@ private fun TextContent(message: Message, modifier: Modifier = Modifier) {
         MetaRow(message, modifier.then(padding))
         return
     }
+    val uriHandler = LocalUriHandler.current
+    // Compose 1.7 only applies link styling when it is attached to the annotation,
+    // so links get an explicit primary/underline treatment (muted for deleted text).
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = if (message.deleted) metaColor else MaterialTheme.colorScheme.primary,
+            textDecoration = TextDecoration.Underline,
+        ),
+    )
+    val formatted = remember(message.id, message.text, linkStyles) {
+        TelegramText.parse(
+            text = message.text,
+            linkStyles = linkStyles,
+            onUrlClick = { url -> uriHandler.openExternalLink(url) },
+        )
+    }
     Layout(
         modifier = modifier.then(padding),
         content = {
             Text(
-                text = message.text,
+                text = formatted,
                 style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
                 color = if (message.deleted) metaColor else LocalContentColor.current,
             )
@@ -810,6 +832,20 @@ private fun placeholderIcon(kind: MediaKind): ImageVector = when (kind) {
     MediaKind.VOICE -> Icons.Filled.Mic
     MediaKind.AUDIO -> Icons.Filled.MusicNote
     MediaKind.DOCUMENT -> Icons.Filled.Description
+}
+
+/**
+ * Opens [url] through the platform handler. A scheme with no installed app
+ * (for example `tg://` when Telegram is absent) is a no-op instead of a crash.
+ */
+private fun UriHandler.openExternalLink(url: String) {
+    try {
+        openUri(url)
+    } catch (_: ActivityNotFoundException) {
+        // Nothing on the device can handle this scheme.
+    } catch (_: IllegalArgumentException) {
+        // A malformed URI stored in the message; keep the tap a no-op.
+    }
 }
 
 /** `1:05` for clips, `1:02:03` for long files. */

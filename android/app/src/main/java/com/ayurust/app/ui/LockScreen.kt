@@ -43,6 +43,7 @@ fun LockScreen(
 ) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
+    val strings = LocalUiStrings.current
 
     LaunchedEffect(pin) {
         if (pin.length >= 4) {
@@ -69,7 +70,7 @@ fun LockScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = if (error) "Wrong PIN, try again" else "Enter your PIN",
+                text = if (error) strings.wrongPinTryAgain else strings.enterYourPin,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (error) {
                     MaterialTheme.colorScheme.error

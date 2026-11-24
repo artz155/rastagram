@@ -60,14 +60,15 @@ fun SearchMessagesScreen(
         DateTimeFormatter.ofPattern("d MMM, HH:mm")
             .withZone(ZoneId.systemDefault())
     }
+    val strings = LocalUiStrings.current
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Search messages") },
+                title = { Text(strings.searchMessages) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 },
             )
@@ -79,7 +80,7 @@ fun SearchMessagesScreen(
                 onValueChange = viewModel::updateQuery,
                 singleLine = true,
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                placeholder = { Text("Text in cached messages") },
+                placeholder = { Text(strings.searchPlaceholder) },
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
             )
             if (state.loading) {
@@ -95,7 +96,7 @@ fun SearchMessagesScreen(
             }
             if (!state.loading && state.query.trim().length >= 2 && state.results.isEmpty()) {
                 Text(
-                    "No local messages match. Only synced history is searched.",
+                    strings.noLocalMatches,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -127,7 +128,7 @@ fun SearchMessagesScreen(
                                 )
                             }
                             Text(
-                                (if (hit.outgoing) "You: " else "") + hit.preview,
+                                (if (hit.outgoing) strings.youPrefix else "") + hit.preview,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,

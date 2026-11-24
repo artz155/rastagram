@@ -57,6 +57,7 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val strings = LocalUiStrings.current
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -74,10 +75,10 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Plugins") },
+                title = { Text(strings.plugins) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 },
                 actions = {
@@ -86,7 +87,7 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
                             picker.launch(arrayOf("application/zip", "application/octet-stream", "text/x-python", "*/*"))
                         },
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "Install plugin")
+                        Icon(Icons.Default.Add, contentDescription = strings.installPlugin)
                     }
                 },
             )
@@ -99,8 +100,7 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
         ) {
             item(key = "intro") {
                 Text(
-                    "Install .ayup, .elyx/.eaf or legacy .py/.plugin files. Nothing runs on import: " +
-                        "inspection is static and grants are explicit.",
+                    strings.pluginsIntro,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -130,7 +130,7 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
             if (state.plugins.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        "No plugins installed.",
+                        strings.noPluginsInstalled,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(vertical = 24.dp),
                     )
@@ -171,6 +171,7 @@ private fun PluginCard(
     onUninstall: () -> Unit,
     onTest: () -> Unit,
 ) {
+    val strings = LocalUiStrings.current
     Card {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -194,7 +195,7 @@ private fun PluginCard(
             }
             if (plugin.lastFailure != null) {
                 Text(
-                    "Last failure: ${plugin.lastFailure}",
+                    strings.lastFailure.format(plugin.lastFailure),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -216,7 +217,7 @@ private fun PluginCard(
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            permission.risk,
+                            riskLabel(permission.risk, strings),
                             style = MaterialTheme.typography.labelSmall,
                             color = when (permission.risk) {
                                 "high" -> MaterialTheme.colorScheme.error
@@ -229,10 +230,10 @@ private fun PluginCard(
             }
             Row(modifier = Modifier.align(Alignment.End)) {
                 TextButton(onClick = onTest, enabled = !busy && plugin.enabled) {
-                    Text("Test")
+                    Text(strings.test)
                 }
                 TextButton(onClick = onUninstall, enabled = !busy) {
-                    Text("Uninstall")
+                    Text(strings.uninstall)
                 }
             }
         }
@@ -251,25 +252,27 @@ private fun InstallDialog(
     val selected = remember(inspection.id) {
         mutableStateOf(inspection.permissions.map { it.name }.toSet())
     }
+    val strings = LocalUiStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Install ${inspection.name}?") },
+        title = { Text(strings.installPluginTitle.format(inspection.name)) },
         text = {
             Column {
                 Text("v${inspection.version} · ${inspection.runtime}")
-                if (inspection.author.isNotBlank()) Text("by ${inspection.author}")
+                if (inspection.author.isNotBlank()) Text(strings.byAuthor.format(inspection.author))
                 if (inspection.description.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(inspection.description, style = MaterialTheme.typography.bodySmall)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "${inspection.fileCount} files · ${formatByteSize(inspection.totalBytes)} · " +
+                    strings.filesCount.format(inspection.fileCount) + " · " +
+                        formatByteSize(inspection.totalBytes) + " · " +
                         when {
-                            inspection.signerKey == null -> "unsigned"
-                            !inspection.signatureValid -> "signature invalid"
-                            inspection.signerTrusted -> "signed (trusted)"
-                            else -> "signed, signer not trusted"
+                            inspection.signerKey == null -> strings.unsigned
+                            !inspection.signatureValid -> strings.signatureInvalid
+                            inspection.signerTrusted -> strings.signedTrusted
+                            else -> strings.signedNotTrusted
                         },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (inspection.signerKey != null && !inspection.signatureValid) {
@@ -281,18 +284,18 @@ private fun InstallDialog(
                 if (inspection.signatureValid && !inspection.signerTrusted) {
                     inspection.signerKey?.let { key ->
                         Text(
-                            "Signer: ${key.take(16)}…",
+                            strings.signerPrefix.format(key.take(16)),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         TextButton(onClick = { onTrustSigner(key) }, enabled = !busy) {
-                            Text("Trust this signer")
+                            Text(strings.trustThisSigner)
                         }
                     }
                 }
                 if (inspection.permissions.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
-                    Text("Permissions", fontWeight = FontWeight.SemiBold)
+                    Text(strings.permissions, fontWeight = FontWeight.SemiBold)
                     inspection.permissions.forEach { permission ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
@@ -307,7 +310,7 @@ private fun InstallDialog(
                             )
                             Text(permission.name, modifier = Modifier.weight(1f))
                             Text(
-                                permission.risk,
+                                riskLabel(permission.risk, strings),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (permission.risk == "high") {
                                     MaterialTheme.colorScheme.error
@@ -321,13 +324,13 @@ private fun InstallDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = approved, onCheckedChange = { approved = it })
                     Text(
-                        "I reviewed and approve this plugin",
+                        strings.reviewedApprove,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 if (!approved && inspection.permissions.any { it.risk == "high" }) {
                     Text(
-                        "High-risk grants are disabled for unapproved plugins.",
+                        strings.highRiskDisabled,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -339,13 +342,20 @@ private fun InstallDialog(
                 onClick = { onInstall(approved, selected.value.toList()) },
                 enabled = !busy,
             ) {
-                Text("Install")
+                Text(strings.install)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         },
     )
+}
+
+private fun riskLabel(risk: String, strings: UiStrings): String = when (risk) {
+    "high" -> strings.riskHigh
+    "medium" -> strings.riskMedium
+    "low" -> strings.riskLow
+    else -> risk
 }
 
 private fun copyPlugin(context: android.content.Context, uri: android.net.Uri): String? {

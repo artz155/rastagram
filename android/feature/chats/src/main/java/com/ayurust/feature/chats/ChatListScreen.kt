@@ -130,6 +130,7 @@ fun ChatListScreen(
     onMarkRead: (Chat) -> Unit = {},
     onDeleteChat: (Chat) -> Unit = {},
     onStartChat: (String) -> Unit = {},
+    onOpenGroupCreate: () -> Unit = {},
     onOpenContacts: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -313,6 +314,13 @@ fun ChatListScreen(
             },
             dismissButton = {
                 Row {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            newChatOpen = false
+                            newChatName = ""
+                            onOpenGroupCreate()
+                        },
+                    ) { Text("New group") }
                     androidx.compose.material3.TextButton(
                         onClick = {
                             newChatOpen = false
