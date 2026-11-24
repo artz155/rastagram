@@ -272,6 +272,10 @@ class NativeAyuBridge private constructor(
         core.telegramSyncDialogs(limit.toUInt()).toInt()
     }
 
+    override suspend fun telegramSyncWarnings(): List<String> = call {
+        core.telegramTakeSyncWarnings()
+    }
+
     override suspend fun telegramPollUpdates(): Int = call {
         core.telegramPollUpdates().toInt()
     }
@@ -315,6 +319,18 @@ class NativeAyuBridge private constructor(
         maxWidth: Int,
     ): Long = call {
         core.telegramDownloadThumbnail(chatId, messageId, path, maxWidth.toUInt()).toLong()
+    }
+
+    override suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean = call {
+        core.telegramDownloadAvatar(chatId, path)
+    }
+
+    override suspend fun telegramSendVoice(
+        chatId: Long,
+        path: String,
+        durationSecs: Int,
+    ): com.ayurust.data.model.Message = call {
+        core.telegramSendVoice(chatId, path, durationSecs.toUInt()).toDomain()
     }
 
     override suspend fun telegramSendPhoto(
@@ -474,6 +490,8 @@ private fun FfiMessage.toDomain(): Message = Message(
     },
     replyTo = replyTo,
     media = media?.toDomain(),
+    deleted = deleted,
+    edited = edited,
 )
 
 private fun Message.toFfi(): FfiMessage = FfiMessage(
@@ -511,6 +529,8 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
             fileName = media.fileName,
         )
     },
+    deleted = deleted,
+    edited = edited,
 )
 
 private fun FfiMedia.toDomain(): MediaRef = MediaRef(

@@ -75,6 +75,11 @@ class TelegramRepository(
         it.telegramSyncDialogs(limit)
     }
 
+    /** Non-fatal problems from the last sync, drained so they are reported once. */
+    suspend fun syncWarnings(): List<String> = callResult {
+        it.telegramSyncWarnings()
+    }.getOrDefault(emptyList())
+
     /** Applies queued real-time updates. Returns how many rows changed. */
     suspend fun pollUpdates(): Result<Int> = callResult {
         it.telegramPollUpdates()
@@ -118,6 +123,16 @@ class TelegramRepository(
     ): Result<Long> = callResult {
         it.telegramDownloadThumbnail(chatId, messageId, path, maxWidth)
     }
+
+    suspend fun downloadAvatar(chatId: Long, path: String): Result<Boolean> = callResult {
+        it.telegramDownloadAvatar(chatId, path)
+    }
+
+    /** Uploads a recorded voice note and returns the stored server message. */
+    suspend fun sendVoice(chatId: Long, path: String, durationSecs: Int): Result<Message> =
+        callResult {
+            it.telegramSendVoice(chatId, path, durationSecs)
+        }
 
     suspend fun sendPhoto(chatId: Long, path: String, caption: String = ""): Result<Message> =
         callResult {

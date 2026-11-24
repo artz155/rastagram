@@ -1,6 +1,15 @@
 package com.ayurust.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -9,8 +18,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
@@ -20,12 +31,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ayurust.app.ui.LoginScreen
 import com.ayurust.app.ui.LoginViewModel
 import com.ayurust.app.ui.PluginsScreen
+import com.ayurust.app.ui.ProfileScreen
 import com.ayurust.app.ui.SearchMessagesScreen
 import com.ayurust.app.ui.SettingsScreen
 import com.ayurust.feature.chats.ChatListScreen
 import com.ayurust.feature.chats.ChatListViewModel
 import com.ayurust.feature.chats.ChatScreen
 import com.ayurust.feature.chats.ChatViewModel
+import kotlinx.coroutines.launch
 
 private sealed interface Screen {
     data object Chats : Screen
@@ -33,6 +46,22 @@ private sealed interface Screen {
     data object Settings : Screen
     data object Plugins : Screen
     data object Search : Screen
+    data object Profile : Screen
+}
+
+/**
+ * Sync warnings are non-fatal (a folder or pin request the account rejects), so
+ * they are logged for diagnostics instead of interrupting the chat list.
+ */
+private suspend fun logSyncWarnings(container: AppContainer) {
+    container.telegramRepository.syncWarnings().forEach { warning ->
+        android.util.Log.w("AyuSync", warning)
+    }
+    val state = container.chatRepository.state.value
+    android.util.Log.i(
+        "AyuSync",
+        "chats=${state.chats.size} folders=${state.folders.size} archived=${state.archived}",
+    )
 }
 
 @Composable
@@ -56,6 +85,7 @@ fun AyuApp(
         if (telegram.authorized) {
             runCatching { UpdateService.start(context) }
             container.telegramRepository.syncDialogs()
+            logSyncWarnings(container)
             container.chatRepository.refresh()
         } else {
             runCatching { UpdateService.stop(context) }
@@ -83,6 +113,7 @@ fun AyuApp(
                 if (applied > 0 || ticks % 30 == 0) {
                     if (ticks % 30 == 0) {
                         container.telegramRepository.syncDialogs()
+                        logSyncWarnings(container)
                     }
                     container.chatRepository.refresh()
                 }
@@ -110,12 +141,14 @@ fun AyuApp(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPlugins by rememberSaveable { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
+    var showProfile by rememberSaveable { mutableStateOf(false) }
     var searchSeed by rememberSaveable { mutableStateOf("") }
 
     val screen: Screen = when {
         showSearch -> Screen.Search
         showPlugins -> Screen.Plugins
         showSettings -> Screen.Settings
+        showProfile -> Screen.Profile
         chatId != 0L -> Screen.Conversation(chatId, chatTitle)
         else -> Screen.Chats
     }
@@ -126,6 +159,7 @@ fun AyuApp(
             Screen.Settings -> showSettings = false
             Screen.Plugins -> showPlugins = false
             Screen.Search -> showSearch = false
+            Screen.Profile -> showProfile = false
             Screen.Chats -> Unit
         }
     }
@@ -135,16 +169,35 @@ fun AyuApp(
             showSettings = false
             showPlugins = false
             showSearch = false
+            showProfile = false
             chatTitle = initialChatTitle.ifBlank { "Chat" }
             chatId = initialChatId
         }
     }
 
+    val logoutScope = androidx.compose.runtime.rememberCoroutineScope()
+    val showBottomBar = screen is Screen.Chats ||
+        screen is Screen.Settings ||
+        screen is Screen.Profile
+
+    androidx.compose.foundation.layout.Column(
+        androidx.compose.ui.Modifier.fillMaxSize(),
+    ) {
+        androidx.compose.foundation.layout.Box(
+            androidx.compose.ui.Modifier.weight(1f),
+        ) {
     when (val current = screen) {
         Screen.Chats -> {
-            val factory = remember(container) { ChatListViewModel.Factory(container.chatRepository) }
+            val factory = remember(container) {
+                ChatListViewModel.Factory(
+                    container.chatRepository,
+                    container.telegramRepository,
+                    container.appContext.cacheDir,
+                )
+            }
             val viewModel: ChatListViewModel = viewModel(factory = factory)
             val state by viewModel.state.collectAsState()
+            val avatars by viewModel.avatars.collectAsState()
             ChatListScreen(
                 state = state,
                 bridgeStatus = bridgeStatus,
@@ -175,6 +228,8 @@ fun AyuApp(
                     }
                 },
                 onAllFoldersClick = { viewModel.selectFolder(null) },
+                avatars = avatars,
+                onNeedAvatar = viewModel::requestAvatar,
             )
         }
 
@@ -196,6 +251,7 @@ fun AyuApp(
                     container.telegramRepository,
                     current.chatId,
                     java.io.File(container.appContext.cacheDir, "media"),
+                    container.appContext,
                 )
             }
             val viewModel: ChatViewModel = viewModel(
@@ -233,6 +289,9 @@ fun AyuApp(
                     onSendPhoto = { uri ->
                         viewModel.sendPhoto(uri, container.appContext.contentResolver)
                     },
+                    onStartVoice = viewModel::startVoiceRecording,
+                    onCancelVoice = viewModel::cancelVoiceRecording,
+                    onSendVoice = viewModel::sendVoiceRecording,
                 )
             }
         }
@@ -258,5 +317,59 @@ fun AyuApp(
                 chatId = id
             },
         )
+
+        Screen.Profile -> ProfileScreen(
+            me = telegram.me,
+            onOpenSettings = { showSettings = true },
+            onOpenPlugins = { showPlugins = true },
+            onLogout = {
+                logoutScope.launch {
+                    container.telegramRepository.logout()
+                    showProfile = false
+                    showSettings = false
+                    showPlugins = false
+                    chatId = 0L
+                    container.chatRepository.refresh()
+                }
+            },
+        )
+    }
+        }
+        if (showBottomBar) {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = screen is Screen.Chats,
+                    onClick = {
+                        showSettings = false
+                        showProfile = false
+                        showSearch = false
+                        showPlugins = false
+                        chatId = 0L
+                    },
+                    icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
+                    label = { Text("Чаты") },
+                )
+                NavigationBarItem(
+                    selected = screen is Screen.Settings,
+                    onClick = {
+                        showProfile = false
+                        chatId = 0L
+                        showSettings = true
+                    },
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    label = { Text("Настройки") },
+                )
+                NavigationBarItem(
+                    selected = screen is Screen.Profile,
+                    onClick = {
+                        showSettings = false
+                        chatId = 0L
+                        showProfile = true
+                    },
+                    icon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                    label = { Text("Профиль") },
+                )
+            }
+        }
     }
 }

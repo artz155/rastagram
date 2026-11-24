@@ -25,7 +25,8 @@ and the law allow it.
 | Plugin system: `.ayup`/`.elyx`/`.py` inspection, Ed25519 signatures + trust store, manifests, permissions, registry, Safe Mode, installer UI | Implemented, unit-tested |
 | WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
 | Python plugin runtime | **Not implemented** (see roadmap) |
-| MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders, send text/replies/photos/round videos, delete, live updates, media metadata + thumbnails + download, Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
+| MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders + archive, send text/replies/photos/round videos/voice notes, delete, live updates, media metadata + thumbnails + download, Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
+| AyuGram-style privacy: Ghost Mode, anti-recall (recalled messages keep their text locally), edit history | Implemented, unit-tested |
 | Notifications: foreground sync service, per-chat alerts, muted dialogs skipped | Implemented; Doze/on-device verification pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
 
@@ -106,7 +107,7 @@ Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Verified in this environment
 
-* `cargo test --workspace`: **117 tests passed** (core 35, storage 17, plugins 41, FFI 4, WASM 10, MTProto 10).
+* `cargo test --workspace`: **119 tests passed** (core 35, storage 19, plugins 41, FFI 4, WASM 10, MTProto 10).
 * `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 * `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, debug APK ~42.5 MB
   (two ABIs, unstripped debug Rust), release APK ~22.4 MB unsigned. Both contain

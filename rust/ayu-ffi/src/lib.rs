@@ -145,6 +145,10 @@ pub struct FfiMessage {
     pub status: FfiMessageStatus,
     pub reply_to: Option<i64>,
     pub media: Option<FfiMedia>,
+    /// Deleted on the server but kept locally (anti-recall).
+    pub deleted: bool,
+    /// Edited after sending; previous texts are kept in the store.
+    pub edited: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -425,6 +429,8 @@ impl From<Message> for FfiMessage {
                 duration_secs: media.duration_secs,
                 file_name: media.file_name,
             }),
+            deleted: value.deleted,
+            edited: value.edited,
         }
     }
 }
@@ -450,6 +456,8 @@ impl From<FfiMessage> for Message {
                 duration_secs: media.duration_secs,
                 file_name: media.file_name,
             }),
+            deleted: value.deleted,
+            edited: value.edited,
         }
     }
 }
@@ -555,6 +563,9 @@ struct CoreState {
 pub struct AyuCore {
     state: Mutex<CoreState>,
     telegram: Mutex<Option<TelegramSession>>,
+    /// Non-fatal problems from the last sync (folder/pin fetch failures), drained
+    /// by the UI so a partially degraded sync is visible in diagnostics.
+    sync_warnings: Mutex<Vec<String>>,
 }
 
 #[uniffi::export]
@@ -583,7 +594,25 @@ impl AyuCore {
                 plugins,
             }),
             telegram: Mutex::new(None),
+            sync_warnings: Mutex::new(Vec::new()),
         }))
+    }
+
+    /// Drains non-fatal sync problems (e.g. the folder request was rejected).
+    /// The caller logs them; they never abort a dialog sync.
+    pub fn telegram_take_sync_warnings(&self) -> Vec<String> {
+        match self.sync_warnings.lock() {
+            Ok(mut warnings) => std::mem::take(&mut *warnings),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    fn warn(&self, message: String) {
+        if let Ok(mut warnings) = self.sync_warnings.lock() {
+            if warnings.len() < 8 {
+                warnings.push(message);
+            }
+        }
     }
 
     pub fn core_version(&self) -> String {
@@ -803,16 +832,40 @@ impl AyuCore {
             let session = guard
                 .as_mut()
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-            let dialogs = session.fetch_dialogs(limit.clamp(1, 500) as usize)?;
+            let mut dialogs = session.fetch_dialogs(limit.clamp(1, 500) as usize)?;
+            // The archive lives in folder 1 and is not part of the default
+            // dialog iterator. A failure keeps the main list usable.
+            match session.fetch_archived_dialogs(200) {
+                Ok(mut archived) => dialogs.append(&mut archived),
+                Err(error) => self.warn(format!("archive: {error}")),
+            }
             // Folders are a separate, cheap request. A failure must not fail the
-            // dialog sync: the cached definitions stay usable.
-            let folders = session.fetch_folders().unwrap_or_default();
+            // dialog sync: the cached definitions stay usable, and the warning is
+            // surfaced to the UI instead of being silently dropped.
+            let folders = match session.fetch_folders() {
+                Ok(folders) => folders,
+                Err(error) => {
+                    self.warn(format!("dialog folders: {error}"));
+                    Vec::new()
+                }
+            };
             (dialogs, folders)
         };
         let now = now_unix_ms();
         let mut state = self.lock();
         for dialog in &dialogs {
             let folder_ids = folder_ids_for(&folders, dialog);
+            // Partial user maps (archived responses) can omit names; never
+            // replace a known title with an empty string.
+            let title = if dialog.title.trim().is_empty() {
+                state
+                    .store
+                    .chat(dialog.chat_id)?
+                    .map(|chat| chat.title)
+                    .unwrap_or_default()
+            } else {
+                dialog.title.clone()
+            };
             let chat = FfiChat {
                 id: dialog.chat_id,
                 kind: match dialog.kind {
@@ -821,7 +874,7 @@ impl AyuCore {
                     RemoteChatKind::Channel => FfiChatKind::Channel,
                     RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
                 },
-                title: dialog.title.clone(),
+                title,
                 last_message_preview: dialog
                     .last_message
                     .as_ref()
@@ -856,6 +909,8 @@ impl AyuCore {
                     status: MessageStatus::Sent,
                     reply_to: message.reply_to,
                     media: message.media.clone(),
+                    deleted: false,
+                    edited: false,
                 })?;
             }
         }
@@ -864,7 +919,13 @@ impl AyuCore {
         let pinned = {
             let mut guard = self.lock_telegram();
             match guard.as_mut() {
-                Some(session) => session.fetch_pinned_order().unwrap_or_default(),
+                Some(session) => match session.fetch_pinned_order() {
+                    Ok(order) => order,
+                    Err(error) => {
+                        self.warn(format!("pinned order: {error}"));
+                        Vec::new()
+                    }
+                },
                 None => Vec::new(),
             }
         };
@@ -910,14 +971,14 @@ impl AyuCore {
                 }
                 ayu_mtproto::RemoteUpdate::MessageEdited(remote) => {
                     let message = remote_to_message(remote, MessageStatus::Sent);
-                    state.store.delete_message(message.chat_id, message.id)?;
-                    state.store.insert_message(&message)?;
+                    state.store.apply_edit(&message)?;
                     applied += 1;
                 }
                 ayu_mtproto::RemoteUpdate::MessageDeleted { chat_id, ids } => {
                     if let Some(chat_id) = chat_id {
                         for id in ids {
-                            state.store.delete_message(chat_id, id)?;
+                            // Anti-recall: keep the cached text and flag the row.
+                            state.store.mark_message_deleted(chat_id, id)?;
                             applied += 1;
                         }
                     }
@@ -983,6 +1044,8 @@ impl AyuCore {
                 status: FfiMessageStatus::Sent,
                 reply_to: message.reply_to,
                 media: message.media.map(media_to_ffi),
+                deleted: false,
+                edited: false,
             };
             state.store.insert_message(&ffi.clone().into())?;
             result.push(ffi);
@@ -1001,6 +1064,25 @@ impl AyuCore {
             .as_mut()
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
         Ok(session.download_media(chat_id, message_id, std::path::Path::new(&path))?)
+    }
+
+    /// Uploads a recorded voice message and returns the server row.
+    pub fn telegram_send_voice(
+        &self,
+        chat_id: i64,
+        path: String,
+        duration_secs: u32,
+    ) -> AyuResult<FfiMessage> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        let sent = session.send_voice(chat_id, std::path::Path::new(&path), duration_secs)?;
+        let message = remote_to_message(sent, MessageStatus::Sent);
+        let mut state = self.lock();
+        let increment = !message.outgoing;
+        state.store.record_incoming(&message, increment)?;
+        Ok(message.into())
     }
 
     pub fn telegram_delete_message(&self, chat_id: i64, message_id: i64) -> AyuResult<()> {
@@ -1042,6 +1124,8 @@ impl AyuCore {
             status: FfiMessageStatus::Sent,
             reply_to: sent.reply_to,
             media: None,
+            deleted: false,
+            edited: false,
         };
         let now = now_unix_ms();
         let mut state = self.lock();
@@ -1122,6 +1206,15 @@ impl AyuCore {
             state.store.upsert_chat(&chat.into(), now)?;
         }
         Ok(ffi)
+    }
+
+    /// Downloads the profile photo of one chat. Returns false when it has none.
+    pub fn telegram_download_avatar(&self, chat_id: i64, path: String) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.download_chat_avatar(chat_id, std::path::Path::new(&path))?)
     }
 
     /// Downloads a small thumbnail (JPEG) for one message's media.
@@ -1561,6 +1654,8 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
         status,
         reply_to: remote.reply_to,
         media: remote.media,
+        deleted: false,
+        edited: false,
     }
 }
 
@@ -1860,6 +1955,8 @@ mod tests {
             status: FfiMessageStatus::Sent,
             reply_to: None,
             media: None,
+            deleted: false,
+            edited: false,
         };
         assert!(core.record_incoming(message.clone(), true).unwrap());
         let page = core.load_messages(1, None, 10).unwrap();

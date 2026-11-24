@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -22,7 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,9 +39,10 @@ data class UiFolder(
 )
 
 /**
- * Telegram-style folder tabs: a scrollable strip with an underlined active tab
- * and per-folder unread counters. Renders nothing when [folders] is empty, so
- * the chat list keeps its normal full-height layout while folders are unused.
+ * Telegram-style folder chips: a scrollable pill strip with the active chip
+ * filled and per-folder unread counters. Renders nothing when [folders] is
+ * empty, so the chat list keeps its normal full-height layout while folders are
+ * unused.
  */
 @Composable
 fun FolderTabs(
@@ -62,17 +61,18 @@ fun FolderTabs(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .height(46.dp),
-            verticalAlignment = Alignment.Bottom,
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            FolderTab(
+            FolderChip(
                 title = "All",
                 selected = allSelected,
                 unread = 0,
                 onClick = onAllClick,
             )
             folders.forEach { folder ->
-                FolderTab(
+                FolderChip(
                     title = folder.title,
                     selected = folder.selected,
                     unread = folder.unread,
@@ -88,54 +88,46 @@ fun FolderTabs(
 }
 
 @Composable
-private fun FolderTab(
+private fun FolderChip(
     title: String,
     selected: Boolean,
     unread: Int,
     onClick: () -> Unit,
 ) {
-    val contentColor = if (selected) {
+    val container = if (selected) {
         MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Column(
+    Row(
         modifier = Modifier
-            .fillMaxHeight()
+            .clip(RoundedCornerShape(50))
+            .background(container)
             .selectable(
                 selected = selected,
                 onClick = onClick,
                 role = Role.Tab,
             )
-            .padding(horizontal = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Bottom,
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (unread > 0) {
-                Spacer(Modifier.width(5.dp))
-                FolderUnreadBadge(count = unread, selected = selected)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(3.dp)
-                .background(
-                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    shape = RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
-                ),
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+        if (unread > 0) {
+            Spacer(Modifier.width(5.dp))
+            FolderUnreadBadge(count = unread, selected = selected)
+        }
     }
 }
 

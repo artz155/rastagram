@@ -16,21 +16,26 @@ search and background notifications.**
   * Ghost Mode policy with independent switches and bounded audit log;
   * update sequencing (`pts`/`seq` gap detection) and bounded sync queue;
   * byte-budgeted LRU and paged message window;
-  * SQLite schema v4 with WAL, keyset pagination, denormalised dialog rows,
-    dialog folders, server pin order, media metadata, settings, plugin KV,
-    additive migrations, corruption checks;
+  * SQLite schema v5 with WAL, keyset pagination, denormalised dialog rows,
+    dialog folders, server pin order, media metadata, anti-recall flags and edit
+    history, settings, plugin KV, additive migrations, corruption checks;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 117 tests pass; clippy `-D warnings` clean.
+  * 119 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`,
     `:feature:recorder`, `:benchmark`;
   * Telegram-style Compose chat list: compact bar with inline search, folder
-    tab strip, pinned section, unread pills, muted markers, skeleton/empty/
-    error states; local message search with jump-to-chat;
+    chip strip, pinned section, archive (folder 1), downloaded profile photos
+    with initials fallback, unread pills, muted markers, skeleton/empty/error
+    states; local message search with jump-to-chat;
+  * bottom navigation `Чаты / Настройки / Профиль` with an account screen and
+    logout;
   * conversation screen with day separators, media bubbles (photo, video,
     round video, sticker, voice, audio, document), on-demand thumbnails,
     full-screen photo viewer with zoom, attachment picker for photo upload,
-    per-chat drafts, reply/delete actions and a foreground poller;
+    voice recording with a timer, round-video recorder, anti-recall placeholders
+    and "edited" markers, per-chat drafts, reply/delete actions and a foreground
+    poller;
   * foreground sync service posts per-chat notifications for missed messages
     while the UI is not visible, skips muted dialogs, and stops on logout;
   * generated UniFFI bindings committed; JNA dependency packaged;

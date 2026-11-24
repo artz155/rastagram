@@ -102,6 +102,7 @@ class ChatRepositoryTest {
             TelegramAuthState()
         override suspend fun telegramLogout(): TelegramAuthState = TelegramAuthState()
         override suspend fun telegramSyncDialogs(limit: Int): Int = 0
+        override suspend fun telegramSyncWarnings(): List<String> = emptyList()
         override suspend fun telegramPollUpdates(): Int = 0
         override suspend fun telegramMarkRead(chatId: Long): Boolean = false
         override suspend fun telegramFetchHistory(
@@ -120,6 +121,15 @@ class ChatRepositoryTest {
             messageId: Long,
             path: String,
         ): Long = error("not used")
+
+        override suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean =
+            error("not used")
+
+        override suspend fun telegramSendVoice(
+            chatId: Long,
+            path: String,
+            durationSecs: Int,
+        ): Message = error("not used")
 
         override suspend fun telegramDownloadThumbnail(
             chatId: Long,

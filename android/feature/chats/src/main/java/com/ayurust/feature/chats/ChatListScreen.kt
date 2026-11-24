@@ -60,6 +60,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,6 +77,7 @@ import com.ayurust.ui.components.SectionHeader
 import com.ayurust.ui.components.UiFolder
 import com.ayurust.ui.components.formatListTimestamp
 import kotlinx.coroutines.flow.distinctUntilChanged
+import java.io.File
 
 /**
  * Telegram-style dialog list: compact app bar with inline search, folder tabs,
@@ -98,6 +100,8 @@ fun ChatListScreen(
     onLoadMore: () -> Unit,
     folders: List<UiFolder> = emptyList(),
     onAllFoldersClick: () -> Unit = {},
+    avatars: Map<Long, String> = emptyMap(),
+    onNeedAvatar: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -204,7 +208,12 @@ fun ChatListScreen(
                             key = { chat -> "chat-${chat.id}" },
                             contentType = { "chat" },
                         ) { chat ->
-                            ChatListItem(chat = chat, onClick = { onChatClick(chat) })
+                            ChatListItem(
+                                chat = chat,
+                                avatarPath = avatars[chat.id],
+                                onNeedAvatar = onNeedAvatar,
+                                onClick = { onChatClick(chat) },
+                            )
                         }
                         if (rest.isNotEmpty()) {
                             item(key = "header-all-chats", contentType = "header") {
@@ -217,7 +226,12 @@ fun ChatListScreen(
                         key = { chat -> "chat-${chat.id}" },
                         contentType = { "chat" },
                     ) { chat ->
-                        ChatListItem(chat = chat, onClick = { onChatClick(chat) })
+                        ChatListItem(
+                                chat = chat,
+                                avatarPath = avatars[chat.id],
+                                onNeedAvatar = onNeedAvatar,
+                                onClick = { onChatClick(chat) },
+                            )
                     }
                     if (state.loadingMore) {
                         item(key = "loading-more", contentType = "footer") {
@@ -440,9 +454,17 @@ private fun SearchMessagesRow(query: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ChatListItem(chat: Chat, onClick: () -> Unit) {
+private fun ChatListItem(
+    chat: Chat,
+    avatarPath: String?,
+    onNeedAvatar: (Long) -> Unit,
+    onClick: () -> Unit,
+) {
+    LaunchedEffect(chat.id, avatarPath) {
+        if (avatarPath == null) onNeedAvatar(chat.id)
+    }
     Column {
-        ChatRow(chat = chat, onClick = onClick)
+        ChatRow(chat = chat, avatarPath = avatarPath, onClick = onClick)
         HorizontalDivider(
             modifier = Modifier.padding(start = 78.dp),
             thickness = 0.5.dp,
@@ -452,7 +474,7 @@ private fun ChatListItem(chat: Chat, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ChatRow(chat: Chat, onClick: () -> Unit) {
+private fun ChatRow(chat: Chat, avatarPath: String?, onClick: () -> Unit) {
     val unread = chat.unreadCount > 0
     Row(
         modifier = Modifier
@@ -462,7 +484,18 @@ private fun ChatRow(chat: Chat, onClick: () -> Unit) {
             .padding(start = 12.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        InitialsAvatar(title = chat.title, color = chat.avatarColor)
+        if (avatarPath != null) {
+            coil.compose.AsyncImage(
+                model = File(avatarPath),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(CircleShape),
+            )
+        } else {
+            InitialsAvatar(title = chat.title, color = chat.avatarColor)
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

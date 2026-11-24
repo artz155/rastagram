@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::error::StorageResult;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS chats (
@@ -149,6 +149,25 @@ pub fn migrate(conn: &mut Connection) -> StorageResult<i64> {
         )?;
         tx.pragma_update(None, "user_version", 4)?;
         version = 4;
+    }
+    if version < 5 {
+        // Anti-recall and edit tracking. Deleted messages stay in the table
+        // with a flag, and every edit keeps the previous text so the history
+        // survives a restart.
+        tx.execute_batch(
+            "ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+
+             CREATE TABLE IF NOT EXISTS message_edits (
+                 chat_id   INTEGER NOT NULL,
+                 message_id INTEGER NOT NULL,
+                 text      TEXT    NOT NULL,
+                 edited_at INTEGER NOT NULL,
+                 PRIMARY KEY (chat_id, message_id, edited_at)
+             ) WITHOUT ROWID;",
+        )?;
+        tx.pragma_update(None, "user_version", 5)?;
+        version = 5;
     }
     tx.commit()?;
     Ok(version)

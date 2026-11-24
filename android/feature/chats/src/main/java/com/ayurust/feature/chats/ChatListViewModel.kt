@@ -5,17 +5,54 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ayurust.data.model.Chat
 import com.ayurust.data.repository.ChatRepository
+import com.ayurust.data.repository.TelegramRepository
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 class ChatListViewModel(
     private val repository: ChatRepository,
+    telegram: TelegramRepository,
+    cacheDir: File,
 ) : ViewModel() {
 
     val state: StateFlow<com.ayurust.data.repository.ChatListState> = repository.state
 
+    private val _avatars = MutableStateFlow<Map<Long, String>>(emptyMap())
+    val avatars: StateFlow<Map<Long, String>> = _avatars.asStateFlow()
+
+    private val avatarStore = AvatarStore(
+        directory = File(cacheDir, "avatars"),
+        scope = viewModelScope,
+        fetch = { chatId, path -> telegram.downloadAvatar(chatId, path).getOrNull() },
+    )
+
+    init {
+        // Cached avatars are surfaced before any network request so reopening the
+        // app shows photos immediately.
+        viewModelScope.launch {
+            repository.state.collect { state ->
+                val known = state.chats.mapNotNull { chat ->
+                    avatarStore.cached(chat.id)?.let { path -> chat.id to path }
+                }
+                if (known.isNotEmpty()) {
+                    _avatars.update { it + known }
+                }
+            }
+        }
+    }
+
     fun loadMore() {
         viewModelScope.launch { repository.loadMore() }
+    }
+
+    fun requestAvatar(chatId: Long) {
+        avatarStore.request(chatId) { id, path ->
+            _avatars.update { it + (id to path) }
+        }
     }
 
     fun onChatOpened(chat: Chat) {
@@ -30,9 +67,13 @@ class ChatListViewModel(
         viewModelScope.launch { repository.selectFolder(folderId) }
     }
 
-    class Factory(private val repository: ChatRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val repository: ChatRepository,
+        private val telegram: TelegramRepository,
+        private val cacheDir: File,
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ChatListViewModel(repository) as T
+            ChatListViewModel(repository, telegram, cacheDir) as T
     }
 }

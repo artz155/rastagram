@@ -204,6 +204,12 @@ pub struct Message {
     pub status: MessageStatus,
     pub reply_to: Option<i64>,
     pub media: Option<MediaRef>,
+    /// Deleted on the server but kept locally (anti-recall): the UI renders a
+    /// placeholder instead of dropping the row.
+    pub deleted: bool,
+    /// Text was edited after sending; the previous versions are in
+    /// `message_edits`.
+    pub edited: bool,
 }
 
 /// One page of history, ordered newest first (`messages[0]` is the newest).

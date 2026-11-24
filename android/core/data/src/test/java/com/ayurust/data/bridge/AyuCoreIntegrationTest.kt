@@ -89,6 +89,8 @@ class AyuCoreIntegrationTest {
                 status = FfiMessageStatus.SENT,
                 replyTo = null,
                 media = null,
+                deleted = false,
+                edited = false,
             ),
         )
         val hits = core.searchMessages("needle", 10u)

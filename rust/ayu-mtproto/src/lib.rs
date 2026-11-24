@@ -143,6 +143,8 @@ pub struct TelegramSession {
     login_token: Option<grammers_client::client::LoginToken>,
     password_token: Option<grammers_client::client::PasswordToken>,
     peers: BTreeMap<i64, PeerRef>,
+    /// Resolved peer objects, kept only for profile-photo download.
+    peer_objects: BTreeMap<i64, Peer>,
     me: Option<String>,
     updates: Arc<Mutex<VecDeque<RemoteUpdate>>>,
     updates_start: Arc<Notify>,
@@ -217,6 +219,7 @@ impl TelegramSession {
             login_token: None,
             password_token: None,
             peers: BTreeMap::new(),
+            peer_objects: BTreeMap::new(),
             me: None,
             updates,
             updates_start: start,
@@ -349,8 +352,173 @@ impl TelegramSession {
         self.login_token = None;
         self.password_token = None;
         self.peers.clear();
+        self.peer_objects.clear();
         self.me = None;
         Ok(())
+    }
+
+    /// Fetches the archive (folder 1) through the raw TL call, because
+    /// `grammers`' dialog iterator is hard-wired to folder 0. Only the fields
+    /// the chat list needs are mapped: titles, unread/pin/mute flags and the
+    /// last message text.
+    pub fn fetch_archived_dialogs(&mut self, limit: usize) -> Result<Vec<RemoteDialog>, MtError> {
+        use grammers_client::tl;
+        use std::collections::HashMap;
+
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::messages::GetDialogs {
+                exclude_pinned: false,
+                folder_id: Some(1),
+                offset_date: 0,
+                offset_id: 0,
+                offset_peer: tl::enums::InputPeer::Empty,
+                limit: limit.clamp(1, 200) as i32,
+                hash: 0,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+
+        let (raw_dialogs, raw_messages, raw_users, raw_chats) = match response {
+            tl::enums::messages::Dialogs::Dialogs(dialogs) => (
+                dialogs.dialogs,
+                dialogs.messages,
+                dialogs.users,
+                dialogs.chats,
+            ),
+            tl::enums::messages::Dialogs::Slice(dialogs) => (
+                dialogs.dialogs,
+                dialogs.messages,
+                dialogs.users,
+                dialogs.chats,
+            ),
+            tl::enums::messages::Dialogs::NotModified(_) => return Ok(Vec::new()),
+        };
+
+        let mut users: HashMap<i64, (String, bool, bool)> = HashMap::new();
+        for user in raw_users {
+            if let tl::enums::User::User(user) = user {
+                let name = [
+                    user.first_name.unwrap_or_default(),
+                    user.last_name.unwrap_or_default(),
+                ]
+                .join(" ");
+                users.insert(user.id, (name.trim().to_string(), user.bot, user.contact));
+            }
+        }
+        let mut chats: HashMap<i64, (String, bool, bool)> = HashMap::new();
+        for chat in raw_chats {
+            match chat {
+                tl::enums::Chat::Chat(chat) => {
+                    chats.insert(chat.id, (chat.title.clone(), true, false));
+                }
+                tl::enums::Chat::Channel(channel) => {
+                    chats.insert(
+                        channel.id,
+                        (channel.title.clone(), channel.megagroup, channel.broadcast),
+                    );
+                }
+                tl::enums::Chat::Forbidden(chat) => {
+                    chats.insert(chat.id, (chat.title.clone(), false, false));
+                }
+                _ => {}
+            }
+        }
+        let mut messages: HashMap<i32, RemoteMessage> = HashMap::new();
+        for message in raw_messages {
+            if let tl::enums::Message::Message(message) = message {
+                let chat_id = match raw_peer_id(&message.peer_id) {
+                    Some(chat_id) => chat_id,
+                    None => continue,
+                };
+                messages.insert(
+                    message.id,
+                    RemoteMessage {
+                        id: i64::from(message.id),
+                        chat_id,
+                        sender_id: message.from_id.as_ref().and_then(raw_peer_id),
+                        sent_at: i64::from(message.date),
+                        text: message.message.clone(),
+                        outgoing: message.out,
+                        reply_to: None,
+                        media: None,
+                    },
+                );
+            }
+        }
+
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
+        let mut result = Vec::new();
+        for dialog in raw_dialogs {
+            let tl::enums::Dialog::Dialog(dialog) = dialog else {
+                // `Dialog::Folder` is the archive pseudo-entry itself.
+                continue;
+            };
+            let Some(chat_id) = raw_peer_id(&dialog.peer) else {
+                continue;
+            };
+            let (title, is_group, is_broadcast, is_bot, is_contact) = match &dialog.peer {
+                tl::enums::Peer::User(peer) => {
+                    let entry = users.get(&peer.user_id);
+                    (
+                        entry.map(|value| value.0.clone()).unwrap_or_default(),
+                        false,
+                        false,
+                        entry.map(|value| value.1).unwrap_or(false),
+                        entry.map(|value| value.2).unwrap_or(false),
+                    )
+                }
+                tl::enums::Peer::Chat(peer) => (
+                    chats
+                        .get(&peer.chat_id)
+                        .map(|value| value.0.clone())
+                        .unwrap_or_default(),
+                    true,
+                    false,
+                    false,
+                    false,
+                ),
+                tl::enums::Peer::Channel(peer) => {
+                    let entry = chats.get(&peer.channel_id);
+                    (
+                        entry.map(|value| value.0.clone()).unwrap_or_default(),
+                        entry.map(|value| value.1).unwrap_or(false),
+                        entry.map(|value| value.2).unwrap_or(false),
+                        false,
+                        false,
+                    )
+                }
+            };
+            let muted = match &dialog.notify_settings {
+                tl::enums::PeerNotifySettings::Settings(settings) => settings
+                    .mute_until
+                    .is_some_and(|until| i64::from(until) > now_secs),
+            };
+            let last_message = messages.get(&dialog.top_message).cloned();
+            result.push(RemoteDialog {
+                chat_id,
+                kind: if is_group {
+                    RemoteChatKind::Group
+                } else if is_broadcast {
+                    RemoteChatKind::Channel
+                } else {
+                    RemoteChatKind::Private
+                },
+                title,
+                unread_count: dialog.unread_count.max(0) as u32,
+                pinned: dialog.pinned,
+                archived: true,
+                muted,
+                is_bot,
+                is_contact,
+                is_group,
+                is_broadcast,
+                last_message,
+            });
+        }
+        Ok(result)
     }
 
     /// Folder definitions in the account's tab order. `chatlist`-style folders
@@ -447,6 +615,7 @@ impl TelegramSession {
                 .ok_or_else(|| MtError::Session("dialog without a stable id".into()))?;
             let peer_ref = dialog.peer_ref();
             self.peers.insert(chat_id, peer_ref);
+            self.peer_objects.insert(chat_id, dialog.peer().clone());
             let kind = match dialog.peer() {
                 Peer::User(user) if user.is_self() => RemoteChatKind::SavedMessages,
                 Peer::User(_) => RemoteChatKind::Private,
@@ -606,6 +775,32 @@ impl TelegramSession {
         remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
     }
 
+    /// Uploads a recorded voice message. `duration_secs` comes from the
+    /// recorder and is what the bubble shows before playback metadata loads.
+    pub fn send_voice(
+        &mut self,
+        chat_id: i64,
+        path: &std::path::Path,
+        duration_secs: u32,
+    ) -> Result<RemoteMessage, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let uploaded = self.upload(path)?;
+        let audio = grammers_client::media::InputAudio::new(uploaded)
+            .voice(true)
+            .mime_type("audio/mp4")
+            .duration(std::time::Duration::from_secs(u64::from(
+                duration_secs.max(1),
+            )));
+        let message = self
+            .runtime
+            .block_on(
+                self.client
+                    .send_message(peer, InputMessage::new().media(audio)),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
+    }
+
     fn upload(
         &mut self,
         path: &std::path::Path,
@@ -649,6 +844,39 @@ impl TelegramSession {
             .block_on(self.client.download_media(&media, destination))
             .map_err(|error| MtError::Network(error.to_string()))?;
         file_size(destination)
+    }
+
+    /// Downloads the chat's profile photo (the big variant) to `destination`.
+    /// Returns `false` when the peer has no photo, so the UI keeps its initials
+    /// avatar instead of creating an empty file.
+    pub fn download_chat_avatar(
+        &mut self,
+        chat_id: i64,
+        destination: &std::path::Path,
+    ) -> Result<bool, MtError> {
+        let peer = self
+            .peer_objects
+            .get(&chat_id)
+            .cloned()
+            .ok_or(MtError::UnknownChat(chat_id))?;
+        let photo = self
+            .runtime
+            .block_on(peer.photo(true))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let Some(photo) = photo else {
+            return Ok(false);
+        };
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        self.runtime
+            .block_on(self.client.download_media(&photo, destination))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(true)
     }
 
     /// Downloads the largest thumbnail no wider than `max_width` pixels. Photos
@@ -759,6 +987,16 @@ fn dialog_flags(dialog: &grammers_client::peer::Dialog) -> (bool, bool, bool, bo
         }
         Peer::Group(_) | Peer::Community(_) => (false, false, true, false),
         Peer::Channel(channel) => (false, false, channel.raw.megagroup, channel.raw.broadcast),
+    }
+}
+
+/// Maps an MTProto peer to the Bot API dialog id.
+fn raw_peer_id(peer: &grammers_client::tl::enums::Peer) -> Option<i64> {
+    use grammers_client::tl::enums::Peer as RawPeer;
+    match peer {
+        RawPeer::User(peer) => Some(peer.user_id),
+        RawPeer::Chat(peer) => Some(-peer.chat_id),
+        RawPeer::Channel(peer) => Some(-(1_000_000_000_000 + peer.channel_id)),
     }
 }
 

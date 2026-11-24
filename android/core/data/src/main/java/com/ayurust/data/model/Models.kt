@@ -54,6 +54,10 @@ data class Message(
     val status: MessageStatus,
     val replyTo: Long?,
     val media: MediaRef?,
+    /** Deleted on the server, kept locally by anti-recall. */
+    val deleted: Boolean = false,
+    /** Edited after sending; the bubble shows an "edited" marker. */
+    val edited: Boolean = false,
 )
 
 data class MessagePage(

@@ -393,6 +393,92 @@ impl Store {
         )? > 0)
     }
 
+    /// Anti-recall: keeps the row (and its text) but flags it as removed on the
+    /// server. Returns false when the message was never cached.
+    pub fn mark_message_deleted(&mut self, chat_id: i64, message_id: i64) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "UPDATE messages SET deleted = 1, media_id = NULL, media_kind = NULL,
+                                 media_size = NULL, media_mime = NULL, media_width = NULL,
+                                 media_height = NULL, media_duration = NULL, media_name = NULL
+             WHERE chat_id = ?1 AND id = ?2",
+            params![chat_id, message_id],
+        )? > 0)
+    }
+
+    /// Applies an edited message: keeps the previous text in `message_edits` and
+    /// rewrites the row's mutable fields. Missing rows are inserted so an edit
+    /// received before the original message is not lost.
+    pub fn apply_edit(&mut self, message: &Message) -> StorageResult<bool> {
+        let previous: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT text FROM messages WHERE chat_id = ?1 AND id = ?2",
+                params![message.chat_id, message.id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let edited_at = message.sent_at;
+        match previous {
+            Some(ref text) if text == &message.text => {}
+            Some(text) => {
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO message_edits (chat_id, message_id, text, edited_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![message.chat_id, message.id, text, edited_at],
+                )?;
+            }
+            None => {
+                return self.insert_message(message).map(|_| true);
+            }
+        }
+        let media = message.media.as_ref();
+        Ok(self.conn.execute(
+            "UPDATE messages
+             SET text = ?3, outgoing = ?4, status = ?5, reply_to = ?6,
+                 media_id = ?7, media_kind = ?8, media_size = ?9, media_mime = ?10,
+                 media_width = ?11, media_height = ?12, media_duration = ?13, media_name = ?14,
+                 edited = 1
+             WHERE chat_id = ?1 AND id = ?2",
+            params![
+                message.chat_id,
+                message.id,
+                message.text,
+                message.outgoing as i64,
+                message.status.as_str(),
+                message.reply_to,
+                media.map(|m| m.id.as_str()),
+                media.map(|m| m.kind.as_str()),
+                media.map(|m| m.size_bytes as i64),
+                media.map(|m| m.mime_type.as_str()),
+                media.and_then(|m| m.width).map(i64::from),
+                media.and_then(|m| m.height).map(i64::from),
+                media.and_then(|m| m.duration_secs).map(i64::from),
+                media.and_then(|m| m.file_name.as_deref()),
+            ],
+        )? > 0)
+    }
+
+    /// Previous versions of an edited message, oldest first.
+    pub fn message_edits(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> StorageResult<Vec<(i64, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT edited_at, text FROM message_edits
+             WHERE chat_id = ?1 AND message_id = ?2
+             ORDER BY edited_at ASC",
+        )?;
+        let rows = stmt.query_map(params![chat_id, message_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row?);
+        }
+        Ok(result)
+    }
+
     /// Keyset pagination, newest first. Fetches `limit + 1` rows to decide
     /// whether more local history exists without a second query.
     pub fn load_messages(
@@ -406,7 +492,8 @@ impl Store {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, chat_id, sender_id, sent_at, text, outgoing, status, reply_to,
                     media_id, media_kind, media_size, media_mime,
-                    media_width, media_height, media_duration, media_name
+                    media_width, media_height, media_duration, media_name,
+                    deleted, edited
              FROM messages
              WHERE chat_id = ?1 AND (?2 IS NULL OR id < ?2)
              ORDER BY id DESC
@@ -450,7 +537,7 @@ impl Store {
             "SELECT m.id, m.chat_id, m.sender_id, m.sent_at, m.text, m.outgoing,
                     m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
                     m.media_mime, m.media_width, m.media_height, m.media_duration,
-                    m.media_name, c.title
+                    m.media_name, m.deleted, m.edited, c.title
              FROM messages m
              JOIN chats c ON c.id = m.chat_id
              WHERE m.text <> '' AND m.text LIKE ?1 ESCAPE '!'
@@ -459,7 +546,7 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![pattern, limit], |row| {
             let message = map_message(row)?;
-            let chat_title: String = row.get(16)?;
+            let chat_title: String = row.get(18)?;
             Ok(message.map(|message| MessageSearchHit {
                 chat_title,
                 message,
@@ -618,8 +705,10 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
         "INSERT OR IGNORE INTO messages
             (chat_id, id, sender_id, sent_at, text, outgoing, status, reply_to,
              media_id, media_kind, media_size, media_mime,
-             media_width, media_height, media_duration, media_name)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+             media_width, media_height, media_duration, media_name,
+             deleted, edited)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                 ?17, ?18)",
         params![
             message.chat_id,
             message.id,
@@ -637,6 +726,8 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
             media.and_then(|m| m.height).map(i64::from),
             media.and_then(|m| m.duration_secs).map(i64::from),
             media.and_then(|m| m.file_name.as_deref()),
+            message.deleted as i64,
+            message.edited as i64,
         ],
     )? > 0;
     if inserted {
@@ -729,6 +820,8 @@ fn map_message(row: &Row<'_>) -> rusqlite::Result<Result<Message, StorageError>>
         status,
         reply_to: row.get(7)?,
         media,
+        deleted: row.get::<_, i64>(16)? != 0,
+        edited: row.get::<_, i64>(17)? != 0,
     }))
 }
 
@@ -789,6 +882,8 @@ mod tests {
             status: MessageStatus::Sent,
             reply_to: None,
             media: None,
+            deleted: false,
+            edited: false,
         }
     }
 
@@ -796,7 +891,7 @@ mod tests {
     fn opens_and_migrates() {
         let db = TempDb::path();
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 4);
+        assert_eq!(store.schema_version(), 5);
         assert!(store.quick_check().unwrap());
     }
 
@@ -1009,12 +1104,15 @@ mod tests {
                      ALTER TABLE messages DROP COLUMN media_height;
                      ALTER TABLE messages DROP COLUMN media_duration;
                      ALTER TABLE messages DROP COLUMN media_name;
+                     ALTER TABLE messages DROP COLUMN deleted;
+                     ALTER TABLE messages DROP COLUMN edited;
+                     DROP TABLE IF EXISTS message_edits;
                      PRAGMA user_version = 1;",
                 )
                 .unwrap();
         }
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 4);
+        assert_eq!(store.schema_version(), 5);
         assert!(store.quick_check().unwrap());
         // Backfilled from the existing message, not left at 0.
         let migrated = store.chat(10).unwrap().unwrap();
@@ -1037,7 +1135,7 @@ mod tests {
                 .join()
                 .expect("thread panicked")
                 .expect("open failed");
-            assert_eq!(version, 4);
+            assert_eq!(version, 5);
         }
     }
 
@@ -1128,6 +1226,60 @@ mod tests {
         // Only non-archived chats contribute to the badge.
         assert_eq!(folders[0].unread_count, 5);
         assert_eq!(folders[1].unread_count, 0);
+    }
+
+    #[test]
+    fn anti_recall_keeps_the_text_and_clears_media() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut msg = message(10, 1, "secret plans", 100, false);
+        msg.media = Some(MediaRef {
+            id: "55".into(),
+            kind: MediaKind::Photo,
+            size_bytes: 10,
+            mime_type: "image/jpeg".into(),
+            width: None,
+            height: None,
+            duration_secs: None,
+            file_name: None,
+        });
+        store.insert_message(&msg).unwrap();
+        assert!(store.mark_message_deleted(10, 1).unwrap());
+
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert!(stored.deleted);
+        assert_eq!(stored.text, "secret plans");
+        assert!(
+            stored.media.is_none(),
+            "media metadata is dropped on recall"
+        );
+        // A second recall event for the same id is a no-op but not an error.
+        assert!(store.mark_message_deleted(10, 1).unwrap());
+    }
+
+    #[test]
+    fn edits_keep_the_previous_text() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        store
+            .insert_message(&message(10, 1, "first version", 100, true))
+            .unwrap();
+
+        let mut edited = message(10, 1, "second version", 200, true);
+        edited.edited = true;
+        assert!(store.apply_edit(&edited).unwrap());
+
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(stored.text, "second version");
+        assert!(stored.edited);
+        assert_eq!(
+            store.message_edits(10, 1).unwrap(),
+            vec![(200, "first version".to_string())]
+        );
+
+        // Same text again must not create a duplicate history entry.
+        store.apply_edit(&edited).unwrap();
+        assert_eq!(store.message_edits(10, 1).unwrap().len(), 1);
     }
 
     #[test]

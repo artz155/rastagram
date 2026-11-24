@@ -1,4 +1,4 @@
-﻿# TODO
+# TODO
 
 Only current, actionable work. Completed items are removed rather than archived.
 
@@ -42,10 +42,15 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Local message search across synced history, with chat titles and jump-to-chat.
 - [x] Text replies with reply context in the composer and bubble.
 - [x] Delete a message from the long-press menu (server + local cache).
-- [x] Folders: `messages.getDialogFilters` synced into SQLite, membership resolved per dialog, folder tab strip with unread badges; pinned dialog order comes from `messages.getPinnedDialogs`.
+- [x] Folders: `messages.getDialogFilters` synced into SQLite, membership resolved per dialog, folder chip strip with unread badges; pinned dialog order comes from `messages.getPinnedDialogs`.
+- [x] Archive: folder 1 is fetched through raw `messages.getDialogs` (grammers' iterator only covers folder 0), with titles, unread, mute and last-message previews.
 - [x] Pins rendered as their own section above "All chats".
 - [x] Media pipeline: on-demand JPEG thumbnails for photos/videos/stickers, inline bubbles, full-screen viewer, photo upload, round-video (video note) recording with Media3 square crop and MTProto upload.
-- [ ] Archive sync (`folder_id = 1` dialogs are not fetched yet), reactions, forwarding, per-chat notification settings.
+- [x] Chat-list avatars: profile photos downloaded on demand into the cache, initials shown until (or instead of) a photo.
+- [x] Bottom navigation `Чаты / Настройки / Профиль` with an account screen and logout.
+- [x] Anti-recall: recalled messages stay in the local cache with their text (media metadata cleared), marked by a trash glyph instead of disappearing.
+- [x] Edit history: edited messages keep previous versions in `message_edits`; the bubble shows an "изм." marker.
+- [ ] Reaction, forwarding, message editing UI, swipe-to-reply, in-chat search.
 - [ ] Media cache: disk quota and eviction; downloads currently grow `cacheDir` until Android reclaims it.
 - [ ] Theme parity: chat list and conversation are Telegram-shaped; tablet/landscape layouts and keyboard insets still need work.
 - [ ] Settings sync between devices (optional, versioned).
@@ -62,3 +67,24 @@ Only current, actionable work. Completed items are removed rather than archived.
 
 - [ ] Verify JNA loads `libayu_ffi.so` on a physical arm64 device (not just host JVM).
 - [ ] Decide whether to replace JNA with a JNI UniFFI backend to cut APK size and call overhead.
+
+## P3 - Telegram parity backlog (agreed with the owner)
+
+- [ ] Stories: upload/view, story ring on avatars, profile story list.
+- [ ] Profiles: full user/channel profile, bio, username, shared media, actions.
+- [ ] Calls: audio/video calls and group calls (separate stage; needs a native voice engine).
+- [ ] Multi-account switch, per-account sessions, QR login.
+- [ ] Themes/wallpapers, chat settings (mute, per-chat notifications), language.
+
+## P4 - AyuGram feature parity
+
+- [x] Ghost Mode read receipts, anti-recall, edit history.
+- [ ] Setting to disable anti-recall and to cap the local history it keeps.
+- [ ] Ghost extras: hide typing, hide online while the app is open, story view suppression, "mark read on open" toggle.
+- [ ] Message actions: copy text, forward, multi-select, copy link, save media to gallery.
+- [x] Voice message recording and upload (tap the mic, timer, cancel/send).
+- [ ] Inline voice playback with a seek bar; today a voice note opens through `Download`.
+- [ ] Inline translator (external HTTP API, opt-in), message filters by type.
+- [ ] MTProto proxy support, connection transport selection.
+- [ ] Custom themes/fonts/chat wallpapers, app icon packs.
+- [ ] Chat export (JSON/HTML) and settings backup.

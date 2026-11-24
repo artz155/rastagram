@@ -62,6 +62,8 @@ data class ChatUiState(
     val thumbnails: Map<Long, String> = emptyMap(),
     /** Photo opened in the in-app viewer, `null` when the viewer is closed. */
     val viewer: ViewerMedia? = null,
+    /** Active voice recording; `null` when the mic is idle. */
+    val voice: VoiceRecordingUi? = null,
 )
 
 /**
@@ -78,12 +80,16 @@ class ChatViewModel(
     private val telegram: TelegramRepository,
     private val chatId: Long,
     private val cacheDir: java.io.File,
+    context: android.content.Context,
     private val pageSize: Int = 50,
     private val maxInMemory: Int = 5_000,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
+
+    private val voiceRecorder = VoiceRecorder(context.applicationContext)
+    private var voiceTicker: Job? = null
 
     private var nextBeforeId: Long? = null
     private var loadingOlder = false
@@ -239,6 +245,104 @@ class ChatViewModel(
     /** Clears the pending external open and closes the in-app photo viewer. */
     fun clearDownload() {
         _state.update { it.copy(downloaded = null, viewer = null) }
+    }
+
+    fun startVoiceRecording() {
+        if (voiceRecorder.isRecording) return
+        val file = File(File(cacheDir, "voice-out"), "voice-${System.currentTimeMillis()}.m4a")
+        val started = voiceRecorder.start(file)
+        if (started.isFailure) {
+            _state.update {
+                it.copy(sendError = started.exceptionOrNull()?.message ?: "microphone failed")
+            }
+            return
+        }
+        _state.update { it.copy(voice = VoiceRecordingUi(seconds = 0), sendError = null) }
+        voiceTicker?.cancel()
+        voiceTicker = viewModelScope.launch {
+            while (true) {
+                delay(250)
+                val seconds = voiceRecorder.elapsedSeconds()
+                _state.update { current ->
+                    current.voice?.let { voice ->
+                        current.copy(voice = voice.copy(seconds = seconds))
+                    } ?: current
+                }
+                // Telegram caps voice notes at one hour; stop well before that.
+                if (seconds >= 300) {
+                    sendVoiceRecording()
+                    break
+                }
+            }
+        }
+    }
+
+    fun cancelVoiceRecording() {
+        voiceTicker?.cancel()
+        voiceTicker = null
+        voiceRecorder.cancel()
+        _state.update { it.copy(voice = null) }
+    }
+
+    fun sendVoiceRecording() {
+        val active = _state.value.voice ?: return
+        voiceTicker?.cancel()
+        voiceTicker = null
+        val recorded = voiceRecorder.stop()
+        _state.update { it.copy(voice = null) }
+        if (recorded == null) {
+            _state.update { it.copy(sendError = "recording was too short") }
+            return
+        }
+        val temporaryId = -System.currentTimeMillis()
+        val optimistic = Message(
+            id = temporaryId,
+            chatId = chatId,
+            senderId = null,
+            sentAt = System.currentTimeMillis() / 1000L,
+            text = "",
+            outgoing = true,
+            status = MessageStatus.SENDING,
+            replyTo = _state.value.replyingTo?.id,
+            media = MediaRef(
+                id = "local-$temporaryId",
+                kind = MediaKind.VOICE,
+                sizeBytes = File(recorded.path).length(),
+                mimeType = "audio/mp4",
+                durationSecs = recorded.durationSecs.coerceAtLeast(active.seconds),
+            ),
+        )
+        _state.update { it.copy(messages = listOf(optimistic) + it.messages, sending = true) }
+        viewModelScope.launch {
+            try {
+                telegram.sendVoice(
+                    chatId,
+                    recorded.path,
+                    recorded.durationSecs.coerceAtLeast(1),
+                ).getOrThrow()
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.filterNot { it.id == temporaryId },
+                        sending = false,
+                    )
+                }
+                loadInitial()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.map {
+                            if (it.id == temporaryId) it.copy(status = MessageStatus.FAILED) else it
+                        },
+                        sending = false,
+                        sendError = error.message ?: "voice message was not sent",
+                    )
+                }
+            } finally {
+                File(recorded.path).delete()
+            }
+        }
     }
 
     /**
@@ -570,9 +674,10 @@ class ChatViewModel(
         private val telegram: TelegramRepository,
         private val chatId: Long,
         private val cacheDir: java.io.File,
+        private val context: android.content.Context,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ChatViewModel(repository, telegram, chatId, cacheDir) as T
+            ChatViewModel(repository, telegram, chatId, cacheDir, context) as T
     }
 }

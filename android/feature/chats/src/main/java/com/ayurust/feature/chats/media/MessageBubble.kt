@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
@@ -125,7 +126,15 @@ internal fun MessageBubble(
 private fun TextContent(message: Message) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
         if (message.text.isNotEmpty()) {
-            Text(message.text, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = message.text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (message.deleted) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            )
         }
         Spacer(Modifier.height(2.dp))
         MetaRow(message, Modifier.align(Alignment.End))
@@ -380,6 +389,23 @@ private fun MetaPill(message: Message, modifier: Modifier = Modifier) {
 @Composable
 private fun MetaRow(message: Message, modifier: Modifier = Modifier) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (message.edited) {
+            Text(
+                text = "изм.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(4.dp))
+        }
+        if (message.deleted) {
+            Icon(
+                imageVector = Icons.Filled.Delete,
+                contentDescription = "Удалено у собеседника",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(11.dp),
+            )
+            Spacer(Modifier.width(3.dp))
+        }
         Text(
             text = formatMessageTime(message.sentAt),
             style = MaterialTheme.typography.labelSmall,

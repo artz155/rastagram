@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.AlertDialog
@@ -87,6 +88,9 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     onRecordVideoNote: () -> Unit = {},
     onSendPhoto: (Uri) -> Unit = {},
+    onStartVoice: () -> Unit = {},
+    onCancelVoice: () -> Unit = {},
+    onSendVoice: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
@@ -272,6 +276,10 @@ fun ChatScreen(
                     onSend = onSend,
                     onPhotoPicked = onSendPhoto,
                     onRecordVideoNote = onRecordVideoNote,
+                    voice = state.voice,
+                    onStartVoice = onStartVoice,
+                    onCancelVoice = onCancelVoice,
+                    onSendVoice = onSendVoice,
                 )
             }
         }
@@ -333,9 +341,26 @@ private fun Composer(
     onSend: (String) -> Unit,
     onPhotoPicked: (Uri) -> Unit,
     onRecordVideoNote: () -> Unit,
+    voice: VoiceRecordingUi? = null,
+    onStartVoice: () -> Unit = {},
+    onCancelVoice: () -> Unit = {},
+    onSendVoice: () -> Unit = {},
 ) {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onPhotoPicked(uri)
+    }
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) onStartVoice()
+    }
+    val requestVoice: () -> Unit = {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.RECORD_AUDIO,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) onStartVoice() else permissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
     }
     var attachMenu by remember { mutableStateOf(false) }
 
@@ -369,6 +394,33 @@ private fun Composer(
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
+            if (voice != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onCancelVoice) {
+                        Icon(Icons.Filled.Close, contentDescription = "Cancel recording")
+                    }
+                    Text(
+                        text = formatVoiceTimer(voice.seconds),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "Recording",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    IconButton(onClick = onSendVoice) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send voice message",
+                        )
+                    }
+                }
+            } else {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -413,7 +465,11 @@ private fun Composer(
                 FilledIconButton(
                     onClick = {
                         val body = draft.trim()
-                        if (body.isNotEmpty() && !sending) onSend(body)
+                        if (body.isNotEmpty()) {
+                            if (!sending) onSend(body)
+                        } else {
+                            requestVoice()
+                        }
                     },
                     enabled = !sending,
                     modifier = Modifier.size(48.dp),
@@ -432,8 +488,14 @@ private fun Composer(
                     )
                 }
             }
+            }
         }
     }
+}
+
+private fun formatVoiceTimer(seconds: Int): String {
+    val minutes = seconds / 60
+    return "%d:%02d".format(minutes, seconds % 60)
 }
 
 @Composable

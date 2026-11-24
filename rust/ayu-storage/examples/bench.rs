@@ -43,6 +43,8 @@ fn message(chat_id: i64, id: i64, text: String) -> Message {
         status: MessageStatus::Sent,
         reply_to: None,
         media: None,
+        deleted: false,
+        edited: false,
     }
 }
 

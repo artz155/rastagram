@@ -79,12 +79,15 @@ interface AyuBridge {
     suspend fun telegramSubmitPassword(password: String): TelegramAuthState
     suspend fun telegramLogout(): TelegramAuthState
     suspend fun telegramSyncDialogs(limit: Int = 200): Int
+    suspend fun telegramSyncWarnings(): List<String>
     suspend fun telegramPollUpdates(): Int
     suspend fun telegramMarkRead(chatId: Long): Boolean
     suspend fun telegramFetchHistory(chatId: Long, beforeId: Long? = null, limit: Int = 50): List<Message>
     suspend fun telegramSendText(chatId: Long, text: String, replyTo: Long? = null): Message
     suspend fun telegramDeleteMessage(chatId: Long, messageId: Long)
     suspend fun telegramDownloadMedia(chatId: Long, messageId: Long, path: String): Long
+    suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean
+    suspend fun telegramSendVoice(chatId: Long, path: String, durationSecs: Int): Message
     suspend fun telegramDownloadThumbnail(
         chatId: Long,
         messageId: Long,

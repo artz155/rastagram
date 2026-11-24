@@ -184,6 +184,8 @@ mod tests {
             status: MessageStatus::Read,
             reply_to: None,
             media: None,
+            deleted: false,
+            edited: false,
         }
     }
 
