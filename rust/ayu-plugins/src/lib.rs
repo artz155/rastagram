@@ -23,6 +23,7 @@ pub mod package;
 pub mod permission;
 pub mod python_metadata;
 pub mod registry;
+pub mod signature;
 
 pub use error::{PluginError, PluginResult};
 pub use manifest::{Compatibility, Manifest, PluginDependency, PluginRuntime};

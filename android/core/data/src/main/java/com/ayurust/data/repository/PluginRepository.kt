@@ -60,6 +60,18 @@ class PluginRepository(
         it.pluginRun(id, eventJson)
     }
 
+    suspend fun trustSigner(key: String): Result<Unit> = call {
+        it.trustSigner(key)
+    }
+
+    suspend fun revokeSigner(key: String): Result<Unit> = call {
+        it.revokeSigner(key)
+    }
+
+    suspend fun trustedSigners(): Result<List<String>> = call {
+        it.trustedSigners()
+    }
+
     private suspend fun refreshInternal() {
         provider.bridge?.let { _plugins.value = withContext(dispatcher) { it.plugins() } }
     }

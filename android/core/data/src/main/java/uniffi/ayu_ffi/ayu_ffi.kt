@@ -735,6 +735,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_record_incoming(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_revoke_signer(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_search_messages(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_set_draft(
@@ -774,6 +776,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_sync_dialogs(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_tick(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_trust_signer(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_trusted_signers(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_update_ghost_settings(
     ): Int
@@ -867,6 +873,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_record_incoming(`ptr`: Long,`message`: RustBuffer.ByValue,`incrementUnread`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_ayu_ffi_fn_method_ayucore_revoke_signer(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_search_messages(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_set_draft(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -906,6 +914,10 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_sync_dialogs(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun uniffi_ayu_ffi_fn_method_ayucore_tick(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_trust_signer(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_ayu_ffi_fn_method_ayucore_trusted_signers(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_update_ghost_settings(`ptr`: Long,`patch`: RustBuffer.ByValue,`nowUnixMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1120,6 +1132,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_record_incoming() and 0xFFFF) != 6880) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_revoke_signer() and 0xFFFF) != 56981) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_search_messages() and 0xFFFF) != 24637) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1178,6 +1193,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_tick() and 0xFFFF) != 48559) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_trust_signer() and 0xFFFF) != 41552) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_trusted_signers() and 0xFFFF) != 56451) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_update_ghost_settings() and 0xFFFF) != 13640) {
@@ -1731,6 +1752,8 @@ public interface AyuCoreInterface {
     
     fun `recordIncoming`(`message`: FfiMessage, `incrementUnread`: kotlin.Boolean): kotlin.Boolean
     
+    fun `revokeSigner`(`key`: kotlin.String)
+    
     fun `searchMessages`(`query`: kotlin.String, `limit`: kotlin.UInt): List<FfiMessageSearchHit>
     
     fun `setDraft`(`chatId`: kotlin.Long, `text`: kotlin.String)
@@ -1796,6 +1819,13 @@ public interface AyuCoreInterface {
     fun `telegramSyncDialogs`(`limit`: kotlin.UInt): kotlin.UInt
     
     fun `tick`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
+    
+    fun `trustSigner`(`key`: kotlin.String)
+    
+    /**
+     * Raw signer keys the user has marked trusted.
+     */
+    fun `trustedSigners`(): List<kotlin.String>
     
     /**
      * Persists only the fields present in the patch and updates the policy in
@@ -2382,6 +2412,20 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    @Throws(AyuException::class)override fun `revokeSigner`(`key`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_revoke_signer(
+        it,
+        
+        FfiConverterString.lower(`key`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(AyuException::class)override fun `searchMessages`(`query`: kotlin.String, `limit`: kotlin.UInt): List<FfiMessageSearchHit> {
             return FfiConverterSequenceTypeFfiMessageSearchHit.lift(
     callWithHandle {
@@ -2705,6 +2749,36 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         it,
         
         FfiConverterULong.lower(`nowMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(AyuException::class)override fun `trustSigner`(`key`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_trust_signer(
+        it,
+        
+        FfiConverterString.lower(`key`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Raw signer keys the user has marked trusted.
+     */override fun `trustedSigners`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_trusted_signers(
+        it,
+        _status)
 }
     }
     )
@@ -3356,6 +3430,12 @@ data class FfiPluginInspection (
     , 
     var `signaturePresent`: kotlin.Boolean
     , 
+    var `signatureValid`: kotlin.Boolean
+    , 
+    var `signerKey`: kotlin.String?
+    , 
+    var `signerTrusted`: kotlin.Boolean
+    , 
     var `fileCount`: kotlin.UInt
     , 
     var `totalBytes`: kotlin.ULong
@@ -3385,6 +3465,9 @@ public object FfiConverterTypeFfiPluginInspection: FfiConverterRustBuffer<FfiPlu
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeFfiPluginPermission.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -3400,6 +3483,9 @@ public object FfiConverterTypeFfiPluginInspection: FfiConverterRustBuffer<FfiPlu
             FfiConverterString.allocationSize(value.`runtime`) +
             FfiConverterSequenceTypeFfiPluginPermission.allocationSize(value.`permissions`) +
             FfiConverterBoolean.allocationSize(value.`signaturePresent`) +
+            FfiConverterBoolean.allocationSize(value.`signatureValid`) +
+            FfiConverterOptionalString.allocationSize(value.`signerKey`) +
+            FfiConverterBoolean.allocationSize(value.`signerTrusted`) +
             FfiConverterUInt.allocationSize(value.`fileCount`) +
             FfiConverterULong.allocationSize(value.`totalBytes`) +
             FfiConverterOptionalString.allocationSize(value.`entrySource`)
@@ -3414,6 +3500,9 @@ public object FfiConverterTypeFfiPluginInspection: FfiConverterRustBuffer<FfiPlu
             FfiConverterString.write(value.`runtime`, buf)
             FfiConverterSequenceTypeFfiPluginPermission.write(value.`permissions`, buf)
             FfiConverterBoolean.write(value.`signaturePresent`, buf)
+            FfiConverterBoolean.write(value.`signatureValid`, buf)
+            FfiConverterOptionalString.write(value.`signerKey`, buf)
+            FfiConverterBoolean.write(value.`signerTrusted`, buf)
             FfiConverterUInt.write(value.`fileCount`, buf)
             FfiConverterULong.write(value.`totalBytes`, buf)
             FfiConverterOptionalString.write(value.`entrySource`, buf)

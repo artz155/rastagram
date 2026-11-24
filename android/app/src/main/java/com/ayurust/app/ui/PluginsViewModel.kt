@@ -83,6 +83,21 @@ class PluginsViewModel(private val repository: PluginRepository) : ViewModel() {
             .onFailure(::report)
     }
 
+    fun trustSigner(key: String) = run {
+        repository.trustSigner(key)
+            .onSuccess {
+                val path = _state.value.inspectPath
+                if (path != null) {
+                    repository.inspect(path).onSuccess { inspection ->
+                        _state.update {
+                            it.copy(inspection = inspection, error = null)
+                        }
+                    }
+                }
+            }
+            .onFailure(::report)
+    }
+
     fun clearError() {
         _state.update { it.copy(error = null) }
     }

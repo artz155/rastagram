@@ -69,7 +69,7 @@ pub fn inspect_elyx(bytes: &[u8]) -> PluginResult<Package> {
                 )));
             }
         }
-        if name == "signature" || name == "signature.sig" {
+        if name == "signature" || name == "signature.sig" || name == "signature.json" {
             signature_present = true;
         }
         files.push(name);
@@ -180,12 +180,14 @@ pub fn inspect_elyx(bytes: &[u8]) -> PluginResult<Package> {
     let entry_source = read_entry(&mut archive, &entry_point, MAX_ENTRY_SOURCE)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok());
+    let signature = crate::signature::verify(&mut archive, &files);
     Ok(Package {
         manifest,
         file_count: files.len(),
         files,
         total_uncompressed_bytes: total,
-        signature_present,
+        signature_present: signature_present || signature.is_some(),
+        signature,
         entry_source,
     })
 }

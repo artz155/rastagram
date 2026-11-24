@@ -24,7 +24,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [ ] Python runtime: Chaquopy 16 / CPython 3.11 in a dedicated process; JSON-RPC over a limited channel; kill on timeout; Safe Mode on repeated crashes.
 - [x] Plugin installer UI: inspect `.ayup`/`.py`, show permissions + risk, grant/revoke, uninstall; update keeps grants narrowed.
 - [ ] exteraGram Level 2 adapter: `BasePlugin` lifecycle subset (`on_plugin_load/unload`, settings storage, message hooks) implemented clean-room.
-- [ ] Signature scheme for `.ayup` (Ed25519 + trust store) and clear "unsigned" warnings.
+- [x] Ed25519 package signatures over all archive entries, trust store and installer warnings; external signing CLI still pending.
 - [x] Elyx (`.elyx`/`.eaf`) import: refmap/metainfo YAML or JSON, entry point, requirements and dependencies mapped to a manifest (Level 1).
 
 ## P1 — Performance foundation completion

@@ -120,6 +120,9 @@ class ChatRepositoryTest {
         override suspend fun uninstallPlugin(id: String) = Unit
         override suspend fun pluginRun(id: String, eventJson: String): String =
             error("not used")
+        override suspend fun trustedSigners(): List<String> = emptyList()
+        override suspend fun trustSigner(key: String) = Unit
+        override suspend fun revokeSigner(key: String) = Unit
         override suspend fun draft(chatId: Long): String? = null
         override suspend fun setDraft(chatId: Long, text: String) = Unit
         override suspend fun searchMessages(

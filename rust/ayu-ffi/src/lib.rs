@@ -207,6 +207,9 @@ pub struct FfiPluginInspection {
     pub runtime: String,
     pub permissions: Vec<FfiPluginPermission>,
     pub signature_present: bool,
+    pub signature_valid: bool,
+    pub signer_key: Option<String>,
+    pub signer_trusted: bool,
     pub file_count: u32,
     pub total_bytes: u64,
     pub entry_source: Option<String>,
@@ -1057,7 +1060,15 @@ impl AyuCore {
     /// Inspects a package without installing or executing it. Supports `.ayup`
     /// (ZIP) and legacy single-file `.py`/`.plugin` metadata.
     pub fn plugin_inspect(&self, path: String) -> AyuResult<FfiPluginInspection> {
-        Ok(load_plugin(&path)?.inspection())
+        let package = load_plugin(&path)?;
+        let trusted = {
+            let keys = trusted_keys(&self.lock());
+            package
+                .signature_key
+                .as_ref()
+                .is_some_and(|key| keys.contains(key))
+        };
+        Ok(package.inspection(trusted))
     }
 
     pub fn plugins(&self) -> Vec<FfiPlugin> {
@@ -1145,6 +1156,44 @@ impl AyuCore {
             .get(&id)
             .map(plugin_view)
             .ok_or_else(|| AyuError::InvalidArgument("plugin not found".into()))
+    }
+
+    /// Raw signer keys the user has marked trusted.
+    pub fn trusted_signers(&self) -> Vec<String> {
+        trusted_keys(&self.lock())
+    }
+
+    pub fn trust_signer(&self, key: String) -> AyuResult<()> {
+        let key = key.trim().to_string();
+        if key.len() < 32 || key.len() > 128 {
+            return Err(AyuError::InvalidArgument("invalid signer key".into()));
+        }
+        let mut state = self.lock();
+        let mut keys = trusted_keys(&state);
+        if !keys.contains(&key) {
+            keys.push(key);
+            keys.sort();
+            state.store.set_setting(
+                "plugins.trusted_keys",
+                &serde_json::to_string(&keys)
+                    .map_err(|error| AyuError::InvalidArgument(error.to_string()))?,
+                now_unix_ms(),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn revoke_signer(&self, key: String) -> AyuResult<()> {
+        let mut state = self.lock();
+        let mut keys = trusted_keys(&state);
+        keys.retain(|existing| existing != &key);
+        state.store.set_setting(
+            "plugins.trusted_keys",
+            &serde_json::to_string(&keys)
+                .map_err(|error| AyuError::InvalidArgument(error.to_string()))?,
+            now_unix_ms(),
+        )?;
+        Ok(())
     }
 
     pub fn plugin_uninstall(&self, id: String) -> AyuResult<()> {
@@ -1378,13 +1427,15 @@ impl HostApi for PluginHost {
 struct PluginPackage {
     manifest: Manifest,
     signature_present: bool,
+    signature_key: Option<String>,
+    signature_valid: bool,
     file_count: u32,
     total_bytes: u64,
     entry_source: Option<String>,
 }
 
 impl PluginPackage {
-    fn inspection(&self) -> FfiPluginInspection {
+    fn inspection(&self, signer_trusted: bool) -> FfiPluginInspection {
         FfiPluginInspection {
             id: self.manifest.id.clone(),
             name: self.manifest.name.clone(),
@@ -1394,6 +1445,9 @@ impl PluginPackage {
             runtime: self.manifest.runtime.as_str().to_string(),
             permissions: permission_views(&self.manifest),
             signature_present: self.signature_present,
+            signature_valid: self.signature_valid,
+            signer_key: self.signature_key.clone(),
+            signer_trusted,
             file_count: self.file_count,
             total_bytes: self.total_bytes,
             entry_source: self.entry_source.clone(),
@@ -1425,6 +1479,8 @@ fn load_plugin(path: &str) -> AyuResult<PluginPackage> {
         return Ok(PluginPackage {
             manifest: package.manifest,
             signature_present: package.signature_present,
+            signature_key: package.signature.as_ref().map(|sig| sig.public_key.clone()),
+            signature_valid: package.signature.is_some_and(|sig| sig.valid),
             file_count: package.file_count as u32,
             total_bytes: package.total_uncompressed_bytes,
             entry_source: package.entry_source,
@@ -1442,6 +1498,8 @@ fn load_plugin(path: &str) -> AyuResult<PluginPackage> {
         return Ok(PluginPackage {
             manifest,
             signature_present: false,
+            signature_key: None,
+            signature_valid: false,
             file_count: 1,
             total_bytes: source.len() as u64,
             entry_source: Some(source),
@@ -1451,6 +1509,8 @@ fn load_plugin(path: &str) -> AyuResult<PluginPackage> {
     Ok(PluginPackage {
         manifest: package.manifest,
         signature_present: package.signature_present,
+        signature_key: package.signature.as_ref().map(|sig| sig.public_key.clone()),
+        signature_valid: package.signature.is_some_and(|sig| sig.valid),
         file_count: package.file_count as u32,
         total_bytes: package.total_uncompressed_bytes,
         entry_source: package.entry_source,
@@ -1487,6 +1547,16 @@ fn plugin_view(plugin: &InstalledPlugin) -> FfiPlugin {
         crash_count: plugin.crash_count,
         last_failure: plugin.last_failure.clone(),
     }
+}
+
+fn trusted_keys(state: &CoreState) -> Vec<String> {
+    state
+        .store
+        .get_setting("plugins.trusted_keys")
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
+        .unwrap_or_default()
 }
 
 fn persist_plugins(state: &mut CoreState) -> AyuResult<()> {

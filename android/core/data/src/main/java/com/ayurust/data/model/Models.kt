@@ -170,6 +170,9 @@ data class PluginInspection(
     val runtime: String,
     val permissions: List<PluginPermission>,
     val signaturePresent: Boolean,
+    val signatureValid: Boolean,
+    val signerKey: String?,
+    val signerTrusted: Boolean,
     val fileCount: Int,
     val totalBytes: Long,
 )

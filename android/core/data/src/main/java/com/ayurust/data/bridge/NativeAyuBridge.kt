@@ -314,6 +314,18 @@ class NativeAyuBridge private constructor(
         core.pluginRun(id, eventJson)
     }
 
+    override suspend fun trustedSigners(): List<String> = call {
+        core.trustedSigners()
+    }
+
+    override suspend fun trustSigner(key: String): Unit = call {
+        core.trustSigner(key)
+    }
+
+    override suspend fun revokeSigner(key: String): Unit = call {
+        core.revokeSigner(key)
+    }
+
     override suspend fun draft(chatId: Long): String? = call {
         core.draft(chatId)
     }
@@ -514,6 +526,9 @@ private fun FfiPluginInspection.toDomain(): PluginInspection = PluginInspection(
     runtime = runtime,
     permissions = permissions.map(FfiPluginPermission::toDomain),
     signaturePresent = signaturePresent,
+    signatureValid = signatureValid,
+    signerKey = signerKey,
+    signerTrusted = signerTrusted,
     fileCount = fileCount.toInt(),
     totalBytes = totalBytes.toLong(),
 )

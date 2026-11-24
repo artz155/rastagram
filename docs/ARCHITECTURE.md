@@ -149,7 +149,8 @@ semantics cannot be bypassed by the client.
 * Legacy exteraGram `.py`/`.plugin` metadata is parsed statically (documented
   top-level constants), then converted to a manifest with **zero permissions**.
 * Package inspection enforces entry/size limits, rejects traversal, absolute
-  paths and non-regular files. Signature presence is detected but not trusted.
+  paths and non-regular files. Ed25519 signatures cover every entry; the UI
+reports valid/invalid and whether the signer key is trusted.
 * Untrusted plugins can never receive `account.read`; grants are narrowed on
   update; three crashes disable a plugin; Safe Mode disables all.
 * Plugins never get the MTProto session, auth keys, main DB handle or raw JVM

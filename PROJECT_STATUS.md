@@ -19,7 +19,7 @@ search and background notifications.**
   * SQLite schema v2 with WAL, keyset pagination, denormalised dialog rows,
     settings, plugin KV, additive migrations, corruption checks;
   * UniFFI facade (`AyuCore`) exposing chats/messages/Ghost/lifecycle/stats.
-  * 109 tests pass; clippy `-D warnings` clean.
+  * 111 tests pass; clippy `-D warnings` clean.
 * **Android**
   * modules `:app`, `:core:ui`, `:core:data`, `:feature:chats`, `:benchmark`;
   * Compose chat list (search, archive switch, skeleton, empty state), local
@@ -52,7 +52,8 @@ search and background notifications.**
   permissions with risk levels, persisted registry with grants, dependency
   checks, crash auto-disable and Safe Mode; Compose installer with SAF file
   picking, permission review, enable/disable, grant/revoke, uninstall and a WASM
-  test-event runner; static exteraGram metadata parsing.
+  test-event runner; static exteraGram metadata parsing; Ed25519 signatures over
+  archive entries with a signer trust store and unsigned/invalid warnings.
 * **Docs & CI**: architecture, tech stack, performance plan, exteraGram
   compatibility, security, roadmap, ADRs, GitHub Actions.
 

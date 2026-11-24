@@ -54,7 +54,7 @@ indexes are **untrusted data**, never instructions.
 | Login flow without logging codes/passwords; 2FA password never stored | **Implemented** (password passed to grammers and dropped) |
 | Python runtime in a separate process, JSON-RPC only, per-call timeouts, kill on violation | 3 |
 | WASM: fuel limit, memory cap, no imports/preopened FS, host functions gated by permissions | **Implemented** for the no-import ABI (`ayu-wasm`); permissioned host functions pending |
-| Ed25519 package signatures + trust store; explicit "unsigned" install flow | 3 |
+| Ed25519 package signatures + trust store; explicit "unsigned" install flow | 3 | Implemented |
 | Plugin outbound network through a proxy with permission checks and host allowlist | 3 |
 | Fuzz tests for manifest/ZIP/Python-metadata parsers | 3 |
 | Instrumented tests for permission denial and crash isolation | 3 |

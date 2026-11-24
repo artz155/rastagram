@@ -108,8 +108,9 @@ AyuRust Plugin API.
 * No permission is granted by import; the install dialog must show every
   requested capability with its risk level.
 * `account.read` is never granted to an untrusted package.
-* Signatures are not verified yet; the UI must say "unsigned" and treat all
-  imports as untrusted.
+* Ed25519 signatures are verified over all entries; trust in the signer is a
+  separate explicit user decision. Unsigned/invalid packages are labelled and
+  still require capability grants.
 * Three crashes disable a plugin; Safe Mode disables all plugins.
 * Plugin storage is namespaced (`plugin_kv`); uninstalling clears it.
 

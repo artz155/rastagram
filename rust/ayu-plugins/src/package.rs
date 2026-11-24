@@ -40,6 +40,9 @@ pub struct Package {
     pub file_count: usize,
     pub total_uncompressed_bytes: u64,
     pub signature_present: bool,
+    /// `None` for unsigned packages; present but `valid = false` for broken
+    /// signatures so the installer can warn.
+    pub signature: Option<crate::signature::SignatureInfo>,
     /// Python entry source (only for `runtime = python`), capped at
     /// [`MAX_ENTRY_SOURCE`]. Used for legacy metadata cross-checks.
     pub entry_source: Option<String>,
@@ -112,7 +115,7 @@ pub fn inspect_ayup(bytes: &[u8]) -> PluginResult<Package> {
                 )));
             }
         }
-        if name == "signature" || name == "signature.sig" {
+        if name == "signature" || name == "signature.sig" || name == "signature.json" {
             signature_present = true;
         }
         files.push(name);
@@ -137,11 +140,13 @@ pub fn inspect_ayup(bytes: &[u8]) -> PluginResult<Package> {
             None
         };
 
+    let signature = crate::signature::verify(&mut archive, &files);
     Ok(Package {
         manifest,
         file_count: files.len(),
         total_uncompressed_bytes: total,
-        signature_present,
+        signature_present: signature_present || signature.is_some(),
+        signature,
         entry_source,
         files,
     })

@@ -157,6 +157,7 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
             busy = state.busy,
             onDismiss = viewModel::dismissInspection,
             onInstall = viewModel::install,
+            onTrustSigner = viewModel::trustSigner,
         )
     }
 }
@@ -244,6 +245,7 @@ private fun InstallDialog(
     busy: Boolean,
     onDismiss: () -> Unit,
     onInstall: (approved: Boolean, grants: List<String>) -> Unit,
+    onTrustSigner: (String) -> Unit,
 ) {
     var approved by remember(inspection.id) { mutableStateOf(false) }
     val selected = remember(inspection.id) {
@@ -263,10 +265,31 @@ private fun InstallDialog(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "${inspection.fileCount} files · ${formatByteSize(inspection.totalBytes)} · " +
-                        if (inspection.signaturePresent) "signature present (not verified)" else "unsigned",
+                        when {
+                            inspection.signerKey == null -> "unsigned"
+                            !inspection.signatureValid -> "signature invalid"
+                            inspection.signerTrusted -> "signed (trusted)"
+                            else -> "signed, signer not trusted"
+                        },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (inspection.signerKey != null && !inspection.signatureValid) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
+                if (inspection.signatureValid && !inspection.signerTrusted) {
+                    inspection.signerKey?.let { key ->
+                        Text(
+                            "Signer: ${key.take(16)}…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { onTrustSigner(key) }, enabled = !busy) {
+                            Text("Trust this signer")
+                        }
+                    }
+                }
                 if (inspection.permissions.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Text("Permissions", fontWeight = FontWeight.SemiBold)
