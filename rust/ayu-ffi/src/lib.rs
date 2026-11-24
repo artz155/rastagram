@@ -1131,6 +1131,7 @@ impl AyuCore {
     pub fn plugin_uninstall(&self, id: String) -> AyuResult<()> {
         let mut state = self.lock();
         state.plugins.uninstall(&id)?;
+        state.store.plugin_clear(&id)?;
         persist_plugins(&mut state)
     }
 
