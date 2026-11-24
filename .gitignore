@@ -1,0 +1,28 @@
+# Build outputs
+target/
+**/build/
+.gradle/
+*.apk
+*.aab
+*.so
+*.dll
+*.dylib
+*.pdb
+
+# Local machine configuration
+android/local.properties
+local.properties
+.tools/
+.gradle-home/
+.idea/
+*.iml
+.vscode/
+.cargo/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
+
+# Rust/UniFFI generated intermediate files are committed intentionally:
+# android/core/data/src/main/java/uniffi/ayu_ffi/ayu_ffi.kt

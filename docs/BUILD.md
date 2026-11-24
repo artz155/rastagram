@@ -1,0 +1,131 @@
+# Build and verification
+
+Everything project-specific is kept inside this repository:
+
+```
+AyuRust/
+├── .tools/          JDK 17, Android SDK+NDK, Rust, MinGW, Gradle  (git-ignored)
+├── .gradle-home/    Gradle user home                               (git-ignored)
+├── target/          Cargo target directory                         (git-ignored)
+├── android/         Gradle project
+├── rust/            Cargo workspace
+└── scripts/         env + cross-compilation helpers
+```
+
+The checkout path is ASCII (`C:\AyuRust`) by design: Rust's GNU linker and the
+Android Gradle test worker both mishandle non-ASCII paths on Windows.
+
+## Windows quick start
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command ". .\scripts\env.ps1; cargo test --workspace"
+cmd /c "scripts\env.cmd && cargo test --workspace"
+```
+
+PowerShell blocks dot-sourcing scripts by default. Either allow it for the
+current process (`Set-ExecutionPolicy -Scope Process Bypass`) or use `env.cmd`.
+
+Requirements already provided by `.tools`:
+
+| Tool | Version |
+|---|---|
+| JDK | Temurin 17.0.21.1 |
+| Android SDK | platform 35, build-tools 35.0.0 |
+| NDK | 27.2.12479018 |
+| Rust | stable (rustc 1.100.0), targets `aarch64-linux-android`, `x86_64-linux-android` |
+| Gradle | 8.11.1 (wrapper) |
+
+If `.tools` is missing, install equivalents system-wide and set `ANDROID_HOME`,
+`ANDROID_NDK_HOME`, `JAVA_HOME`, then run Gradle normally.
+
+## Rust
+
+```bash
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+```
+
+Host requirements: a C toolchain for `rusqlite` (`bundled` compiles SQLite) and
+the Rust GNU/MSVC linker matching the installed toolchain. On Windows GNU,
+`.tools/mingw64/bin` must be on `PATH` (handled by the env scripts).
+
+## Android
+
+```bash
+cd android
+
+# Kotlin/JVM tests. The FFI integration test is skipped unless a host library
+# is available at target/debug (see below).
+./gradlew :core:data:testDebugUnitTest
+
+# Debug APK with arm64-v8a + x86_64 Rust core
+./gradlew :app:assembleDebug -Payu.buildRust=true
+```
+
+Without `-Payu.buildRust=true` the APK builds without `libayu_ffi.so`; the app
+then reports `BridgeStatus.Unavailable` and still renders its UI (graceful
+degradation, useful for UI-only work).
+
+`-Payu.buildRust=true` runs `scripts/build-rust-android.ps1` (Windows) or
+`.sh` (Linux), which discovers the NDK via `ANDROID_NDK_HOME` or the newest
+`$ANDROID_HOME/ndk/*`.
+
+### Host FFI integration test
+
+```bash
+cargo build -p ayu-ffi
+# Windows
+set AYU_FFI_DLL_DIR=%CD%\target\debug
+# Linux
+export AYU_FFI_DLL_DIR=$PWD/target/debug
+cd android && ./gradlew :core:data:testDebugUnitTest
+```
+
+The test opens a real SQLite file through the generated UniFFI Kotlin/JNA
+bindings. It is the current proof that the Kotlin↔Rust boundary works without a
+device. Device-side JNA loading still needs a physical/manual test.
+
+### Regenerating bindings
+
+Only after changing the `ayu-ffi` API:
+
+```powershell
+cargo build -p ayu-ffi
+powershell -ExecutionPolicy Bypass -File scripts/generate-uniffi.ps1
+```
+
+The generated file `android/core/data/src/main/java/uniffi/ayu_ffi/ayu_ffi.kt`
+is committed so ordinary Android builds do not need Cargo on the build machine.
+UniFFI 0.32's Kotlin backend uses JNA; keep `jna` in `core:data` and the ProGuard
+rules that preserve `uniffi.**` and `com.sun.jna.**`.
+
+## Benchmarks
+
+```bash
+cd android
+./gradlew :benchmark:assembleBenchmark
+./gradlew :benchmark:connectedBenchmarkAndroidTest
+```
+
+Requires a device/emulator. `StartupBenchmark` is ready; `ChatScrollBenchmark`
+needs locally stored dialogs to be meaningful. No numbers are claimed until a
+run is recorded in [PERFORMANCE_PLAN.md](PERFORMANCE_PLAN.md).
+
+## CI
+
+`.github/workflows/ci.yml` runs:
+
+1. `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace`;
+2. Android SDK/NDK setup, `:core:data:testDebugUnitTest`,
+   `:app:assembleDebug -Payu.buildRust=true`.
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `error calling dlltool` / linker cannot find rlibs | Rust GNU host without MinGW on `PATH`, or non-ASCII checkout path. Use `.tools/mingw64/bin` and an ASCII repo path. |
+| Gradle test worker `ClassNotFoundException` | Non-ASCII `GRADLE_USER_HOME`. Use a project-local/ASCII `GRADLE_USER_HOME`. |
+| `Your project path contains non-ASCII characters` | `android.overridePathCheck=true` is set; prefer moving the checkout to an ASCII path. |
+| `Unable to strip libayu_ffi.so` | Non-fatal; the unstripped library is packaged. |
+| APK launches but core is unavailable | APK built without `-Payu.buildRust=true`. |

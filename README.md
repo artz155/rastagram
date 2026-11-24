@@ -1,0 +1,118 @@
+# AyuRust
+
+A Telegram client for Android built around one rule: **do only necessary work, only when it is necessary**.
+
+AyuRust combines a Kotlin/Jetpack Compose UI with a Rust core that owns persistence,
+paging, lifecycle policy, Ghost Mode decisions and (from Stage 4) MTProto.
+The project targets a fast cold start, no busy background loops, bounded memory,
+and a permissioned plugin system with exteraGram compatibility where the protocol
+and the law allow it.
+
+> **Status: Stage 0–2 complete, Stage 3 (plugin engine) partially complete,
+> Stage 4 (MTProto) not started.** This repository contains a buildable APK and a
+> tested Rust core, not a finished messenger. See [PROJECT_STATUS.md](PROJECT_STATUS.md)
+> for the exact, verified state.
+
+## What works today
+
+| Area | State |
+|---|---|
+| Rust domain core: lifecycle FSM, LRU cache, Ghost policy, update sequencing, paged window | Implemented, unit-tested |
+| SQLite storage: schema migrations, dialogs, keyset message paging, settings, plugin KV | Implemented, unit-tested |
+| UniFFI bridge Kotlin ⇄ Rust | Implemented, **integration-tested on the JVM against the real Rust library** |
+| Compose UI: chat list, conversation history, Ghost Mode + diagnostics | Implemented, builds into an APK |
+| Staged startup (UI first, Rust/DB on IO) + lifecycle/network observers | Implemented |
+| Plugin system: `.ayup` inspection, manifests, permissions, registry, Safe Mode, exteraGram metadata parsing | Implemented, unit-tested |
+| Python/WASM plugin runtimes | **Not implemented** (see roadmap) |
+| MTProto, auth, network sync, real Telegram data | **Not implemented** (Stage 4) |
+| Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |
+
+The UI deliberately shows an empty state instead of fake chats: there is no mock
+data path in production code.
+
+## Build
+
+Prerequisites: JDK 17, Android SDK 35 + NDK r27, Rust stable with
+`aarch64-linux-android` and `x86_64-linux-android` targets, `cargo`, Gradle wrapper.
+
+```bash
+# Rust core
+cargo test --workspace
+
+# Kotlin unit tests (the FFI integration test runs only when pointed at a host build)
+cd android
+./gradlew :core:data:testDebugUnitTest
+
+# Host library + Kotlin bindings regeneration (only after changing the FFI)
+cargo build -p ayu-ffi
+powershell -File scripts/generate-uniffi.ps1     # Windows
+# bash scripts/generate-uniffi.sh                # Linux/macOS (see docs/BUILD.md)
+
+# APK with the Rust core cross-compiled for arm64-v8a + x86_64
+./gradlew :app:assembleDebug -Payu.buildRust=true
+```
+
+For the full toolchain matrix, NDK discovery and CI notes see [docs/BUILD.md](docs/BUILD.md).
+
+## Architecture at a glance
+
+```
+Compose UI (:app, :feature:chats)
+        │  StateFlow, no SQL, no network
+        ▼
+:core:data  repositories, startup coordinator, lifecycle observers
+        │  AyuBridge (suspend, always on Dispatchers.IO)
+        ▼
+UniFFI facade (Rust: ayu-ffi)
+        ├── ayu-storage  SQLite (WAL, keyset pagination, additive migrations)
+        ├── ayu-core     lifecycle, Ghost policy, sync sequencing, caches
+        └── ayu-plugins  manifests, permissions, registry, package inspection
+```
+
+* Stage A shows the UI and whatever local data exists; Stage B opens SQLite off
+  the main thread; Stage C loads the first page. Network sync belongs to Stage 4.
+* No foreground service, no polling loop, no per-message thread.
+* Ghost Mode is a call-site policy machine with independent switches and a
+  bounded audit log — not a background worker.
+* Plugins never receive the MTProto session or the main database handle.
+
+Details and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+[docs/adr](docs/adr), [docs/PERFORMANCE_PLAN.md](docs/PERFORMANCE_PLAN.md).
+
+## Verified in this environment
+
+* `cargo test --workspace`: **83 tests passed** (core 33, storage 11, plugins 35, FFI 4).
+* `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+* `./gradlew :app:assembleDebug`: **BUILD SUCCESSFUL**, APK ≈ 22 MB with two ABIs,
+  contains `lib/arm64-v8a/libayu_ffi.so`, `lib/x86_64/libayu_ffi.so`,
+  `libjnidispatch.so` and Compose UI.
+* JVM tests: 9 passed, including 2 that open a real SQLite database through the
+  generated Kotlin bindings and the Rust core.
+
+Not yet verified: execution on a physical Android device/emulator, Macrobenchmark
+numbers, Python/WASM plugin execution, and any Telegram network operation.
+
+## Known limitations (honest list)
+
+* Telegram integration requires your own `api_id`/`api_hash` from
+  <https://my.telegram.org>; no credentials are shipped.
+* Ghost Mode cannot hide state that Telegram derives server-side: while the app
+  is active the account is online, secret-chat read receipts are protocol-level,
+  and other sessions are unaffected. Suppressing `messages.readHistory` also keeps
+  the dialog unread on the server.
+* exteraGram compatibility targets metadata/import (Level 1) and a documented
+  Python API subset (Level 2). Java reflection/Xposed-style hooks (Level 3) are
+  not promised; they depend on Telegram's internal classes and cannot be emulated
+  safely.
+* Windows builds from a non-ASCII checkout path need
+  `android.overridePathCheck=true` (already set); JVM test workers additionally
+  require an ASCII `GRADLE_USER_HOME` on such machines.
+* Only arm64-v8a and x86_64 are packaged; other ABIs are intentionally excluded
+  until their Rust libraries are built and tested.
+
+## License
+
+GPL-3.0-or-later. exteraGram itself is GPL-2.0; AyuRust is an independent
+clean-room implementation of the documented plugin surface and contains no
+exteraGram source code. Read [docs/EXTERAGRAM_COMPATIBILITY.md](docs/EXTERAGRAM_COMPATIBILITY.md)
+before importing third-party code.
