@@ -845,6 +845,26 @@ class NativeAyuBridge private constructor(
         core.telegramSendPhoto(chatId, path, caption).toDomain()
     }
 
+    override suspend fun telegramMessageReactions(
+        chatId: Long,
+        messageId: Long,
+        limit: Int,
+    ): List<com.ayurust.data.model.ReactionActor> = call {
+        core.telegramMessageReactions(chatId, messageId, limit.toUInt()).map { actor ->
+            com.ayurust.data.model.ReactionActor(
+                userId = actor.userId,
+                name = actor.name,
+                username = actor.username,
+                emoticon = actor.emoticon,
+                date = actor.date,
+            )
+        }
+    }
+
+    override suspend fun telegramMessageIdAt(chatId: Long, unixSeconds: Long): Long? = call {
+        core.telegramMessageIdAt(chatId, unixSeconds)
+    }
+
     override suspend fun telegramSendAlbum(
         chatId: Long,
         paths: List<String>,

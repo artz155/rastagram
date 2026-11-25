@@ -302,6 +302,14 @@ class TelegramRepository(
         it.telegramLeaveChat(chatId)
     }
 
+    /** Who reacted to a message, with the emoji each account left. */
+    suspend fun messageReactions(
+        chatId: Long,
+        messageId: Long,
+    ): Result<List<com.ayurust.data.model.ReactionActor>> = callResult {
+        it.telegramMessageReactions(chatId, messageId)
+    }
+
     /** Removes a member from a group or channel (needs the ban-users right). */
     suspend fun kickParticipant(chatId: Long, userId: Long): Result<Unit> = callResult {
         it.telegramKickParticipant(chatId, userId)

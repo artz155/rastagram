@@ -176,6 +176,9 @@ fun ChatScreen(
     onCancelEdit: () -> Unit = {},
     onForward: (Message, Long) -> Unit = { _, _ -> },
     onReaction: (Message, String) -> Unit = { _, _ -> },
+    onShowReactions: (Message) -> Unit = {},
+    onCloseReactions: () -> Unit = {},
+    onJumpToDate: (Long) -> Unit = {},
     onToggleVoice: (Message) -> Unit = {},
     onCloseVideo: () -> Unit = {},
     onRepeat: (Message) -> Unit = {},
@@ -246,6 +249,7 @@ fun ChatScreen(
     }
     val zone = remember { ZoneId.systemDefault() }
     var actionTarget by remember { mutableStateOf<Message?>(null) }
+    var datePickerOpen by remember { mutableStateOf(false) }
     var forwardTarget by remember { mutableStateOf<Message?>(null) }
     var forwardSelection by remember { mutableStateOf(false) }
     var detailsTarget by remember { mutableStateOf<Message?>(null) }
@@ -430,6 +434,13 @@ fun ChatScreen(
                                             onClick = {
                                                 menuOpen = false
                                                 onOpenScheduled()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Go to date") },
+                                            onClick = {
+                                                menuOpen = false
+                                                datePickerOpen = true
                                             },
                                         )
                                         DropdownMenuItem(
@@ -874,6 +885,14 @@ fun ChatScreen(
                             }
                         }
                     }
+                    if (target.id > 0 && target.reactions.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                onShowReactions(target)
+                                actionTarget = null
+                            },
+                        ) { Text("Reactions") }
+                    }
                     TextButton(
                         onClick = {
                             onReply(target)
@@ -1027,6 +1046,88 @@ fun ChatScreen(
                 }
             },
         )
+    }
+
+    if (state.reactionActors != null || state.reactionActorsLoading ||
+        state.reactionActorsError != null
+    ) {
+        AlertDialog(
+            onDismissRequest = onCloseReactions,
+            title = { Text("Reactions") },
+            text = {
+                when {
+                    state.reactionActorsLoading -> Box(
+                        Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator(Modifier.size(24.dp)) }
+
+                    state.reactionActorsError != null -> Text(
+                        state.reactionActorsError,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+
+                    else -> Column(
+                        Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        state.reactionActors.orEmpty().forEach { actor ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        actor.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val username = actor.username
+                                    if (!username.isNullOrBlank()) {
+                                        Text(
+                                            "@$username",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    actor.emoticon,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onCloseReactions) { Text("Close") }
+            },
+        )
+    }
+
+    if (datePickerOpen) {
+        val pickerState = androidx.compose.material3.rememberDatePickerState()
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { datePickerOpen = false },
+            confirmButton = {
+                TextButton(
+                    enabled = pickerState.selectedDateMillis != null,
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            onJumpToDate(millis / 1000L)
+                        }
+                        datePickerOpen = false
+                    },
+                ) { Text("Go") }
+            },
+            dismissButton = {
+                TextButton(onClick = { datePickerOpen = false }) { Text("Cancel") }
+            },
+        ) {
+            androidx.compose.material3.DatePicker(state = pickerState)
+        }
     }
 
     state.editHistoryMessageId?.let { _ ->        AlertDialog(

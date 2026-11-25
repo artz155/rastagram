@@ -634,6 +634,24 @@ impl Store {
         )?)
     }
 
+    /// Id of the newest cached message sent at or before [unix_seconds].
+    pub fn message_id_at_or_before(
+        &self,
+        chat_id: i64,
+        unix_seconds: i64,
+    ) -> StorageResult<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM messages
+                 WHERE chat_id = ?1 AND sent_at <= ?2
+                 ORDER BY sent_at DESC, id DESC LIMIT 1",
+                params![chat_id, unix_seconds],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     // ------------------------------------------------------------- settings
 
     pub fn get_setting(&self, key: &str) -> StorageResult<Option<String>> {

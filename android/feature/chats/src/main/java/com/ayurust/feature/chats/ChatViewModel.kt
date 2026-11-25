@@ -131,7 +131,10 @@ data class ChatUiState(
     val scheduledError: String? = null,
     /** Server translations keyed by message id. */
     val translations: Map<Long, String> = emptyMap(),
-    /** Voice-message transcriptions by message id. */
+    /** Accounts behind a message's reactions; `null` when the dialog is closed. */
+    val reactionActors: List<com.ayurust.data.model.ReactionActor>? = null,
+    val reactionActorsLoading: Boolean = false,
+    val reactionActorsError: String? = null,    /** Voice-message transcriptions by message id. */
     val transcriptions: Map<Long, String> = emptyMap(),
     /** In-chat search panel. */
     val searchOpen: Boolean = false,
@@ -460,6 +463,59 @@ class ChatViewModel(
      * server aggregate when the request completes; a failure restores the
      * previous row.
      */
+    /** Loads the accounts behind a message's reaction chips. */
+    fun showReactions(message: Message) {
+        if (message.id <= 0) return
+        _state.update {
+            it.copy(reactionActors = null, reactionActorsLoading = true, reactionActorsError = null)
+        }
+        viewModelScope.launch {
+            telegram.messageReactions(chatId, message.id)
+                .onSuccess { actors ->
+                    _state.update {
+                        it.copy(reactionActors = actors, reactionActorsLoading = false)
+                    }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            reactionActorsLoading = false,
+                            reactionActorsError = error.message ?: "reactions are unavailable",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun closeReactions() {
+        _state.update {
+            it.copy(
+                reactionActors = null,
+                reactionActorsError = null,
+                reactionActorsLoading = false,
+            )
+        }
+    }
+
+    /** Jumps to the newest cached message sent at or before [unixSeconds]. */
+    fun jumpToDate(unixSeconds: Long) {
+        if (unixSeconds <= 0L) return
+        viewModelScope.launch {
+            val id = repository.messageIdAt(chatId, unixSeconds)
+            if (id == null) {
+                _state.update { it.copy(searchError = "No cached messages around that date") }
+                return@launch
+            }
+            val target = _state.value.messages.firstOrNull { it.id == id }
+                ?: telegram.fetchMessage(chatId, id).getOrNull()
+            if (target == null) {
+                _state.update { it.copy(searchError = "Message is not available") }
+                return@launch
+            }
+            jumpToMessage(target)
+        }
+    }
+
     fun react(message: Message, emoticon: String) {
         if (message.id <= 0) return
         val previous = message.reactions

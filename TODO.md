@@ -93,14 +93,14 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Settings backup and restore.
 - [ ] Download list (active and finished files).
 - [ ] Auto-download rules (photos/videos/files per network).
-- [ ] Jump to date in a chat.
+- [x] Jump to date in a chat.
 - [x] In-app camera capture (system camera → composer).
 - [x] Emoji panel with categories (recents still pending).
 - [ ] Sticker set browsing.
 - [ ] Voice waveform from the server.
-- [ ] Reaction details (who reacted).
+- [x] Reaction details (who reacted).
 - [ ] Channel statistics.
-- [ ] Notification sound/vibration per chat.
+- [x] Notification sound/vibration per chat.
 - [ ] Archived-chat settings (archive on mute).
 
 ## P3 - Telegram parity backlog (agreed with the owner)

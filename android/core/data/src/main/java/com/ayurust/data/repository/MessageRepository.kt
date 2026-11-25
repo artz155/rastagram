@@ -27,6 +27,12 @@ class MessageRepository(
         return withContext(dispatcher) { bridge.messageCount(chatId) }
     }
 
+    /** Id of the newest cached message at or before [unixSeconds]. */
+    suspend fun messageIdAt(chatId: Long, unixSeconds: Long): Long? {
+        val bridge = provider.bridge ?: return null
+        return withContext(dispatcher) { bridge.telegramMessageIdAt(chatId, unixSeconds) }
+    }
+
     suspend fun draft(chatId: Long): String? {
         val bridge = provider.bridge ?: return null
         return withContext(dispatcher) { bridge.draft(chatId) }

@@ -191,8 +191,13 @@ interface AyuBridge {
         messageId: Long,
         emoticon: String?,
     ): Message
-    suspend fun telegramForwardMessages(
-        fromChatId: Long,
+    suspend fun telegramMessageReactions(
+        chatId: Long,
+        messageId: Long,
+        limit: Int = 100,
+    ): List<com.ayurust.data.model.ReactionActor>
+    suspend fun telegramMessageIdAt(chatId: Long, unixSeconds: Long): Long?
+    suspend fun telegramForwardMessages(        fromChatId: Long,
         toChatId: Long,
         messageIds: List<Long>,
     ): Int

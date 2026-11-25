@@ -47,6 +47,7 @@ class AppContainer(context: Context) {
     val language = LanguageStore(appContext)
     val updates = com.ayurust.app.update.UpdateChecker(appContext)
     val notifications = NotificationSettings(appContext)
+    val chatNotifications = ChatNotificationPrefs(appContext)
     val telegramRepository = TelegramRepository(
         provider = bridgeProvider,
         sessionFile = File(appContext.filesDir, "telegram.session"),

@@ -221,6 +221,13 @@ class UpdateService : Service() {
         if (showPreview) {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(preview))
         }
+        val chatPrefs = container.chatNotifications
+        if (!chatPrefs.sound(chat.id)) {
+            builder.setSilent(true)
+        }
+        if (!chatPrefs.vibration(chat.id)) {
+            builder.setVibrate(longArrayOf(0L))
+        }
         manager.notify(chat.id.hashCode(), builder.build())
     }
 

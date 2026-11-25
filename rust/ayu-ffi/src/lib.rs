@@ -181,6 +181,15 @@ pub struct FfiStoryViewer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiReactionActor {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub emoticon: String,
+    pub date: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPluginScript {
     /// Absolute path of the extracted plugin directory or script.
     pub path: String,
@@ -2404,6 +2413,42 @@ impl AyuCore {
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
         session.delete_contact(chat_id)?;
         Ok(())
+    }
+
+    /// Who reacted to a message, with the emoji each account left.
+    pub fn telegram_message_reactions(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        limit: u32,
+    ) -> AyuResult<Vec<FfiReactionActor>> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session
+            .message_reactions(chat_id, message_id, limit)?
+            .into_iter()
+            .map(|actor| FfiReactionActor {
+                user_id: actor.user_id,
+                name: actor.name,
+                username: actor.username,
+                emoticon: actor.emoticon,
+                date: actor.date,
+            })
+            .collect())
+    }
+
+    /// Id of the newest cached message sent at or before [unix_seconds].
+    pub fn telegram_message_id_at(
+        &self,
+        chat_id: i64,
+        unix_seconds: i64,
+    ) -> AyuResult<Option<i64>> {
+        Ok(self
+            .lock()
+            .store
+            .message_id_at_or_before(chat_id, unix_seconds)?)
     }
 
     /// Loads one message by id, including media metadata and markup.

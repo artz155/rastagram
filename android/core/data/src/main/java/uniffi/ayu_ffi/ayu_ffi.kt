@@ -825,6 +825,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_mark_read(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_message_id_at(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_message_reactions(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_open(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_participants(
@@ -1125,6 +1129,10 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_mark_read(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_message_id_at(`ptr`: Long,`chatId`: Long,`unixSeconds`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_message_reactions(`ptr`: Long,`chatId`: Long,`messageId`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_open(`ptr`: Long,`sessionPath`: RustBuffer.ByValue,`apiId`: Int,`apiHash`: RustBuffer.ByValue,`sessionKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_participants(`ptr`: Long,`chatId`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -1589,6 +1597,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_mark_read() and 0xFFFF) != 14314) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_message_id_at() and 0xFFFF) != 6679) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_message_reactions() and 0xFFFF) != 59735) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_open() and 0xFFFF) != 42874) {
@@ -2530,6 +2544,16 @@ public interface AyuCoreInterface {
      * receipts. Local rows are still marked read by the caller.
      */
     fun `telegramMarkRead`(`chatId`: kotlin.Long): kotlin.Boolean
+    
+    /**
+     * Id of the newest cached message sent at or before [unix_seconds].
+     */
+    fun `telegramMessageIdAt`(`chatId`: kotlin.Long, `unixSeconds`: kotlin.Long): kotlin.Long?
+    
+    /**
+     * Who reacted to a message, with the emoji each account left.
+     */
+    fun `telegramMessageReactions`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `limit`: kotlin.UInt): List<FfiReactionActor>
     
     /**
      * Opens the MTProto session file without touching the network. The first
@@ -4188,6 +4212,45 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         it,
         
         FfiConverterLong.lower(`chatId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Id of the newest cached message sent at or before [unix_seconds].
+     */
+    @Throws(AyuException::class)override fun `telegramMessageIdAt`(`chatId`: kotlin.Long, `unixSeconds`: kotlin.Long): kotlin.Long? {
+            return FfiConverterOptionalLong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_message_id_at(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`unixSeconds`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Who reacted to a message, with the emoji each account left.
+     */
+    @Throws(AyuException::class)override fun `telegramMessageReactions`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `limit`: kotlin.UInt): List<FfiReactionActor> {
+            return FfiConverterSequenceTypeFfiReactionActor.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_message_reactions(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`messageId`),
+        FfiConverterUInt.lower(`limit`),_status)
 }
     }
     )
@@ -6905,6 +6968,59 @@ public object FfiConverterTypeFfiReaction: FfiConverterRustBuffer<FfiReaction> {
 
 
 
+data class FfiReactionActor (
+    var `userId`: kotlin.Long
+    , 
+    var `name`: kotlin.String
+    , 
+    var `username`: kotlin.String?
+    , 
+    var `emoticon`: kotlin.String
+    , 
+    var `date`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiReactionActor: FfiConverterRustBuffer<FfiReactionActor> {
+    override fun read(buf: ByteBuffer): FfiReactionActor {
+        return FfiReactionActor(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiReactionActor) = (
+            FfiConverterLong.allocationSize(value.`userId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`username`) +
+            FfiConverterString.allocationSize(value.`emoticon`) +
+            FfiConverterLong.allocationSize(value.`date`)
+    )
+
+    override fun write(value: FfiReactionActor, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`userId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`username`, buf)
+            FfiConverterString.write(value.`emoticon`, buf)
+            FfiConverterLong.write(value.`date`, buf)
+    }
+}
+
+
+
 data class FfiReplyButton (
     var `text`: kotlin.String
     , 
@@ -9469,6 +9585,34 @@ public object FfiConverterSequenceTypeFfiReaction: FfiConverterRustBuffer<List<F
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiReaction.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiReactionActor: FfiConverterRustBuffer<List<FfiReactionActor>> {
+    override fun read(buf: ByteBuffer): List<FfiReactionActor> {
+        val len = buf.getInt()
+        return List<FfiReactionActor>(len) {
+            FfiConverterTypeFfiReactionActor.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiReactionActor>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiReactionActor.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiReactionActor>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiReactionActor.write(it, buf)
         }
     }
 }

@@ -296,8 +296,16 @@ data class StoryPeer(
     val hasUnread: Boolean get() = stories.any { !it.viewed }
 }
 
-/** One viewer of a story, with the reaction they left (if any). */
-data class StoryViewer(
+/** An account that reacted to a message, with the emoji it left. */
+data class ReactionActor(
+    val userId: Long,
+    val name: String,
+    val username: String?,
+    val emoticon: String,
+    val date: Long,
+)
+
+/** One viewer of a story, with the reaction they left (if any). */data class StoryViewer(
     val userId: Long,
     val name: String,
     val username: String?,

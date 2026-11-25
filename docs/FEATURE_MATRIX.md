@@ -44,8 +44,8 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Multi-select with bulk forward/delete, select all | ✅ |
 | Scheduled send + list/cancel | ✅ |
 | Pin/unpin message and pinned bar | ✅ |
-| Reactions, chosen state | ✅ |
-| In-chat search with jump to message | ✅ |
+| Reactions, chosen state, list of who reacted | ✅ |
+| In-chat search with jump to message, jump to date | ✅ |
 | Global server search merged with local | ✅ |
 | Read receipts with Ghost Mode | ✅ |
 | Typing indicators (sending) | 🟡 (receiving not surfaced) |
@@ -103,7 +103,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Text size setting (4 steps) | ✅ |
 | Custom themes, fonts, icon packs | ❌ (accent colour + wallpaper are built in) |
 | Notifications with per-chat alerts, quick reply, muted skip | ✅ |
-| Notification settings (master, preview, screen-off only) | ✅ |
+| Notification settings (master, preview, screen-off only, per-chat sound/vibration) | ✅ |
 | Localisation | EN + RU (241 keys; chats, stories, settings, profiles, plugins, group/channel creation) |
 | Settings backup and restore (local JSON) | ✅ |
 

@@ -116,6 +116,12 @@ fun ChatInfoScreen(
     var titleBusy by remember { mutableStateOf(false) }
     var showSlowMode by remember { mutableStateOf(false) }
     var slowModeBusy by remember { mutableStateOf(false) }
+    var soundOn by remember(chatId) {
+        mutableStateOf(container.chatNotifications.sound(chatId))
+    }
+    var vibrationOn by remember(chatId) {
+        mutableStateOf(container.chatNotifications.vibration(chatId))
+    }
     var ttlSeconds by remember(chatId) { mutableStateOf(0L) }
     var showTtl by remember(chatId) { mutableStateOf(false) }
     var ttlBusy by remember(chatId) { mutableStateOf(false) }
@@ -378,6 +384,27 @@ fun ChatInfoScreen(
                     },
                 )
                 TelegramSettingsRow(
+                    icon = Icons.Filled.Notifications,
+                    title = strings.chatSound,
+                    subtitle = if (soundOn) strings.stateOn else strings.stateOff,
+                    divider = true,
+                    onClick = {
+                        soundOn = !soundOn
+                        container.chatNotifications.setSound(chatId, soundOn)
+                    },
+                )
+                TelegramSettingsRow(
+                    icon = Icons.Filled.Notifications,
+                    title = strings.chatVibration,
+                    subtitle = if (vibrationOn) strings.stateOn else strings.stateOff,
+                    divider = true,
+                    tone = TelegramTileTone.Green,
+                    onClick = {
+                        vibrationOn = !vibrationOn
+                        container.chatNotifications.setVibration(chatId, vibrationOn)
+                    },
+                )
+                TelegramSettingsRow(
                     icon = Icons.Filled.DeleteSweep,
                     title = strings.clearHistory,
                     subtitle = strings.clearHistoryHint,
@@ -400,8 +427,7 @@ fun ChatInfoScreen(
                     subtitle = strings.exportChatDescription,
                     divider = false,
                     enabled = !exportBusy,
-                    onClick = {
-                        actionError = false
+                    onClick = {                        actionError = false
                         scope.launch {
                             exportBusy = true
                             val file = runCatching {

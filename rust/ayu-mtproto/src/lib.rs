@@ -382,6 +382,16 @@ pub struct RemoteParticipant {
     pub admin: bool,
 }
 
+/// One participant who reacted to a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteReactionActor {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub emoticon: String,
+    pub date: i64,
+}
+
 /// A peer resolved from a public username.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedChat {
@@ -1591,6 +1601,56 @@ impl TelegramSession {
     }
 
     /// Re-reads one message from the server (after a reaction or edit).
+    /// Who reacted to a message, with the emoji each account left.
+    pub fn message_reactions(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        limit: u32,
+    ) -> Result<Vec<RemoteReactionActor>, MtError> {
+        use grammers_client::tl;
+
+        let peer = self.peer_ref(chat_id)?;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::GetMessageReactionsList {
+                        peer: peer.into(),
+                        id: message_id.clamp(1, i32::MAX as i64) as i32,
+                        reaction: None,
+                        offset: None,
+                        limit: limit.clamp(1, 100) as i32,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::messages::MessageReactionsList::List(list) = response;
+        let users = participant_users(list.users);
+        Ok(list
+            .reactions
+            .into_iter()
+            .map(|entry| match entry {
+                tl::enums::MessagePeerReaction::Reaction(reaction) => reaction,
+            })
+            .filter_map(|reaction| {
+                let tl::enums::Peer::User(peer_user) = reaction.peer_id else {
+                    return None;
+                };
+                let tl::enums::Reaction::Emoji(emoji) = reaction.reaction else {
+                    return None;
+                };
+                let participant = remote_participant(users.get(&peer_user.user_id)?);
+                Some(RemoteReactionActor {
+                    user_id: peer_user.user_id,
+                    name: participant.name,
+                    username: participant.username,
+                    emoticon: emoji.emoticon,
+                    date: i64::from(reaction.date),
+                })
+            })
+            .collect())
+    }
+
     pub fn fetch_message(
         &mut self,
         chat_id: i64,
@@ -2691,27 +2751,23 @@ impl TelegramSession {
         match peer.id.kind() {
             PeerKind::Channel => self
                 .runtime
-                .block_on(
-                    self.client
-                        .invoke(&tl::functions::channels::EditTitle {
-                            channel: input_channel(peer, raw_id),
-                            title: title.to_string(),
-                        }),
-                )
+                .block_on(self.client.invoke(&tl::functions::channels::EditTitle {
+                    channel: input_channel(peer, raw_id),
+                    title: title.to_string(),
+                }))
                 .map(drop)
                 .map_err(|error| MtError::Network(error.to_string())),
             PeerKind::Chat => self
                 .runtime
-                .block_on(
-                    self.client
-                        .invoke(&tl::functions::messages::EditChatTitle {
-                            chat_id: raw_id,
-                            title: title.to_string(),
-                        }),
-                )
+                .block_on(self.client.invoke(&tl::functions::messages::EditChatTitle {
+                    chat_id: raw_id,
+                    title: title.to_string(),
+                }))
                 .map(drop)
                 .map_err(|error| MtError::Network(error.to_string())),
-            PeerKind::User => Err(MtError::Config("only groups and channels have titles".into())),
+            PeerKind::User => Err(MtError::Config(
+                "only groups and channels have titles".into(),
+            )),
         }
     }
 
