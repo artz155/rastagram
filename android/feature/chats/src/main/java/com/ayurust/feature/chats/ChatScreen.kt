@@ -65,6 +65,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -182,6 +183,7 @@ fun ChatScreen(
     onToggleSelected: (Message) -> Unit = {},
     onDeleteSelected: () -> Unit = {},
     onForwardSelected: (Long) -> Unit = {},
+    onSelectAll: () -> Unit = {},
     selectedText: () -> String = { "" },
     onRevealFiltered: (Message) -> Unit = {},
     pinned: Message? = null,
@@ -376,6 +378,9 @@ fun ChatScreen(
                         },
                         actions = {
                             if (selecting) {
+                                IconButton(onClick = onSelectAll) {
+                                    Icon(Icons.Filled.SelectAll, contentDescription = "Select all")
+                                }
                                 IconButton(onClick = { forwardSelection = true }) {
                                     Icon(Icons.AutoMirrored.Filled.Forward, contentDescription = "Forward")
                                 }
@@ -890,6 +895,30 @@ fun ChatScreen(
                             },
                         ) { Text("Repeat") }
                     }
+                    run {
+                        val shareBody = target.text.ifBlank {
+                            if (target.id > 0) messageLink(target.chatId, target.id) else ""
+                        }
+                        if (shareBody.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    val send = android.content.Intent(
+                                        android.content.Intent.ACTION_SEND,
+                                    ).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_TEXT, shareBody)
+                                    }
+                                    context.startActivity(
+                                        android.content.Intent.createChooser(
+                                            send,
+                                            "Share message",
+                                        ),
+                                    )
+                                    actionTarget = null
+                                },
+                            ) { Text("Share") }
+                        }
+                    }
                     if (target.media?.kind == MediaKind.VOICE && target.id > 0) {
                         TextButton(
                             onClick = {
@@ -898,17 +927,19 @@ fun ChatScreen(
                             },
                         ) { Text("Transcribe") }
                     }
-                    if (target.media?.kind == MediaKind.PHOTO ||
-                        target.media?.kind == MediaKind.VIDEO ||
-                        target.media?.kind == MediaKind.VIDEO_NOTE ||
-                        target.media?.kind == MediaKind.ANIMATION
-                    ) {
+                    if (target.media != null) {
+                        val saveLabel = when (target.media?.kind) {
+                            MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.VIDEO_NOTE,
+                            MediaKind.ANIMATION,
+                            -> "Save to gallery"
+                            else -> "Save to downloads"
+                        }
                         TextButton(
                             onClick = {
                                 onSaveToGallery(target)
                                 actionTarget = null
                             },
-                        ) { Text("Save to gallery") }
+                        ) { Text(saveLabel) }
                     }
                     if (target.outgoing && !target.deleted && target.media == null) {
                         TextButton(

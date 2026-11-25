@@ -120,6 +120,11 @@ fun SettingsScreen(
     var filtersText by remember { mutableStateOf("") }
     var mediaBytes by remember { mutableStateOf(0L) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
+    var cacheDialogOpen by remember { mutableStateOf(false) }
+    val mediaCacheSettings = remember {
+        com.ayurust.data.cache.MediaCacheSettings(container.appContext)
+    }
+    var cacheQuotaMb by remember { mutableStateOf(mediaCacheSettings.quotaMb) }
     var textSizeOpen by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
     var sessions by remember { mutableStateOf<List<com.ayurust.data.model.Session>>(emptyList()) }
@@ -520,20 +525,18 @@ fun SettingsScreen(
                 )
             }
             item(key = "media-cache") {
+                val quotaBytes = com.ayurust.data.cache.MediaCache.quotaBytes(cacheQuotaMb)
+                val quotaLabel = if (quotaBytes <= 0L) {
+                    strings.mediaCacheUnlimited
+                } else {
+                    "${strings.mediaCacheLimit}: ${formatByteSize(quotaBytes)}"
+                }
                 SettingAction(
                     icon = Icons.Filled.Storage,
                     tone = TelegramTileTone.Green,
                     title = "${strings.mediaCache} · ${formatByteSize(mediaBytes)}",
-                    description = cacheNotice ?: strings.mediaCacheDescription,
-                    onClick = {
-                        scope.launch {
-                            val freed = runCatching { container.cacheRepository.clearMedia() }
-                                .getOrDefault(0L)
-                            mediaBytes = runCatching { container.cacheRepository.mediaBytes() }
-                                .getOrDefault(0L)
-                            cacheNotice = strings.cacheCleared.format(formatByteSize(freed))
-                        }
-                    },
+                    description = cacheNotice ?: quotaLabel,
+                    onClick = { cacheDialogOpen = true },
                 )
             }
 
@@ -1104,6 +1107,104 @@ fun SettingsScreen(
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = { textSizeOpen = false }) {
                     Text("Close")
+                }
+            },
+        )
+    }
+    if (cacheDialogOpen) {
+        val stringsValue = strings
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { cacheDialogOpen = false },
+            title = { Text(stringsValue.mediaCache) },
+            text = {
+                Column {
+                    Text(
+                        stringsValue.mediaCacheUsage.format(
+                            formatByteSize(mediaBytes),
+                            if (cacheQuotaMb <= 0L) {
+                                stringsValue.mediaCacheUnlimited
+                            } else {
+                                formatByteSize(
+                                    com.ayurust.data.cache.MediaCache.quotaBytes(cacheQuotaMb),
+                                )
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    com.ayurust.data.cache.MediaCache.QUOTA_OPTIONS_MB.forEach { option ->
+                        val selected = cacheQuotaMb == option
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        cacheQuotaMb = option
+                                        mediaCacheSettings.quotaMb = option
+                                        scope.launch {
+                                            val quota = com.ayurust.data.cache.MediaCache
+                                                .quotaBytes(option)
+                                            if (quota > 0L) {
+                                                kotlinx.coroutines.withContext(
+                                                    kotlinx.coroutines.Dispatchers.IO,
+                                                ) {
+                                                    runCatching {
+                                                        com.ayurust.data.cache.MediaCache.evict(
+                                                            java.io.File(
+                                                                container.appContext.cacheDir,
+                                                                "media",
+                                                            ),
+                                                            quota,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            mediaBytes = runCatching {
+                                                container.cacheRepository.mediaBytes()
+                                            }.getOrDefault(0L)
+                                        }
+                                        cacheDialogOpen = false
+                                    },
+                                )
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                if (option <= 0L) {
+                                    stringsValue.mediaCacheUnlimited
+                                } else {
+                                    formatByteSize(
+                                        com.ayurust.data.cache.MediaCache.quotaBytes(option),
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                val freed = runCatching { container.cacheRepository.clearMedia() }
+                                    .getOrDefault(0L)
+                                mediaBytes = runCatching { container.cacheRepository.mediaBytes() }
+                                    .getOrDefault(0L)
+                                cacheNotice = stringsValue.cacheCleared.format(
+                                    formatByteSize(freed),
+                                )
+                            }
+                        },
+                    ) { Text(stringsValue.clear) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { cacheDialogOpen = false }) {
+                    Text(stringsValue.cancel)
                 }
             },
         )

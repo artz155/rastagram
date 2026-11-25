@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.ayurust.data.cache.MediaCache
+import com.ayurust.data.cache.MediaCacheSettings
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.InlineButton
@@ -174,6 +176,7 @@ class ChatViewModel(
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
     private val voiceRecorder = VoiceRecorder(context.applicationContext)
+    private val mediaCache = MediaCacheSettings(context.applicationContext)
     private var voiceTicker: Job? = null
     private var voicePlayer: android.media.MediaPlayer? = null
     private var voiceProgressJob: Job? = null
@@ -589,6 +592,7 @@ class ChatViewModel(
                         error = null,
                     )
                 }
+                trimMediaCache()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -812,8 +816,18 @@ class ChatViewModel(
         }
         if (file != null) {
             _state.update { it.copy(mediaFiles = it.mediaFiles + (message.id to file.absolutePath)) }
+            trimMediaCache()
         }
         return file
+    }
+
+    /** Keeps the media cache inside the configured disk quota. */
+    private fun trimMediaCache() {
+        val quota = mediaCache.quotaBytes
+        if (quota <= 0L) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { MediaCache.evict(cacheDir, quota) }
+        }
     }
 
     private fun openVideoViewer(message: Message) {
@@ -963,6 +977,14 @@ class ChatViewModel(
         }
     }
 
+    /** Adds every loaded message with a server id to the current selection. */
+    fun selectAll() {
+        _state.update { current ->
+            val ids = current.messages.filter { it.id > 0 }.map { it.id }.toSet()
+            current.copy(selectedIds = current.selectedIds + ids)
+        }
+    }
+
     fun clearSelection() {
         _state.update { it.copy(selectedIds = emptySet()) }
     }
@@ -1074,20 +1096,29 @@ class ChatViewModel(
                 val isVideo = media.kind == MediaKind.VIDEO ||
                     media.kind == MediaKind.VIDEO_NOTE ||
                     media.kind == MediaKind.ANIMATION
-                val collection = if (isVideo) {
-                    android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                } else {
-                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val isVisual = isVideo || media.kind == MediaKind.PHOTO
+                val collection = when {
+                    isVideo -> android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    isVisual -> android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    else -> android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
                 }
                 val mime = media.mimeType.ifBlank {
-                    if (isVideo) "video/mp4" else "image/jpeg"
+                    when {
+                        isVideo -> "video/mp4"
+                        isVisual -> "image/jpeg"
+                        else -> "application/octet-stream"
+                    }
                 }
                 val values = android.content.ContentValues().apply {
                     put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
                     put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
                     put(
                         android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                        if (isVideo) "Movies/AyuRust" else "Pictures/AyuRust",
+                        when {
+                            isVideo -> "Movies/AyuRust"
+                            isVisual -> "Pictures/AyuRust"
+                            else -> "Download/AyuRust"
+                        },
                     )
                 }
                 val resolver = context.contentResolver
@@ -1096,7 +1127,9 @@ class ChatViewModel(
                 resolver.openOutputStream(uri)?.use { output ->
                     file.inputStream().use { input -> input.copyTo(output) }
                 } ?: throw IllegalStateException("MediaStore output stream is unavailable")
-                _state.update { it.copy(notice = "Saved to gallery") }
+                _state.update {
+                    it.copy(notice = if (isVisual) "Saved to gallery" else "Saved to Downloads")
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {

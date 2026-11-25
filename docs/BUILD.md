@@ -50,6 +50,11 @@ Host requirements: a C toolchain for `rusqlite` (`bundled` compiles SQLite) and
 the Rust GNU/MSVC linker matching the installed toolchain. On Windows GNU,
 `.tools/mingw64/bin` must be on `PATH` (handled by the env scripts).
 
+On a shared desktop the build is throttled to about half of the machine:
+`android/gradle.properties` caps Gradle at 4 workers and 2 GB of heap, and
+`CARGO_BUILD_JOBS=4` (set it before `cargo build`/`gradlew`) keeps rustc from
+occupying every core. Raise the values if the machine is dedicated to builds.
+
 ## Android
 
 ```bash

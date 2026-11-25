@@ -37,7 +37,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Feature | Status |
 |---|---|
 | Send text, replies, edit, delete, forward, copy | ✅ |
-| Multi-select with bulk forward/delete | ✅ |
+| Multi-select with bulk forward/delete, select all | ✅ |
 | Scheduled send + list/cancel | ✅ |
 | Pin/unpin message and pinned bar | ✅ |
 | Reactions, chosen state | ✅ |
@@ -46,7 +46,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Read receipts with Ghost Mode | ✅ |
 | Typing indicators (sending) | 🟡 (receiving not surfaced) |
 | Text formatting (bold/italic/strike/code/links/mentions) | ✅ |
-| Copy message link | ✅ |
+| Copy message link, share text to other apps | ✅ |
 | Polls: create, display, vote | ✅ |
 | Location sharing (coordinate fallback) | ✅ |
 | Contact cards, live location | ❌ |
@@ -65,7 +65,8 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | GIFs/animations | 🟡 (metadata + play as video) |
 | Albums (up to 10 photos, grouped grid) | ✅ |
 | Custom emoji in text | ❌ |
-| Download manager / disk quota | ❌ (cache clear exists) |
+| Download manager / disk quota | 🟡 (256 MB–2 GB quota with oldest-first eviction; no download list) |
+| Save photos/videos to gallery, files/audio to Downloads | ✅ |
 
 ## Stories
 | Feature | Status |

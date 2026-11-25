@@ -728,6 +728,7 @@ private fun ConversationRoute(
             onToggleSelected = viewModel::toggleSelected,
             onDeleteSelected = viewModel::deleteSelected,
             onForwardSelected = viewModel::forwardSelected,
+            onSelectAll = viewModel::selectAll,
             selectedText = viewModel::selectedText,
             onRevealFiltered = viewModel::revealFiltered,
             pinned = state.pinned,

@@ -70,6 +70,39 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [ ] Verify JNA loads `libayu_ffi.so` on a physical arm64 device (not just host JVM).
 - [ ] Decide whether to replace JNA with a JNI UniFFI backend to cut APK size and call overhead.
 
+## P5 - Parity wave 4 (30 features, report at the end)
+
+- [x] Share message text through the Android share sheet.
+- [x] Select all in multi-select mode.
+- [x] Save files/audio to Downloads, photos/videos to the gallery.
+- [x] Media cache quota (256 MB, 512 MB, 1 GB, 2 GB, unlimited) with oldest-first eviction and a test.
+- [ ] Chat wallpaper picker (global + per chat).
+- [ ] Custom accent colour.
+- [ ] Forward without the original author.
+- [ ] Contact cards: send, render, add to contacts.
+- [ ] Live location.
+- [ ] Story viewers list.
+- [ ] Story replies.
+- [ ] Kick/ban group members.
+- [ ] Promote/demote admins.
+- [ ] Participant search.
+- [ ] Invite links (create/revoke/copy).
+- [ ] Edit group/channel title, description and photo.
+- [ ] Slow mode.
+- [ ] Chat export to JSON.
+- [ ] Settings backup and restore.
+- [ ] Download list (active and finished files).
+- [ ] Auto-download rules (photos/videos/files per network).
+- [ ] Jump to date in a chat.
+- [ ] In-app camera capture.
+- [ ] Emoji panel with categories and recents.
+- [ ] Sticker set browsing.
+- [ ] Voice waveform from the server.
+- [ ] Reaction details (who reacted).
+- [ ] Channel statistics.
+- [ ] Notification sound/vibration per chat.
+- [ ] Archived-chat settings (archive on mute).
+
 ## P3 - Telegram parity backlog (agreed with the owner)
 
 - [ ] Stories: upload/view, story ring on avatars, profile story list.
