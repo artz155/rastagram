@@ -34,3 +34,5 @@ Thumbs.db
 
 emu*.out
 emu*.err
+
+signcheck.txt
