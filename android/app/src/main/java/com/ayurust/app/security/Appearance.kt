@@ -17,6 +17,10 @@ class Appearance(context: Context) {
     var mode: Mode by mutableStateOf(read())
         private set
 
+    /** Chat/interface text multiplier; 1.0 is the default and 0.8..1.4 is supported. */
+    var textScale: Float by mutableStateOf(readTextScale())
+        private set
+
     fun cycle() {
         mode = when (mode) {
             Mode.SYSTEM -> Mode.LIGHT
@@ -24,6 +28,11 @@ class Appearance(context: Context) {
             Mode.DARK -> Mode.SYSTEM
         }
         prefs.edit().putString(KEY_MODE, mode.name).apply()
+    }
+
+    fun updateTextScale(value: Float) {
+        textScale = value.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
+        prefs.edit().putFloat(KEY_TEXT_SCALE, textScale).apply()
     }
 
     /** True when the theme should be dark; [systemDark] comes from the OS. */
@@ -37,9 +46,17 @@ class Appearance(context: Context) {
         ?.let { stored -> Mode.entries.firstOrNull { it.name == stored } }
         ?: Mode.SYSTEM
 
+    private fun readTextScale(): Float =
+        prefs.getFloat(KEY_TEXT_SCALE, DEFAULT_TEXT_SCALE)
+            .coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
+
     enum class Mode { SYSTEM, LIGHT, DARK }
 
     private companion object {
         const val KEY_MODE = "theme_mode"
+        const val KEY_TEXT_SCALE = "text_scale"
+        const val DEFAULT_TEXT_SCALE = 1f
+        const val MIN_TEXT_SCALE = 0.8f
+        const val MAX_TEXT_SCALE = 1.4f
     }
 }

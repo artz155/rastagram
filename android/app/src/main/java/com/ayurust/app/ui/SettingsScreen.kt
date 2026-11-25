@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -21,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -35,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,6 +49,7 @@ import com.ayurust.data.model.CoreStats
 import com.ayurust.data.model.GhostSettingsPatch
 import com.ayurust.ui.components.formatByteSize
 import com.ayurust.ui.components.formatMessageTime
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +81,7 @@ fun SettingsScreen(
     var filtersText by remember { mutableStateOf("") }
     var mediaBytes by remember { mutableStateOf(0L) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
+    var textSizeOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         mediaBytes = runCatching { container.cacheRepository.mediaBytes() }.getOrDefault(0L)
@@ -319,6 +325,14 @@ fun SettingsScreen(
                     },
                     description = strings.appearanceDescription,
                     onClick = { container.appearance.cycle() },
+                )
+            }
+            item(key = "text-size") {
+                SettingAction(
+                    title = "Text size · " +
+                        textScaleLabel(container.appearance.textScale),
+                    description = "Message and interface text size",
+                    onClick = { textSizeOpen = true },
                 )
             }
             item(key = "media-cache") {
@@ -566,7 +580,60 @@ fun SettingsScreen(
             },
         )
     }
+    if (textSizeOpen) {
+        val current = container.appearance.textScale
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { textSizeOpen = false },
+            title = { Text("Text size") },
+            text = {
+                Column {
+                    Text(
+                        "Message and interface text size",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    TextScaleOptions.forEach { (value, label) ->
+                        val selected = abs(current - value) < 0.01f
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        container.appearance.updateTextScale(value)
+                                        textSizeOpen = false
+                                    },
+                                )
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { textSizeOpen = false }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
 }
+
+private val TextScaleOptions = listOf(
+    0.85f to "Small",
+    1f to "Normal",
+    1.15f to "Large",
+    1.3f to "Extra large",
+)
+
+private fun textScaleLabel(value: Float): String =
+    TextScaleOptions.minByOrNull { abs(it.first - value) }?.second ?: "Normal"
 
 @Composable
 private fun SettingSwitch(

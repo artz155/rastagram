@@ -120,6 +120,8 @@ class ChatRepositoryTest {
             replyTo: Long?,
             sendAtUnixSeconds: Long,
         ): Message = error("not used")
+        override suspend fun telegramScheduledMessages(chatId: Long) = emptyList<Message>()
+        override suspend fun telegramDeleteScheduled(chatId: Long, messageIds: List<Long>) = Unit
         override suspend fun telegramSetMuted(chatId: Long, muted: Boolean): Boolean = muted
         override suspend fun telegramSetMuteUntil(chatId: Long, untilUnixSeconds: Long?): Boolean =
             untilUnixSeconds != null

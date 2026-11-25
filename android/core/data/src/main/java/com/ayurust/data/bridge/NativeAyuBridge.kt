@@ -527,6 +527,15 @@ class NativeAyuBridge private constructor(
         core.telegramScheduleMessage(chatId, text, replyTo, sendAtUnixSeconds).toDomain()
     }
 
+    override suspend fun telegramScheduledMessages(chatId: Long): List<Message> = call {
+        core.telegramScheduledMessages(chatId).map { it.toDomain() }
+    }
+
+    override suspend fun telegramDeleteScheduled(chatId: Long, messageIds: List<Long>): Unit =
+        call {
+            core.telegramDeleteScheduled(chatId, messageIds)
+        }
+
     override suspend fun telegramSetMuted(chatId: Long, muted: Boolean): Boolean = call {
         core.telegramSetMuted(chatId, muted)
     }

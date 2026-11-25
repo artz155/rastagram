@@ -104,6 +104,12 @@ data class ChatUiState(
     val revealedFiltered: Set<Long> = emptySet(),
     /** Pinned message shown above the history, when the chat has one. */
     val pinned: Message? = null,
+    /** Messages scheduled for this chat, soonest to send first. */
+    val scheduled: List<Message> = emptyList(),
+    /** Whether the scheduled-messages dialog is open. */
+    val scheduledOpen: Boolean = false,
+    val scheduledLoading: Boolean = false,
+    val scheduledError: String? = null,
     /** Server translations keyed by message id. */
     val translations: Map<Long, String> = emptyMap(),
     /** In-chat search panel. */
@@ -211,6 +217,10 @@ class ChatViewModel(
             translations = _state.value.translations,
             stickers = _state.value.stickers,
             stickerThumbs = _state.value.stickerThumbs,
+            scheduled = _state.value.scheduled,
+            scheduledOpen = _state.value.scheduledOpen,
+            scheduledLoading = _state.value.scheduledLoading,
+            scheduledError = _state.value.scheduledError,
         )
         viewModelScope.launch {
             try {
@@ -230,6 +240,10 @@ class ChatViewModel(
                     translations = _state.value.translations,
                     stickers = _state.value.stickers,
                     stickerThumbs = _state.value.stickerThumbs,
+                    scheduled = _state.value.scheduled,
+                    scheduledOpen = _state.value.scheduledOpen,
+                    scheduledLoading = _state.value.scheduledLoading,
+                    scheduledError = _state.value.scheduledError,
                 )
                 prefetchThumbnails(page.messages)
             } catch (cancelled: CancellationException) {
@@ -972,6 +986,70 @@ class ChatViewModel(
             } catch (error: Throwable) {
                 _state.update {
                     it.copy(sendError = error.message ?: "message was not scheduled")
+                }
+            }
+        }
+    }
+
+    /** Opens the scheduled-messages dialog and loads its contents. */
+    fun openScheduled() {
+        _state.update { it.copy(scheduledOpen = true) }
+        if (!_state.value.scheduledLoading) loadScheduled()
+    }
+
+    /** Closes the scheduled-messages dialog; the rows stay cached for next time. */
+    fun closeScheduled() {
+        _state.update { it.copy(scheduledOpen = false) }
+    }
+
+    /** Cancels the given scheduled messages, then refreshes the dialog. */
+    fun cancelScheduled(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        _state.update { it.copy(scheduledLoading = true, scheduledError = null) }
+        viewModelScope.launch {
+            try {
+                telegram.deleteScheduled(chatId, ids).getOrThrow()
+                _state.update { current ->
+                    current.copy(
+                        scheduled = current.scheduled.filterNot { it.id in ids },
+                        messages = current.messages.filterNot { it.id in ids },
+                    )
+                }
+                loadScheduled()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        scheduledLoading = false,
+                        scheduledError = error.message ?: "scheduled message was not cancelled",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Refreshes [scheduled] from Telegram, soonest first. */
+    private fun loadScheduled() {
+        _state.update { it.copy(scheduledLoading = true, scheduledError = null) }
+        viewModelScope.launch {
+            try {
+                val scheduled = telegram.scheduledMessages(chatId).getOrThrow()
+                _state.update {
+                    it.copy(
+                        scheduled = scheduled.sortedBy { message -> message.sentAt },
+                        scheduledLoading = false,
+                        scheduledError = null,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        scheduledLoading = false,
+                        scheduledError = error.message ?: "could not load scheduled messages",
+                    )
                 }
             }
         }

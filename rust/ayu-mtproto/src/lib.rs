@@ -1911,6 +1911,61 @@ impl TelegramSession {
         remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
     }
 
+    /// Lists the messages scheduled in a chat, soonest first. Uses the raw
+    /// `messages.getScheduledHistory` call because grammers has no high-level
+    /// iterator for the scheduled folder.
+    pub fn fetch_scheduled(&mut self, chat_id: i64) -> Result<Vec<RemoteMessage>, MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(chat_id)?;
+        let input_peer: tl::enums::InputPeer = peer.into();
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::GetScheduledHistory {
+                        peer: input_peer,
+                        hash: 0,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let messages = match response {
+            tl::enums::messages::Messages::Messages(list) => list.messages,
+            tl::enums::messages::Messages::Slice(list) => list.messages,
+            tl::enums::messages::Messages::ChannelMessages(list) => list.messages,
+            tl::enums::messages::Messages::NotModified(_) => Vec::new(),
+        };
+        let mut result = messages
+            .iter()
+            .filter_map(|message| raw_remote_message(message, chat_id))
+            .collect::<Vec<_>>();
+        result.sort_by_key(|message| message.sent_at);
+        Ok(result)
+    }
+
+    /// Cancels scheduled messages in a chat by their server-side ids.
+    pub fn delete_scheduled(&mut self, chat_id: i64, ids: &[i64]) -> Result<(), MtError> {
+        use grammers_client::tl;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let peer = self.peer_ref(chat_id)?;
+        let input_peer: tl::enums::InputPeer = peer.into();
+        let ids = ids
+            .iter()
+            .map(|id| (*id).clamp(1, i32::MAX as i64) as i32)
+            .collect();
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::DeleteScheduledMessages {
+                        peer: input_peer,
+                        id: ids,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
     /// Mutes or unmutes a dialog on the server ("forever" when muting).
     pub fn set_muted(&mut self, chat_id: i64, muted: bool) -> Result<(), MtError> {
         self.set_mute_until(chat_id, if muted { Some(i32::MAX as i64) } else { None })
@@ -2533,10 +2588,49 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
 /// Aggregated reactions from the raw message. Custom and paid reactions are
 /// skipped: the UI can only render an emoticon chip.
 fn remote_reactions(message: &grammers_client::message::Message) -> Vec<Reaction> {
-    use grammers_client::tl;
     let grammers_client::tl::enums::Message::Message(raw) = &message.raw else {
         return Vec::new();
     };
+    raw_reactions(raw)
+}
+
+/// Maps a raw TL message from a non-history response (scheduled messages)
+/// into the shared remote representation. Replies and media use the same
+/// rules as regular chat messages.
+fn raw_remote_message(
+    message: &grammers_client::tl::enums::Message,
+    chat_id: i64,
+) -> Option<RemoteMessage> {
+    use grammers_client::tl;
+    let tl::enums::Message::Message(raw) = message else {
+        return None;
+    };
+    Some(RemoteMessage {
+        id: i64::from(raw.id),
+        chat_id,
+        sender_id: raw.from_id.as_ref().and_then(raw_peer_id),
+        sent_at: i64::from(raw.date),
+        text: raw.message.clone(),
+        outgoing: raw.out,
+        reply_to: match &raw.reply_to {
+            Some(tl::enums::MessageReplyHeader::Header(header)) => {
+                header.reply_to_msg_id.map(i64::from)
+            }
+            _ => None,
+        },
+        media: raw
+            .media
+            .clone()
+            .and_then(Media::from_raw)
+            .and_then(|media| media_metadata(&media)),
+        reactions: raw_reactions(raw),
+    })
+}
+
+/// Aggregated reactions from a raw message. Custom and paid reactions are
+/// skipped: the UI can only render an emoticon chip.
+fn raw_reactions(raw: &grammers_client::tl::types::Message) -> Vec<Reaction> {
+    use grammers_client::tl;
     let Some(tl::enums::MessageReactions::Reactions(reactions)) = &raw.reactions else {
         return Vec::new();
     };

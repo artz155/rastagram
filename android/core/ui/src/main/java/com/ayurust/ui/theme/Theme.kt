@@ -7,11 +7,14 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
@@ -172,10 +175,14 @@ private val AyuTypography = Typography(
 /**
  * Deliberately no dynamic colour by default: wallpaper-derived palettes make
  * screenshots and benchmark comparisons unstable, and cost a wallpaper query.
+ *
+ * [textScale] is a user multiplier on top of the system font scale, so chat and
+ * interface text can be resized without editing every screen's typography.
  */
 @Composable
 fun AyuTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    textScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     val colors = if (darkTheme) DarkColors else LightColors
@@ -189,6 +196,19 @@ fun AyuTheme(
     MaterialTheme(
         colorScheme = colors,
         typography = AyuTypography,
-        content = content,
-    )
+    ) {
+        if (textScale == 1f) {
+            content()
+        } else {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(
+                    density = density.density,
+                    fontScale = density.fontScale * textScale,
+                ),
+            ) {
+                content()
+            }
+        }
+    }
 }

@@ -771,6 +771,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_message(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_scheduled(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_avatar(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media(
@@ -810,6 +812,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_schedule_message(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_scheduled_messages(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_search_global(
     ): Int
@@ -997,6 +1001,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_delete_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_delete_scheduled(`ptr`: Long,`chatId`: Long,`messageIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_avatar(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_media(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1036,6 +1042,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_schedule_message(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`sendAt`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_scheduled_messages(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_search_global(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1362,6 +1370,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_message() and 0xFFFF) != 52769) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_scheduled() and 0xFFFF) != 23699) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_avatar() and 0xFFFF) != 61627) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1420,6 +1431,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_schedule_message() and 0xFFFF) != 4477) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_scheduled_messages() and 0xFFFF) != 46208) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_search_global() and 0xFFFF) != 37359) {
@@ -2123,6 +2137,11 @@ public interface AyuCoreInterface {
     fun `telegramDeleteMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long)
     
     /**
+     * Cancels scheduled messages on the server and drops their local copies.
+     */
+    fun `telegramDeleteScheduled`(`chatId`: kotlin.Long, `messageIds`: List<kotlin.Long>)
+    
+    /**
      * Downloads the profile photo of one chat. Returns false when it has none.
      */
     fun `telegramDownloadAvatar`(`chatId`: kotlin.Long, `path`: kotlin.String): kotlin.Boolean
@@ -2215,6 +2234,11 @@ public interface AyuCoreInterface {
      * Schedules a text message; the server delivers it at `send_at`.
      */
     fun `telegramScheduleMessage`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?, `sendAt`: kotlin.Long): FfiMessage
+    
+    /**
+     * Lists the messages scheduled in a chat, soonest first.
+     */
+    fun `telegramScheduledMessages`(`chatId`: kotlin.Long): List<FfiMessage>
     
     /**
      * Server-wide message search; results carry the chat id for navigation.
@@ -3227,6 +3251,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * Cancels scheduled messages on the server and drops their local copies.
+     */
+    @Throws(AyuException::class)override fun `telegramDeleteScheduled`(`chatId`: kotlin.Long, `messageIds`: List<kotlin.Long>)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_delete_scheduled(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterSequenceLong.lower(`messageIds`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Downloads the profile photo of one chat. Returns false when it has none.
      */
     @Throws(AyuException::class)override fun `telegramDownloadAvatar`(`chatId`: kotlin.Long, `path`: kotlin.String): kotlin.Boolean {
@@ -3594,6 +3636,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterString.lower(`text`),
         FfiConverterOptionalLong.lower(`replyTo`),
         FfiConverterLong.lower(`sendAt`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Lists the messages scheduled in a chat, soonest first.
+     */
+    @Throws(AyuException::class)override fun `telegramScheduledMessages`(`chatId`: kotlin.Long): List<FfiMessage> {
+            return FfiConverterSequenceTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_scheduled_messages(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),_status)
 }
     }
     )

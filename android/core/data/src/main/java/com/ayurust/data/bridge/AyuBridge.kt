@@ -104,6 +104,10 @@ interface AyuBridge {
         replyTo: Long?,
         sendAtUnixSeconds: Long,
     ): Message
+    /** Lists the messages scheduled in [chatId], soonest first. */
+    suspend fun telegramScheduledMessages(chatId: Long): List<Message>
+    /** Cancels scheduled messages by id and drops their local copies. */
+    suspend fun telegramDeleteScheduled(chatId: Long, messageIds: List<Long>)
     suspend fun telegramSetMuted(chatId: Long, muted: Boolean): Boolean
     suspend fun telegramSetMuteUntil(chatId: Long, untilUnixSeconds: Long?): Boolean
     suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile

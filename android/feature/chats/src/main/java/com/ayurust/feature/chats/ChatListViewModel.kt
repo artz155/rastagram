@@ -21,6 +21,18 @@ data class GroupCreationState(
     val error: String? = null,
 )
 
+/**
+ * State of the "New channel" flow while the server request is in flight.
+ *
+ * A non-null [error] means the last attempt failed; it may be an empty string
+ * when the bridge reported a failure without a message, so the screen can fall
+ * back to its localized caption.
+ */
+data class ChannelCreationState(
+    val creating: Boolean = false,
+    val error: String? = null,
+)
+
 class ChatListViewModel(
     private val repository: ChatRepository,
     private val telegram: TelegramRepository,
@@ -39,6 +51,10 @@ class ChatListViewModel(
     private val _groupCreation = MutableStateFlow(GroupCreationState())
     /** Progress and failure of the "New group" screen. */
     val groupCreation: StateFlow<GroupCreationState> = _groupCreation.asStateFlow()
+
+    private val _channelCreation = MutableStateFlow(ChannelCreationState())
+    /** Progress and failure of the "New channel" screen. */
+    val channelCreation: StateFlow<ChannelCreationState> = _channelCreation.asStateFlow()
 
     fun startChat(username: String) {
         if (username.isBlank()) return
@@ -77,6 +93,34 @@ class ChatListViewModel(
     /** Clears a failed group creation so the form can be retried cleanly. */
     fun clearGroupCreationError() {
         _groupCreation.update { it.copy(error = null) }
+    }
+
+    /**
+     * Creates a broadcast channel with [title] and an optional [about] text, then
+     * opens it through [startedChat] once Telegram confirms the new chat.
+     */
+    fun createChannel(title: String, about: String) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty() || _channelCreation.value.creating) return
+        _channelCreation.value = ChannelCreationState(creating = true)
+        viewModelScope.launch {
+            telegram.createChannel(trimmed, about.trim())
+                .onSuccess { chat ->
+                    _channelCreation.value = ChannelCreationState()
+                    _startedChat.value = chat
+                    repository.refresh()
+                }
+                .onFailure { error ->
+                    _channelCreation.value = ChannelCreationState(
+                        error = error.message.orEmpty(),
+                    )
+                }
+        }
+    }
+
+    /** Clears a failed channel creation so the form can be retried cleanly. */
+    fun clearChannelCreationError() {
+        _channelCreation.update { it.copy(error = null) }
     }
 
     fun consumeStartedChat() {

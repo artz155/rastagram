@@ -168,6 +168,16 @@ class TelegramRepository(
         it.telegramScheduleMessage(chatId, text, replyTo, sendAtUnixSeconds)
     }
 
+    /** Messages scheduled in [chatId], soonest first. */
+    suspend fun scheduledMessages(chatId: Long): Result<List<Message>> = callResult {
+        it.telegramScheduledMessages(chatId)
+    }
+
+    /** Cancels scheduled messages by their server-side ids. */
+    suspend fun deleteScheduled(chatId: Long, ids: List<Long>): Result<Unit> = callResult {
+        it.telegramDeleteScheduled(chatId, ids)
+    }
+
     /** Mutes/unmutes a chat on the server; local cache follows. */
     suspend fun setMuted(chatId: Long, muted: Boolean): Result<Boolean> = callResult {
         it.telegramSetMuted(chatId, muted)

@@ -32,7 +32,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
             val darkTheme = container.appearance.isDark(systemDark)
-            AyuTheme(darkTheme = darkTheme) {
+            AyuTheme(
+                darkTheme = darkTheme,
+                textScale = container.appearance.textScale,
+            ) {
                 com.ayurust.app.ui.ProvideUiStrings {
                     if (container.appLock.locked) {
                         com.ayurust.app.ui.LockScreen(

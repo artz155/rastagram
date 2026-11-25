@@ -28,7 +28,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | New chat by @username | ✅ |
 | Contact list and opening a contact | ✅ |
 | Create group (contacts multi-select) | ✅ |
-| Create channel (API ready, no UI yet) | 🟡 |
+| Create channel (title + description) | ✅ |
 | Secret chats | ⛔ (needs end-to-end crypto implementation) |
 
 ## Messages
@@ -36,7 +36,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 |---|---|
 | Send text, replies, edit, delete, forward, copy | ✅ |
 | Multi-select with bulk forward/delete | ✅ |
-| Scheduled send (1 hour / tomorrow) | ✅ (scheduled list/cancel ❌) |
+| Scheduled send + list/cancel | ✅ |
 | Pin/unpin message and pinned bar | ✅ |
 | Reactions, chosen state | ✅ |
 | In-chat search with jump to message | ✅ |
@@ -89,10 +89,11 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Edited-message history | ✅ |
 | Regex message filters | ✅ |
 | Theme: system/light/dark | ✅ |
+| Text size setting (4 steps) | ✅ |
 | Custom themes, fonts, icon packs | ❌ |
 | Notifications with per-chat alerts, muted skip | ✅ |
 | Notification settings (master, preview, screen-off only) | ✅ |
-| Localisation | EN + RU (173-key table, auto by system locale) |
+| Localisation | EN + RU (241 keys; chats, stories, settings, profiles, plugins, group/channel creation) |
 
 ## Calls and live features
 | Feature | Status |

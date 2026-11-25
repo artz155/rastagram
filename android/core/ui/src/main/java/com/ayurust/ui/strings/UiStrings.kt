@@ -277,6 +277,15 @@ data class UiStrings(
     val noContactsMatchFilter: String,
     val createGroup: String,
     val couldNotLoadContactList: String,
+
+    // Channel creation
+    val newChannel: String,
+    val newChannelTitle: String,
+    val channelName: String,
+    val channelDescription: String,
+    val createChannel: String,
+    val creating: String,
+    val channelCreateFailed: String,
 )
 
 val EnglishStrings = UiStrings(
@@ -530,6 +539,13 @@ val EnglishStrings = UiStrings(
     noContactsMatchFilter = "No contacts match the filter.",
     createGroup = "Create",
     couldNotLoadContactList = "Could not load contacts",
+    newChannel = "New channel",
+    newChannelTitle = "New channel",
+    channelName = "Channel name",
+    channelDescription = "Description (optional)",
+    createChannel = "Create channel",
+    creating = "Creating…",
+    channelCreateFailed = "Could not create the channel",
 )
 
 val RussianStrings = UiStrings(
@@ -793,6 +809,13 @@ val RussianStrings = UiStrings(
     noContactsMatchFilter = "Нет контактов по этому фильтру.",
     createGroup = "Создать",
     couldNotLoadContactList = "Не удалось загрузить контакты",
+    newChannel = "Новый канал",
+    newChannelTitle = "Новый канал",
+    channelName = "Название канала",
+    channelDescription = "Описание (необязательно)",
+    createChannel = "Создать канал",
+    creating = "Создание…",
+    channelCreateFailed = "Не удалось создать канал",
 )
 
 val LocalUiStrings = staticCompositionLocalOf { EnglishStrings }

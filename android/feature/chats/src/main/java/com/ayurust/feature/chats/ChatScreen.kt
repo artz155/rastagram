@@ -161,6 +161,9 @@ fun ChatScreen(
     muted: Boolean = false,
     onToggleMuted: () -> Unit = {},
     onSchedule: (String, Long) -> Unit = { _, _ -> },
+    onOpenScheduled: () -> Unit = {},
+    onCloseScheduled: () -> Unit = {},
+    onCancelScheduled: (List<Long>) -> Unit = {},
     onTranslate: (Message) -> Unit = {},
     onToggleStickers: () -> Unit = {},
     onSendSticker: (com.ayurust.data.model.Sticker) -> Unit = {},
@@ -340,6 +343,13 @@ fun ChatScreen(
                                             onClick = {
                                                 menuOpen = false
                                                 onToggleMuted()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Scheduled messages") },
+                                            onClick = {
+                                                menuOpen = false
+                                                onOpenScheduled()
                                             },
                                         )
                                         DropdownMenuItem(
@@ -829,6 +839,70 @@ fun ChatScreen(
             },
             confirmButton = {
                 TextButton(onClick = onCloseEdits) { Text("Close") }
+            },
+        )
+    }
+
+    if (state.scheduledOpen) {
+        AlertDialog(
+            onDismissRequest = onCloseScheduled,
+            title = { Text("Scheduled messages") },
+            text = {
+                val error = state.scheduledError
+                when {
+                    state.scheduledLoading -> Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    error != null -> Column {
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        TextButton(onClick = onOpenScheduled) { Text("Retry") }
+                    }
+                    state.scheduled.isEmpty() -> Text(
+                        text = "No scheduled messages",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    else -> LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                        items(state.scheduled, key = { message -> message.id }) { message ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = message.text.ifBlank { "Media message" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = formatMessageTime(message.sentAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { onCancelScheduled(listOf(message.id)) },
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onCloseScheduled) { Text("Close") }
             },
         )
     }

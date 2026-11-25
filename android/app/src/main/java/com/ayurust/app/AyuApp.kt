@@ -51,6 +51,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ayurust.app.ui.ChannelCreateScreen
 import com.ayurust.app.ui.ContactsScreen
 import com.ayurust.app.ui.DeletedMessagesScreen
 import com.ayurust.app.ui.GroupCreateScreen
@@ -84,6 +85,7 @@ private sealed interface Screen {
     data class UserProfile(val chatId: Long) : Screen
     data object Contacts : Screen
     data object GroupCreate : Screen
+    data object ChannelCreate : Screen
 }
 
 /**
@@ -192,6 +194,7 @@ fun AyuApp(
     var profileChatId by rememberSaveable { mutableLongStateOf(0L) }
     var showContacts by rememberSaveable { mutableStateOf(false) }
     var showGroupCreate by rememberSaveable { mutableStateOf(false) }
+    var showChannelCreate by rememberSaveable { mutableStateOf(false) }
 
     // Shared between the chat-list strip and the full-screen viewer so both see
     // the same downloaded media and read state.
@@ -217,12 +220,14 @@ fun AyuApp(
     val avatars by chatListViewModel.avatars.collectAsState()
     val startedChat by chatListViewModel.startedChat.collectAsState()
     val groupCreation by chatListViewModel.groupCreation.collectAsState()
+    val channelCreation by chatListViewModel.channelCreation.collectAsState()
 
     LaunchedEffect(startedChat?.id) {
         startedChat?.let { chat ->
             chatTitle = chat.displayTitle
             chatId = chat.id
             showGroupCreate = false
+            showChannelCreate = false
             chatListViewModel.consumeStartedChat()
         }
     }
@@ -237,6 +242,7 @@ fun AyuApp(
 
     val screen: Screen = when {
         showGroupCreate -> Screen.GroupCreate
+        showChannelCreate -> Screen.ChannelCreate
         showContacts -> Screen.Contacts
         infoChatId != 0L -> Screen.ChatInfo(infoChatId, infoChatTitle)
         profileChatId != 0L -> Screen.UserProfile(profileChatId)
@@ -269,6 +275,10 @@ fun AyuApp(
                 showGroupCreate = false
                 chatListViewModel.clearGroupCreationError()
             }
+            Screen.ChannelCreate -> {
+                showChannelCreate = false
+                chatListViewModel.clearChannelCreationError()
+            }
             Screen.Chats -> Unit
         }
     }
@@ -283,6 +293,7 @@ fun AyuApp(
             showProfile = false
             profileChatId = 0L
             showGroupCreate = false
+            showChannelCreate = false
             chatTitle = initialChatTitle.ifBlank { "Chat" }
             chatId = initialChatId
         }
@@ -337,6 +348,7 @@ fun AyuApp(
                     onDeleteChat = chatListViewModel::deleteChat,
                     onStartChat = chatListViewModel::startChat,
                     onOpenGroupCreate = { showGroupCreate = true },
+                    onOpenChannelCreate = { showChannelCreate = true },
                     onOpenContacts = { showContacts = true },
                 )
             }
@@ -374,6 +386,17 @@ fun AyuApp(
                 },
                 onCreate = chatListViewModel::createGroup,
                 onDismissError = chatListViewModel::clearGroupCreationError,
+            )
+
+            Screen.ChannelCreate -> ChannelCreateScreen(
+                creating = channelCreation.creating,
+                createError = channelCreation.error,
+                onBack = {
+                    showChannelCreate = false
+                    chatListViewModel.clearChannelCreationError()
+                },
+                onCreate = chatListViewModel::createChannel,
+                onDismissError = chatListViewModel::clearChannelCreationError,
             )
 
             is Screen.ChatInfo -> ChatInfoScreen(
@@ -684,6 +707,9 @@ private fun ConversationRoute(
             onTranslate = viewModel::translate,
             onToggleStickers = viewModel::toggleStickerPanel,
             onSendSticker = viewModel::sendSticker,
+            onOpenScheduled = viewModel::openScheduled,
+            onCloseScheduled = viewModel::closeScheduled,
+            onCancelScheduled = viewModel::cancelScheduled,
             onOpenSearch = viewModel::openSearch,
             onCloseSearch = viewModel::closeSearch,
             onSearchQuery = viewModel::updateSearch,

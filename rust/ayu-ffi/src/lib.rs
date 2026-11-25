@@ -1810,6 +1810,35 @@ impl AyuCore {
         Ok(message.into())
     }
 
+    /// Lists the messages scheduled in a chat, soonest first.
+    pub fn telegram_scheduled_messages(&self, chat_id: i64) -> AyuResult<Vec<FfiMessage>> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        let messages = session.fetch_scheduled(chat_id)?;
+        Ok(messages
+            .into_iter()
+            .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent)))
+            .collect())
+    }
+
+    /// Cancels scheduled messages on the server and drops their local copies.
+    pub fn telegram_delete_scheduled(&self, chat_id: i64, message_ids: Vec<i64>) -> AyuResult<()> {
+        {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.delete_scheduled(chat_id, &message_ids)?;
+        }
+        let mut state = self.lock();
+        for message_id in message_ids {
+            state.store.delete_message(chat_id, message_id)?;
+        }
+        Ok(())
+    }
+
     /// Mutes/unmutes a chat on the server and in the local cache.
     pub fn telegram_set_muted(&self, chat_id: i64, muted: bool) -> AyuResult<bool> {
         self.telegram_set_mute_until(chat_id, muted.then_some(i32::MAX as i64))
