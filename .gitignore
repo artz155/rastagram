@@ -36,3 +36,5 @@ emu*.out
 emu*.err
 
 signcheck.txt
+
+tmp/
