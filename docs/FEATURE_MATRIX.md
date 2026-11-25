@@ -25,7 +25,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Folders with tab strip and unread badges | ✅ |
 | Archive folder | ✅ |
 | Pinned section + long-press actions (pin, mute, read, delete) | ✅ |
-| Chat list swipe actions (pin / mute) | ✅ |
+| Chat list swipe actions (right pin, left mute; toggle in Settings) | ✅ |
 | Mute timers (1h/8h/2d/forever) | ✅ |
 | New chat by @username | ✅ |
 | Contact list and opening a contact | ✅ |
@@ -63,7 +63,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Stickers: recent picker, previews, send | ✅ |
 | Animated stickers (TGS/WebM playback) | ❌ (emoji fallback) |
 | GIFs/animations | 🟡 (metadata + play as video) |
-| Albums (multi-photo) | ❌ |
+| Albums (up to 10 photos, grouped grid) | ✅ |
 | Custom emoji in text | ❌ |
 | Download manager / disk quota | ❌ (cache clear exists) |
 
@@ -95,7 +95,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Theme: system/light/dark | ✅ |
 | Text size setting (4 steps) | ✅ |
 | Custom themes, fonts, icon packs | ❌ |
-| Notifications with per-chat alerts, muted skip | ✅ |
+| Notifications with per-chat alerts, quick reply, muted skip | ✅ |
 | Notification settings (master, preview, screen-off only) | ✅ |
 | Localisation | EN + RU (241 keys; chats, stories, settings, profiles, plugins, group/channel creation) |
 
