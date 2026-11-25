@@ -12,7 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ayurust.ui.theme.AyuTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     private var openChatId by mutableLongStateOf(0L)
     private var openChatTitle by mutableStateOf("")
@@ -41,6 +41,11 @@ class MainActivity : ComponentActivity() {
                         com.ayurust.app.ui.LockScreen(
                             lock = container.appLock,
                             onUnlocked = {},
+                            onBiometricUnlock = if (canUseBiometrics()) {
+                                { promptBiometric(container) }
+                            } else {
+                                null
+                            },
                         )
                     } else {
                         AyuApp(
@@ -59,6 +64,36 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         consumeNotificationIntent(intent)
+    }
+
+    private fun canUseBiometrics(): Boolean =
+        androidx.biometric.BiometricManager.from(this).canAuthenticate(
+            androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK,
+        ) == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
+
+    private fun promptBiometric(container: AppContainer) {
+        val executor = androidx.core.content.ContextCompat.getMainExecutor(this)
+        val prompt = androidx.biometric.BiometricPrompt(
+            this,
+            executor,
+            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(
+                    result: androidx.biometric.BiometricPrompt.AuthenticationResult,
+                ) {
+                    container.appLock.unlock()
+                }
+            },
+        )
+        prompt.authenticate(
+            androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock AyuRust")
+                .setSubtitle("Confirm your fingerprint")
+                .setNegativeButtonText("Use PIN")
+                .setAllowedAuthenticators(
+                    androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK,
+                )
+                .build(),
+        )
     }
 
     private fun consumeNotificationIntent(intent: Intent?) {

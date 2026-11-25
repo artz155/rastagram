@@ -171,6 +171,16 @@ interface AyuBridge {
         height: Int,
         durationSecs: Int,
     ): Message
+    suspend fun telegramSendPoll(
+        chatId: Long,
+        question: String,
+        options: List<String>,
+        multiple: Boolean,
+        quiz: Boolean,
+        correct: Int?,
+    ): Message
+    suspend fun telegramVotePoll(chatId: Long, messageId: Long, optionIndex: Int): Message
+    suspend fun telegramSendLocation(chatId: Long, latitude: Double, longitude: Double): Message
 
     suspend fun plugins(): List<PluginInfo>
     suspend fun inspectPlugin(path: String): PluginInspection

@@ -14,6 +14,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Registration of a brand-new number | ❌ (`auth.signUp` not wired) |
 | Multi-account switching | ❌ (single account per install) |
 | Passcode / app lock | ✅ |
+| Biometric unlock for the app lock | ✅ |
 | Proxy (MTProto/SOCKS) | ❌ |
 
 ## Chats
@@ -24,6 +25,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Folders with tab strip and unread badges | ✅ |
 | Archive folder | ✅ |
 | Pinned section + long-press actions (pin, mute, read, delete) | ✅ |
+| Chat list swipe actions (pin / mute) | ✅ |
 | Mute timers (1h/8h/2d/forever) | ✅ |
 | New chat by @username | ✅ |
 | Contact list and opening a contact | ✅ |
@@ -45,7 +47,9 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Typing indicators (sending) | 🟡 (receiving not surfaced) |
 | Text formatting (bold/italic/strike/code/links/mentions) | ✅ |
 | Copy message link | ✅ |
-| Polls, location, contact cards | ❌ |
+| Polls: create, display, vote | ✅ |
+| Location sharing (coordinate fallback) | ✅ |
+| Contact cards, live location | ❌ |
 | Inline bots, buttons, web pages preview | ❌ |
 
 ## Media

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Done
@@ -77,6 +78,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -90,6 +92,7 @@ import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessageStatus
+import com.ayurust.data.model.Poll
 import com.ayurust.data.model.Reaction
 import com.ayurust.ui.animation.AyuMotion
 import com.ayurust.ui.animation.LocalAyuMotionEnabled
@@ -115,6 +118,7 @@ internal fun MessageBubble(
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onReaction: (Message, String) -> Unit = { _, _ -> },
+    onVote: (Message, Int) -> Unit = { _, _ -> },
     selected: Boolean = false,
     voicePlayback: com.ayurust.feature.chats.VoicePlayback? = null,
     onVoiceToggle: (Message) -> Unit = {},
@@ -188,20 +192,24 @@ internal fun MessageBubble(
                                 modifier = Modifier.padding(start = 10.dp, top = 6.dp, end = 10.dp),
                             )
                         }
-                        when (media?.kind) {
-                            null -> TextContent(message)
-                            MediaKind.PHOTO, MediaKind.ANIMATION, MediaKind.VIDEO ->
-                                ImageContent(message, media, thumbnailPath)
-                            MediaKind.VIDEO_NOTE -> VideoNoteContent(message, media, thumbnailPath)
-                            MediaKind.VOICE -> VoiceContent(
-                                message = message,
-                                media = media,
-                                playback = voicePlayback,
-                                onToggle = onVoiceToggle,
-                            )
-                            MediaKind.AUDIO -> AudioContent(message, media)
-                            MediaKind.DOCUMENT -> DocumentContent(message, media)
-                            MediaKind.STICKER -> StickerContent(message, media, thumbnailPath)
+                        val poll = message.poll
+                        when {
+                            poll != null -> PollContent(message, poll, onVote)
+                            else -> when (media?.kind) {
+                                null -> TextContent(message)
+                                MediaKind.PHOTO, MediaKind.ANIMATION, MediaKind.VIDEO ->
+                                    ImageContent(message, media, thumbnailPath)
+                                MediaKind.VIDEO_NOTE -> VideoNoteContent(message, media, thumbnailPath)
+                                MediaKind.VOICE -> VoiceContent(
+                                    message = message,
+                                    media = media,
+                                    playback = voicePlayback,
+                                    onToggle = onVoiceToggle,
+                                )
+                                MediaKind.AUDIO -> AudioContent(message, media)
+                                MediaKind.DOCUMENT -> DocumentContent(message, media)
+                                MediaKind.STICKER -> StickerContent(message, media, thumbnailPath)
+                            }
                         }
                         translatedText?.takeIf { it.isNotBlank() }?.let { text ->
                             HorizontalDivider(
@@ -357,6 +365,112 @@ private fun ReactionChip(reaction: Reaction, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+    }
+}
+
+/**
+ * Poll card: bold question, one row per answer with a progress bar and voter
+ * count, a check mark on the account's choice, and an anonymity/quiz caption.
+ * Open polls accept a tap on any answer; closed polls are read-only.
+ */
+@Composable
+private fun PollContent(
+    message: Message,
+    poll: Poll,
+    onVote: (Message, Int) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val bubbleColors = messageBubbleColors(message.outgoing)
+    val total = maxOf(poll.totalVoters, poll.options.sumOf { it.voters })
+    Column(
+        modifier = Modifier
+            .width(280.dp)
+            .padding(start = 12.dp, top = 8.dp, end = 10.dp, bottom = 6.dp),
+    ) {
+        Text(
+            text = poll.question,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = bubbleColors.content,
+        )
+        Spacer(Modifier.height(6.dp))
+        poll.options.forEachIndexed { index, option ->
+            val chosen = poll.chosen == index
+            val fraction = if (total > 0) {
+                (option.voters.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val shape = RoundedCornerShape(10.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp)
+                    .clip(shape)
+                    .clickable(enabled = !poll.closed) { onVote(message, index) }
+                    .background(
+                        if (chosen) {
+                            colors.primary.copy(alpha = 0.16f)
+                        } else {
+                            colors.surfaceVariant.copy(alpha = 0.45f)
+                        },
+                    )
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = option.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = bubbleColors.content,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (chosen) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "Your choice",
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = option.voters.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = bubbleColors.meta,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = if (chosen) colors.primary else colors.primary.copy(alpha = 0.45f),
+                    trackColor = bubbleColors.meta.copy(alpha = 0.18f),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = when {
+                    poll.closed -> "Closed"
+                    poll.quiz -> "Quiz"
+                    else -> "Anonymous poll"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = bubbleColors.meta,
+            )
+            MetaRow(message)
         }
     }
 }

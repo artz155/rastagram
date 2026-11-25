@@ -93,6 +93,7 @@ class AyuCoreIntegrationTest {
                 deleted = false,
                 edited = false,
                 reactions = emptyList(),
+                poll = null,
             ),
         )
         val hits = core.searchMessages("needle", 10u)

@@ -40,6 +40,7 @@ import com.ayurust.app.security.AppLock
 fun LockScreen(
     lock: AppLock,
     onUnlocked: () -> Unit,
+    onBiometricUnlock: (() -> Unit)? = null,
 ) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
@@ -103,6 +104,12 @@ fun LockScreen(
                 onBackspace = { if (pin.isNotEmpty()) pin = pin.dropLast(1) },
                 onClear = { pin = "" },
             )
+            onBiometricUnlock?.let { unlock ->
+                Spacer(Modifier.height(16.dp))
+                androidx.compose.material3.TextButton(onClick = unlock) {
+                    Text("Unlock with fingerprint")
+                }
+            }
         }
     }
 }

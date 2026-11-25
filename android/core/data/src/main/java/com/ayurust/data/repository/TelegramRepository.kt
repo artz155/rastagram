@@ -327,6 +327,36 @@ class TelegramRepository(
         it.telegramSendVideoNote(chatId, path, width, height, durationSecs)
     }
 
+    /**
+     * Sends a poll or quiz. [correct] is the zero-based index of the right
+     * answer and is only used when [quiz] is true.
+     */
+    suspend fun sendPoll(
+        chatId: Long,
+        question: String,
+        options: List<String>,
+        multiple: Boolean = false,
+        quiz: Boolean = false,
+        correct: Int? = null,
+    ): Result<Message> = callResult {
+        it.telegramSendPoll(chatId, question, options, multiple, quiz, correct)
+    }
+
+    /** Votes for one answer and returns the message with fresh voter counts. */
+    suspend fun votePoll(chatId: Long, messageId: Long, optionIndex: Int): Result<Message> =
+        callResult {
+            it.telegramVotePoll(chatId, messageId, optionIndex)
+        }
+
+    /** Shares a static location pin. */
+    suspend fun sendLocation(
+        chatId: Long,
+        latitude: Double,
+        longitude: Double,
+    ): Result<Message> = callResult {
+        it.telegramSendLocation(chatId, latitude, longitude)
+    }
+
     private suspend fun call(
         block: suspend (com.ayurust.data.bridge.AyuBridge) -> TelegramAuthState,
     ): Result<TelegramAuthState> {

@@ -9,6 +9,8 @@ import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessageStatus
+import com.ayurust.data.model.Poll
+import com.ayurust.data.model.PollOption
 import com.ayurust.data.model.Reaction
 import com.ayurust.data.repository.MessageRepository
 import com.ayurust.data.repository.TelegramRepository
@@ -26,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 data class DownloadedMedia(
     val path: String,
@@ -167,6 +170,15 @@ class ChatViewModel(
     /** Message ids already queued for a thumbnail download in this session. */
     private val requestedThumbnails = mutableSetOf<Long>()
 
+    /**
+     * Poll metadata from the server, keyed by message id. Storage has no poll
+     * columns, so a local page reload is re-joined with these rows.
+     */
+    private val serverPolls = mutableMapOf<Long, Poll>()
+
+    /** Empty rows already refreshed once to discover an incoming poll. */
+    private val probedBlankMessages = mutableSetOf<Long>()
+
     private val thumbnailStore = ThumbnailStore(
         cacheDir = cacheDir,
         chatId = chatId,
@@ -198,6 +210,7 @@ class ChatViewModel(
             // point where a read receipt is sent, subject to Ghost Mode.
             telegram.markRead(chatId)
             val fetched = telegram.fetchHistory(chatId, pageSize).getOrDefault(emptyList())
+            rememberPolls(fetched)
             loadInitial(remoteExhausted = fetched.size < pageSize)
         }
     }
@@ -227,8 +240,9 @@ class ChatViewModel(
                 val page = repository.loadPage(chatId, null, pageSize)
                 nextBeforeId = page.messages.lastOrNull()?.id
                 initialLoaded = true
+                val messages = withCachedPolls(page.messages)
                 _state.value = ChatUiState(
-                    messages = page.messages,
+                    messages = messages,
                     loading = false,
                     reachedStart = page.reachedStart,
                     remoteExhausted = remoteExhausted,
@@ -255,6 +269,23 @@ class ChatViewModel(
             }
         }
     }
+
+    /** Keeps poll rows received from Telegram so local page reloads can rejoin them. */
+    private fun rememberPolls(messages: List<Message>) {
+        messages.forEach { message ->
+            message.poll?.let { poll -> serverPolls[message.id] = poll }
+        }
+    }
+
+    /** Restores poll metadata that SQLite does not persist. */
+    private fun withCachedPolls(messages: List<Message>): List<Message> =
+        messages.map { message ->
+            if (message.poll != null) {
+                message
+            } else {
+                serverPolls[message.id]?.let { poll -> message.copy(poll = poll) } ?: message
+            }
+        }
 
     fun retry() {
         if (_state.value.messages.isEmpty()) {
@@ -1544,17 +1575,196 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Sends a poll or quiz. The optimistic bubble carries the answers; voter
+     * counts are replaced by the server row after the page reload.
+     */
+    fun sendPoll(
+        question: String,
+        options: List<String>,
+        quiz: Boolean = false,
+        correct: Int? = null,
+        multiple: Boolean = false,
+    ) {
+        val prompt = question.trim()
+        val answers = options.map { it.trim() }.filter { it.isNotEmpty() }
+        if (prompt.isEmpty() || answers.size !in 2..10 || _state.value.sending) return
+        val temporaryId = -System.currentTimeMillis()
+        val optimistic = Message(
+            id = temporaryId,
+            chatId = chatId,
+            senderId = null,
+            sentAt = System.currentTimeMillis() / 1_000,
+            text = "",
+            outgoing = true,
+            status = MessageStatus.SENDING,
+            replyTo = null,
+            media = null,
+            poll = Poll(
+                id = 0,
+                question = prompt,
+                options = answers.map { PollOption(text = it, voters = 0) },
+                totalVoters = 0,
+                closed = false,
+                quiz = quiz,
+            ),
+        )
+        _state.update {
+            it.copy(
+                messages = (listOf(optimistic) + it.messages).take(maxInMemory),
+                sending = true,
+                sendError = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val sent = telegram
+                    .sendPoll(chatId, prompt, answers, multiple, quiz, correct)
+                    .getOrThrow()
+                rememberPolls(listOf(sent))
+                loadInitial()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.map {
+                            if (it.id == temporaryId) it.copy(status = MessageStatus.FAILED) else it
+                        },
+                        sending = false,
+                        sendError = error.message ?: "poll was not sent",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Registers a vote and reloads the page. The bubble switches immediately;
+     * a failure restores the previous counts.
+     */
+    fun votePoll(message: Message, optionIndex: Int) {
+        val poll = message.poll ?: return
+        if (message.id <= 0 || poll.closed || optionIndex !in poll.options.indices) return
+        val previous = poll
+        val options = poll.options.mapIndexed { index, option ->
+            val added = if (index == optionIndex) 1 else 0
+            val removed = if (previous.chosen == index) 1 else 0
+            option.copy(voters = (option.voters + added - removed).coerceAtLeast(0))
+        }
+        val optimistic = poll.copy(
+            chosen = optionIndex,
+            options = options,
+            totalVoters = (poll.totalVoters + if (previous.chosen == null) 1 else 0)
+                .coerceAtLeast(0),
+        )
+        _state.update { current ->
+            current.copy(
+                messages = current.messages.map {
+                    if (it.id == message.id) it.copy(poll = optimistic) else it
+                },
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val updated = telegram.votePoll(chatId, message.id, optionIndex).getOrThrow()
+                rememberPolls(listOf(updated))
+                loadInitial()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.map {
+                            if (it.id == message.id) it.copy(poll = previous) else it
+                        },
+                        sendError = error.message ?: "vote was not sent",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Shares a static location pin composed from the device or manual input. */
+    fun sendLocation(latitude: Double, longitude: Double) {
+        if (!latitude.isFinite() || !longitude.isFinite() ||
+            latitude !in -90.0..90.0 || longitude !in -180.0..180.0
+        ) {
+            _state.update { it.copy(sendError = "Invalid coordinates") }
+            return
+        }
+        if (_state.value.sending) return
+        val temporaryId = -System.currentTimeMillis()
+        val label = "📍 " + String.format(Locale.US, "%.5f, %.5f", latitude, longitude)
+        val optimistic = Message(
+            id = temporaryId,
+            chatId = chatId,
+            senderId = null,
+            sentAt = System.currentTimeMillis() / 1_000,
+            text = label,
+            outgoing = true,
+            status = MessageStatus.SENDING,
+            replyTo = null,
+            media = null,
+        )
+        _state.update {
+            it.copy(
+                messages = (listOf(optimistic) + it.messages).take(maxInMemory),
+                sending = true,
+                sendError = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                telegram.sendLocation(chatId, latitude, longitude).getOrThrow()
+                loadInitial()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.map {
+                            if (it.id == temporaryId) it.copy(status = MessageStatus.FAILED) else it
+                        },
+                        sending = false,
+                        sendError = error.message ?: "location was not sent",
+                    )
+                }
+            }
+        }
+    }
+
     /** Merges the newest local page after the foreground update poller ran. */
     fun refreshLocal() {
         if (_state.value.loading) return
         viewModelScope.launch {
             try {
                 val page = repository.loadPage(chatId, null, pageSize)
+                // A live poll arrives as an empty local row; fetch the server
+                // copy once so its question and counts can be joined in.
+                val blank = page.messages.filter { message ->
+                    message.id > 0 && message.poll == null &&
+                        message.text.isBlank() && message.media == null &&
+                        probedBlankMessages.add(message.id)
+                }
+                if (blank.isNotEmpty()) {
+                    telegram.fetchHistory(chatId, pageSize).getOrNull()?.let(::rememberPolls)
+                }
                 _state.update { current ->
-                    val merged = (page.messages + current.messages)
+                    val existing = current.messages.associateBy { it.id }
+                    val merged = (withCachedPolls(page.messages) + current.messages)
                         .distinctBy { it.id }
                         .sortedByDescending { it.id }
                         .take(maxInMemory)
+                        .map { message ->
+                            if (message.poll != null) {
+                                message
+                            } else {
+                                existing[message.id]?.poll
+                                    ?.let { poll -> message.copy(poll = poll) }
+                                    ?: message
+                            }
+                        }
                     current.copy(messages = merged)
                 }
                 prefetchThumbnails(page.messages)
@@ -1580,11 +1790,12 @@ class ChatViewModel(
             try {
                 val fetched = telegram.fetchHistory(chatId, pageSize, before)
                     .getOrDefault(emptyList())
+                rememberPolls(fetched)
                 val remoteEmpty = fetched.isEmpty()
                 val page = repository.loadPage(chatId, before, pageSize)
                 nextBeforeId = page.messages.lastOrNull()?.id ?: before
                 _state.update { current ->
-                    val merged = (current.messages + page.messages)
+                    val merged = (current.messages + withCachedPolls(page.messages))
                         .distinctBy { it.id }
                         .sortedByDescending { it.id }
                     current.copy(

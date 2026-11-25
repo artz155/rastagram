@@ -710,6 +710,11 @@ private fun ConversationRoute(
             onOpenScheduled = viewModel::openScheduled,
             onCloseScheduled = viewModel::closeScheduled,
             onCancelScheduled = viewModel::cancelScheduled,
+            onVotePoll = viewModel::votePoll,
+            onSendPoll = { question, options, quiz, correct ->
+                viewModel.sendPoll(question, options, quiz, correct)
+            },
+            onSendLocation = viewModel::sendLocation,
             onOpenSearch = viewModel::openSearch,
             onCloseSearch = viewModel::closeSearch,
             onSearchQuery = viewModel::updateSearch,

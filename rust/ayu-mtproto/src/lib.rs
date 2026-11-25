@@ -93,6 +93,26 @@ pub enum RemoteChatKind {
     SavedMessages,
 }
 
+/// One answer of a Telegram poll with its current voter count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePollOption {
+    pub text: String,
+    pub voters: i64,
+}
+
+/// Poll or quiz attached to a message. `chosen` is the index of the answer the
+/// signed-in account voted for, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePoll {
+    pub id: i64,
+    pub question: String,
+    pub options: Vec<RemotePollOption>,
+    pub total_voters: i64,
+    pub chosen: Option<i64>,
+    pub closed: bool,
+    pub quiz: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteMessage {
     pub id: i64,
@@ -104,6 +124,7 @@ pub struct RemoteMessage {
     pub reply_to: Option<i64>,
     pub media: Option<MediaRef>,
     pub reactions: Vec<Reaction>,
+    pub poll: Option<RemotePoll>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -541,6 +562,7 @@ impl TelegramSession {
                         reply_to: None,
                         media: None,
                         reactions: Vec::new(),
+                        poll: None,
                     },
                 );
             }
@@ -724,18 +746,22 @@ impl TelegramSession {
             };
             let (unread_count, pinned) = raw_dialog_flags(&dialog);
             let (is_bot, is_contact, is_group, is_broadcast) = dialog_flags(&dialog);
-            let last_message = dialog.last_message.as_ref().map(|message| RemoteMessage {
-                id: i64::from(message.id()),
-                chat_id,
-                sender_id: message
-                    .sender()
-                    .and_then(|peer| peer.id().bot_api_dialog_id()),
-                sent_at: message.date().as_second(),
-                text: message.text().to_string(),
-                outgoing: message.outgoing(),
-                reply_to: message.reply_to_message_id().map(i64::from),
-                media: remote_media(message),
-                reactions: remote_reactions(message),
+            let last_message = dialog.last_message.as_ref().map(|message| {
+                let media = message.media();
+                RemoteMessage {
+                    id: i64::from(message.id()),
+                    chat_id,
+                    sender_id: message
+                        .sender()
+                        .and_then(|peer| peer.id().bot_api_dialog_id()),
+                    sent_at: message.date().as_second(),
+                    text: location_fallback(message.text(), media.as_ref()),
+                    outgoing: message.outgoing(),
+                    reply_to: message.reply_to_message_id().map(i64::from),
+                    media: media.as_ref().and_then(media_metadata),
+                    reactions: remote_reactions(message),
+                    poll: media.as_ref().and_then(media_poll),
+                }
             });
             result.push(RemoteDialog {
                 chat_id,
@@ -776,6 +802,7 @@ impl TelegramSession {
             .block_on(messages.next())
             .map_err(|error| MtError::Network(error.to_string()))?
         {
+            let media = message.media();
             result.push(RemoteMessage {
                 id: i64::from(message.id()),
                 chat_id,
@@ -783,11 +810,12 @@ impl TelegramSession {
                     .sender()
                     .and_then(|peer| peer.id().bot_api_dialog_id()),
                 sent_at: message.date().as_second(),
-                text: message.text().to_string(),
+                text: location_fallback(message.text(), media.as_ref()),
                 outgoing: message.outgoing(),
                 reply_to: message.reply_to_message_id().map(i64::from),
-                media: remote_media(&message),
+                media: media.as_ref().and_then(media_metadata),
                 reactions: remote_reactions(&message),
+                poll: media.as_ref().and_then(media_poll),
             });
         }
         Ok(result)
@@ -823,7 +851,89 @@ impl TelegramSession {
             reply_to,
             media: None,
             reactions: Vec::new(),
+            poll: None,
         })
+    }
+
+    /// Sends a poll or a quiz. `options` must contain 2..10 non-empty answers;
+    /// `correct` is the zero-based index of the right answer of a quiz.
+    pub fn send_poll(
+        &mut self,
+        chat_id: i64,
+        question: &str,
+        options: Vec<String>,
+        multiple: bool,
+        quiz: bool,
+        correct: Option<i64>,
+    ) -> Result<RemoteMessage, MtError> {
+        let media = input_poll_media(question, &options, multiple, quiz, correct)?;
+        let peer = self.peer_ref(chat_id)?;
+        let message = self
+            .runtime
+            .block_on(
+                self.client
+                    .send_message(peer, InputMessage::new().media(media)),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
+    }
+
+    /// Votes for one answer of a poll and returns the message with the fresh
+    /// voter counts. Telegram replaces the whole vote, so one option is sent.
+    pub fn vote_poll(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        option_index: u32,
+    ) -> Result<RemoteMessage, MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(chat_id)?;
+        let input: tl::enums::InputPeer = peer.into();
+        let id = message_id.clamp(1, i32::MAX as i64) as i32;
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::messages::SendVote {
+                peer: input,
+                msg_id: id,
+                options: vec![option_index.to_string().into_bytes()],
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        self.fetch_message(chat_id, message_id)
+    }
+
+    /// Shares a static location pin. Live locations are intentionally not
+    /// supported; the app only needs "send my current position".
+    pub fn send_location(
+        &mut self,
+        chat_id: i64,
+        latitude: f64,
+        longitude: f64,
+    ) -> Result<RemoteMessage, MtError> {
+        use grammers_client::tl;
+        if !latitude.is_finite()
+            || !longitude.is_finite()
+            || !(-90.0..=90.0).contains(&latitude)
+            || !(-180.0..=180.0).contains(&longitude)
+        {
+            return Err(MtError::Config(
+                "latitude or longitude is out of range".into(),
+            ));
+        }
+        let media = tl::enums::InputMedia::GeoPoint(tl::types::InputMediaGeoPoint {
+            geo_point: tl::enums::InputGeoPoint::Point(tl::types::InputGeoPoint {
+                lat: latitude,
+                long: longitude,
+                accuracy_radius: None,
+            }),
+        });
+        let peer = self.peer_ref(chat_id)?;
+        let message = self
+            .runtime
+            .block_on(
+                self.client
+                    .send_message(peer, InputMessage::new().media(media)),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
     }
 
     /// Sends a local file as a document; videos get the `InputVideo` attributes
@@ -2388,8 +2498,151 @@ fn remote_update(update: &grammers_client::update::Update) -> Option<RemoteUpdat
     }
 }
 
-fn remote_media(message: &grammers_client::message::Message) -> Option<MediaRef> {
-    media_metadata(&message.media()?)
+/// Builds the TL media for [`TelegramSession::send_poll`]. Kept separate so the
+/// validation rules are testable without a network session.
+fn input_poll_media(
+    question: &str,
+    options: &[String],
+    multiple: bool,
+    quiz: bool,
+    correct: Option<i64>,
+) -> Result<grammers_client::tl::enums::InputMedia, MtError> {
+    use grammers_client::tl;
+    let question = question.trim();
+    if question.is_empty() {
+        return Err(MtError::Config("poll question is empty".into()));
+    }
+    if question.chars().count() > 300 {
+        return Err(MtError::Config("poll question is too long".into()));
+    }
+    if !(2..=10).contains(&options.len()) {
+        return Err(MtError::Config(
+            "a poll needs between 2 and 10 options".into(),
+        ));
+    }
+    if quiz && multiple {
+        return Err(MtError::Config(
+            "a quiz cannot allow multiple answers".into(),
+        ));
+    }
+    let answers: Vec<tl::enums::PollAnswer> = options
+        .iter()
+        .enumerate()
+        .map(|(index, option)| {
+            let option = option.trim();
+            if option.is_empty() {
+                return Err(MtError::Config("poll option is empty".into()));
+            }
+            if option.chars().count() > 300 {
+                return Err(MtError::Config("poll option is too long".into()));
+            }
+            Ok(tl::enums::PollAnswer::Answer(tl::types::PollAnswer {
+                text: tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+                    text: option.to_string(),
+                    entities: Vec::new(),
+                }),
+                // Telegram addresses answers by their decimal index as bytes.
+                option: index.to_string().into_bytes(),
+                media: None,
+                added_by: None,
+                date: None,
+            }))
+        })
+        .collect::<Result<_, MtError>>()?;
+    let correct_answers = match correct {
+        Some(index) => {
+            if index < 0 || index as usize >= options.len() {
+                return Err(MtError::Config(
+                    "the correct answer index is out of range".into(),
+                ));
+            }
+            quiz.then(|| vec![index as i32])
+        }
+        None => None,
+    };
+    let poll = tl::types::Poll {
+        id: 0,
+        closed: false,
+        public_voters: false,
+        multiple_choice: multiple,
+        quiz,
+        open_answers: false,
+        revoting_disabled: false,
+        shuffle_answers: false,
+        hide_results_until_close: false,
+        creator: false,
+        subscribers_only: false,
+        question: tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+            text: question.to_string(),
+            entities: Vec::new(),
+        }),
+        answers,
+        close_period: None,
+        close_date: None,
+        countries_iso2: None,
+        hash: 0,
+    };
+    Ok(tl::enums::InputMedia::Poll(Box::new(
+        tl::types::InputMediaPoll {
+            poll: tl::enums::Poll::Poll(poll),
+            correct_answers,
+            attached_media: None,
+            solution: None,
+            solution_entities: None,
+            solution_media: None,
+        },
+    )))
+}
+
+/// Poll metadata for any grammers media value. Polls have no downloadable
+/// media, so they are mapped separately from [`media_metadata`].
+fn media_poll(media: &Media) -> Option<RemotePoll> {
+    match media {
+        Media::Poll(poll) => Some(poll_metadata(poll)),
+        _ => None,
+    }
+}
+
+fn poll_metadata(poll: &grammers_client::media::Poll) -> RemotePoll {
+    use grammers_client::tl;
+    let mut summaries: std::collections::HashMap<&[u8], &tl::types::PollAnswerVoters> =
+        std::collections::HashMap::new();
+    if let Some(results) = poll.raw_results.results.as_deref() {
+        for result in results {
+            let tl::enums::PollAnswerVoters::Voters(voters) = result;
+            summaries.insert(voters.option.as_slice(), voters);
+        }
+    }
+    let mut chosen = None;
+    let mut options = Vec::with_capacity(poll.raw.answers.len());
+    for (index, answer) in poll.raw.answers.iter().enumerate() {
+        let (text, option) = match answer {
+            tl::enums::PollAnswer::Answer(answer) => (&answer.text, Some(answer.option.as_slice())),
+            tl::enums::PollAnswer::InputPollAnswer(answer) => (&answer.text, None),
+        };
+        let summary = option.and_then(|option| summaries.get(option).copied());
+        if summary.is_some_and(|voters| voters.chosen) {
+            chosen = Some(index as i64);
+        }
+        options.push(RemotePollOption {
+            text: poll_text(text),
+            voters: i64::from(summary.and_then(|voters| voters.voters).unwrap_or(0)),
+        });
+    }
+    RemotePoll {
+        id: poll.raw.id,
+        question: poll_text(&poll.raw.question),
+        options,
+        total_voters: i64::from(poll.raw_results.total_voters.unwrap_or(0)),
+        chosen,
+        closed: poll.raw.closed,
+        quiz: poll.raw.quiz,
+    }
+}
+
+fn poll_text(text: &grammers_client::tl::enums::TextWithEntities) -> String {
+    let grammers_client::tl::enums::TextWithEntities::Entities(inner) = text;
+    inner.text.clone()
 }
 
 /// Metadata for any grammers media value (messages and stories share it).
@@ -2570,6 +2823,7 @@ fn document_is_animated(document: &grammers_client::media::Document) -> bool {
 
 fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteMessage> {
     let chat_id = message.peer_id().bot_api_dialog_id()?;
+    let media = message.media();
     Some(RemoteMessage {
         id: i64::from(message.id()),
         chat_id,
@@ -2577,12 +2831,25 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
             .sender()
             .and_then(|peer| peer.id().bot_api_dialog_id()),
         sent_at: message.date().as_second(),
-        text: message.text().to_string(),
+        text: location_fallback(message.text(), media.as_ref()),
         outgoing: message.outgoing(),
         reply_to: message.reply_to_message_id().map(i64::from),
-        media: remote_media(message),
+        media: media.as_ref().and_then(media_metadata),
         reactions: remote_reactions(message),
+        poll: media.as_ref().and_then(media_poll),
     })
+}
+
+/// Telegram stores no text for a location pin. A readable coordinate line keeps
+/// the bubble and dialog preview meaningful until a map renderer exists.
+fn location_fallback(text: &str, media: Option<&Media>) -> String {
+    if !text.is_empty() {
+        return text.to_string();
+    }
+    match media {
+        Some(Media::Geo(geo)) => format!("📍 {:.5}, {:.5}", geo.raw.lat, geo.raw.long),
+        _ => String::new(),
+    }
 }
 
 /// Aggregated reactions from the raw message. Custom and paid reactions are
@@ -2605,12 +2872,13 @@ fn raw_remote_message(
     let tl::enums::Message::Message(raw) = message else {
         return None;
     };
+    let media = raw.media.clone().and_then(Media::from_raw);
     Some(RemoteMessage {
         id: i64::from(raw.id),
         chat_id,
         sender_id: raw.from_id.as_ref().and_then(raw_peer_id),
         sent_at: i64::from(raw.date),
-        text: raw.message.clone(),
+        text: location_fallback(&raw.message, media.as_ref()),
         outgoing: raw.out,
         reply_to: match &raw.reply_to {
             Some(tl::enums::MessageReplyHeader::Header(header)) => {
@@ -2618,12 +2886,9 @@ fn raw_remote_message(
             }
             _ => None,
         },
-        media: raw
-            .media
-            .clone()
-            .and_then(Media::from_raw)
-            .and_then(|media| media_metadata(&media)),
+        media: media.as_ref().and_then(media_metadata),
         reactions: raw_reactions(raw),
+        poll: media.as_ref().and_then(media_poll),
     })
 }
 
@@ -2649,4 +2914,150 @@ fn raw_reactions(raw: &grammers_client::tl::types::Message) -> Vec<Reaction> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn poll_media_accepts_two_to_ten_options() {
+        let media = input_poll_media(
+            " Best option? ",
+            &options(&[" One ", "Two"]),
+            false,
+            false,
+            None,
+        )
+        .expect("valid poll");
+        let grammers_client::tl::enums::InputMedia::Poll(poll) = media else {
+            panic!("poll media expected");
+        };
+        let grammers_client::tl::enums::Poll::Poll(poll) = poll.poll;
+        assert_eq!(poll.question, tl_text("Best option?"));
+        assert_eq!(poll.answers.len(), 2);
+        assert!(!poll.public_voters);
+        assert!(!poll.multiple_choice);
+        assert!(!poll.quiz);
+    }
+
+    #[test]
+    fn quiz_records_the_correct_answer() {
+        let media = input_poll_media("2 + 2?", &options(&["3", "4", "5"]), false, true, Some(1))
+            .expect("valid quiz");
+        let grammers_client::tl::enums::InputMedia::Poll(poll) = media else {
+            panic!("poll media expected");
+        };
+        assert_eq!(poll.correct_answers, Some(vec![1]));
+    }
+
+    #[test]
+    fn poll_metadata_maps_counts_and_the_chosen_answer() {
+        use grammers_client::tl;
+        let answer = |text: &str, option: &str| {
+            tl::enums::PollAnswer::Answer(tl::types::PollAnswer {
+                text: tl_text(text),
+                option: option.as_bytes().to_vec(),
+                media: None,
+                added_by: None,
+                date: None,
+            })
+        };
+        let voters = |option: &str, count: i32, chosen: bool| {
+            tl::enums::PollAnswerVoters::Voters(tl::types::PollAnswerVoters {
+                chosen,
+                correct: false,
+                option: option.as_bytes().to_vec(),
+                voters: Some(count),
+                recent_voters: None,
+            })
+        };
+        let poll = grammers_client::media::Poll {
+            raw: tl::types::Poll {
+                id: 9,
+                closed: false,
+                public_voters: false,
+                multiple_choice: false,
+                quiz: true,
+                open_answers: false,
+                revoting_disabled: false,
+                shuffle_answers: false,
+                hide_results_until_close: false,
+                creator: false,
+                subscribers_only: false,
+                question: tl_text("2 + 2?"),
+                answers: vec![answer("3", "0"), answer("4", "1")],
+                close_period: None,
+                close_date: None,
+                countries_iso2: None,
+                hash: 0,
+            },
+            raw_results: Box::new(tl::types::PollResults {
+                min: false,
+                has_unread_votes: false,
+                can_view_stats: false,
+                results: Some(vec![voters("0", 2, false), voters("1", 5, true)]),
+                total_voters: Some(7),
+                recent_voters: None,
+                solution: None,
+                solution_entities: None,
+                solution_media: None,
+            }),
+        };
+        let mapped = poll_metadata(&poll);
+        assert_eq!(mapped.id, 9);
+        assert_eq!(mapped.question, "2 + 2?");
+        assert_eq!(mapped.options.len(), 2);
+        assert_eq!(mapped.options[1].text, "4");
+        assert_eq!(mapped.options[1].voters, 5);
+        assert_eq!(mapped.total_voters, 7);
+        assert_eq!(mapped.chosen, Some(1));
+        assert!(mapped.quiz);
+        assert!(!mapped.closed);
+    }
+
+    #[test]
+    fn location_fallback_renders_coordinates_only_without_text() {
+        use grammers_client::tl;
+        let geo = Media::Geo(grammers_client::media::Geo {
+            raw: tl::types::GeoPoint {
+                long: 37.62,
+                lat: 55.75,
+                access_hash: 0,
+                accuracy_radius: None,
+            },
+        });
+        assert_eq!(location_fallback("", Some(&geo)), "📍 55.75000, 37.62000");
+        assert_eq!(location_fallback("caption", Some(&geo)), "caption");
+        assert_eq!(location_fallback("", None), "");
+    }
+
+    #[test]
+    fn poll_validation_rejects_invalid_input() {
+        assert!(input_poll_media("", &options(&["a", "b"]), false, false, None).is_err());
+        assert!(input_poll_media("q", &options(&["a"]), false, false, None).is_err());
+        assert!(input_poll_media(
+            "q",
+            &options(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"]),
+            false,
+            false,
+            None,
+        )
+        .is_err());
+        assert!(input_poll_media("q", &options(&["a", " "]), false, false, None).is_err());
+        assert!(input_poll_media("q", &options(&["a", "b"]), true, true, None).is_err());
+        assert!(input_poll_media("q", &options(&["a", "b"]), false, true, Some(2)).is_err());
+    }
+
+    fn tl_text(value: &str) -> grammers_client::tl::enums::TextWithEntities {
+        use grammers_client::tl;
+        tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+            text: value.to_string(),
+            entities: Vec::new(),
+        })
+    }
 }

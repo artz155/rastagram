@@ -823,7 +823,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_file(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_location(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_photo(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_poll(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_reaction(
     ): Int
@@ -864,6 +868,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_update_profile(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_user_profile(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_vote_poll(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_tick(
     ): Int
@@ -1053,7 +1059,11 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_file(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,`isVideo`: Byte,`durationSecs`: Int,`width`: Int,`height`: Int,`mimeType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_location(`ptr`: Long,`chatId`: Long,`latitude`: Double,`longitude`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_photo(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_poll(`ptr`: Long,`chatId`: Long,`question`: RustBuffer.ByValue,`options`: RustBuffer.ByValue,`multiple`: Byte,`quiz`: Byte,`correct`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_reaction(`ptr`: Long,`chatId`: Long,`messageId`: Long,`emoticon`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1094,6 +1104,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_update_profile(`ptr`: Long,`firstName`: RustBuffer.ByValue,`lastName`: RustBuffer.ByValue,`about`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_user_profile(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_vote_poll(`ptr`: Long,`chatId`: Long,`messageId`: Long,`optionIndex`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_tick(`ptr`: Long,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1448,7 +1460,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_file() and 0xFFFF) != 9058) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_location() and 0xFFFF) != 10096) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_photo() and 0xFFFF) != 19593) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_poll() and 0xFFFF) != 33368) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_reaction() and 0xFFFF) != 20855) {
@@ -1509,6 +1527,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_user_profile() and 0xFFFF) != 37803) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_vote_poll() and 0xFFFF) != 63122) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_tick() and 0xFFFF) != 48559) {
@@ -1782,6 +1803,29 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 
     override fun write(value: Long, buf: ByteBuffer) {
         buf.putLong(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterDouble: FfiConverter<Double, Double> {
+    override fun lift(value: Double): Double {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Double {
+        return buf.getDouble()
+    }
+
+    override fun lower(value: Double): Double {
+        return value
+    }
+
+    override fun allocationSize(value: Double) = 8UL
+
+    override fun write(value: Double, buf: ByteBuffer) {
+        buf.putDouble(value)
     }
 }
 
@@ -2261,9 +2305,19 @@ public interface AyuCoreInterface {
     fun `telegramSendFile`(`chatId`: kotlin.Long, `path`: kotlin.String, `caption`: kotlin.String, `isVideo`: kotlin.Boolean, `durationSecs`: kotlin.UInt, `width`: kotlin.UInt, `height`: kotlin.UInt, `mimeType`: kotlin.String): FfiMessage
     
     /**
+     * Sends a static location pin.
+     */
+    fun `telegramSendLocation`(`chatId`: kotlin.Long, `latitude`: kotlin.Double, `longitude`: kotlin.Double): FfiMessage
+    
+    /**
      * Uploads a local image and sends it as a photo message.
      */
     fun `telegramSendPhoto`(`chatId`: kotlin.Long, `path`: kotlin.String, `caption`: kotlin.String): FfiMessage
+    
+    /**
+     * Sends a poll or quiz and stores the local row for the dialog preview.
+     */
+    fun `telegramSendPoll`(`chatId`: kotlin.Long, `question`: kotlin.String, `options`: List<kotlin.String>, `multiple`: kotlin.Boolean, `quiz`: kotlin.Boolean, `correct`: kotlin.Long?): FfiMessage
     
     /**
      * Sets or clears the account's reaction and re-reads the message so the
@@ -2352,6 +2406,11 @@ public interface AyuCoreInterface {
      * Fails for groups and channels; callers keep the generic chat info there.
      */
     fun `telegramUserProfile`(`chatId`: kotlin.Long): FfiUserProfile
+    
+    /**
+     * Registers one vote and returns the message with fresh voter counts.
+     */
+    fun `telegramVotePoll`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `optionIndex`: kotlin.UInt): FfiMessage
     
     fun `tick`(`nowMs`: kotlin.ULong): List<FfiLifecycleEffect>
     
@@ -3743,6 +3802,26 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * Sends a static location pin.
+     */
+    @Throws(AyuException::class)override fun `telegramSendLocation`(`chatId`: kotlin.Long, `latitude`: kotlin.Double, `longitude`: kotlin.Double): FfiMessage {
+            return FfiConverterTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_location(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterDouble.lower(`latitude`),
+        FfiConverterDouble.lower(`longitude`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Uploads a local image and sends it as a photo message.
      */
     @Throws(AyuException::class)override fun `telegramSendPhoto`(`chatId`: kotlin.Long, `path`: kotlin.String, `caption`: kotlin.String): FfiMessage {
@@ -3755,6 +3834,29 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterLong.lower(`chatId`),
         FfiConverterString.lower(`path`),
         FfiConverterString.lower(`caption`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Sends a poll or quiz and stores the local row for the dialog preview.
+     */
+    @Throws(AyuException::class)override fun `telegramSendPoll`(`chatId`: kotlin.Long, `question`: kotlin.String, `options`: List<kotlin.String>, `multiple`: kotlin.Boolean, `quiz`: kotlin.Boolean, `correct`: kotlin.Long?): FfiMessage {
+            return FfiConverterTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_poll(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterString.lower(`question`),
+        FfiConverterSequenceString.lower(`options`),
+        FfiConverterBoolean.lower(`multiple`),
+        FfiConverterBoolean.lower(`quiz`),
+        FfiConverterOptionalLong.lower(`correct`),_status)
 }
     }
     )
@@ -4118,6 +4220,26 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         it,
         
         FfiConverterLong.lower(`chatId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Registers one vote and returns the message with fresh voter counts.
+     */
+    @Throws(AyuException::class)override fun `telegramVotePoll`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `optionIndex`: kotlin.UInt): FfiMessage {
+            return FfiConverterTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_vote_poll(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`messageId`),
+        FfiConverterUInt.lower(`optionIndex`),_status)
 }
     }
     )
@@ -4744,6 +4866,11 @@ data class FfiMessage (
     var `edited`: kotlin.Boolean
     , 
     var `reactions`: List<FfiReaction>
+    , 
+    /**
+     * Poll or quiz carried by the message, when it has one.
+     */
+    var `poll`: FfiPoll?
     
 ){
     
@@ -4772,6 +4899,7 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeFfiReaction.read(buf),
+            FfiConverterOptionalTypeFfiPoll.read(buf),
         )
     }
 
@@ -4787,7 +4915,8 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterOptionalTypeFfiMedia.allocationSize(value.`media`) +
             FfiConverterBoolean.allocationSize(value.`deleted`) +
             FfiConverterBoolean.allocationSize(value.`edited`) +
-            FfiConverterSequenceTypeFfiReaction.allocationSize(value.`reactions`)
+            FfiConverterSequenceTypeFfiReaction.allocationSize(value.`reactions`) +
+            FfiConverterOptionalTypeFfiPoll.allocationSize(value.`poll`)
     )
 
     override fun write(value: FfiMessage, buf: ByteBuffer) {
@@ -4803,6 +4932,7 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterBoolean.write(value.`deleted`, buf)
             FfiConverterBoolean.write(value.`edited`, buf)
             FfiConverterSequenceTypeFfiReaction.write(value.`reactions`, buf)
+            FfiConverterOptionalTypeFfiPoll.write(value.`poll`, buf)
     }
 }
 
@@ -5218,6 +5348,114 @@ public object FfiConverterTypeFfiPluginScript: FfiConverterRustBuffer<FfiPluginS
             FfiConverterString.write(value.`path`, buf)
             FfiConverterString.write(value.`entry`, buf)
             FfiConverterBoolean.write(value.`storageAllowed`, buf)
+    }
+}
+
+
+
+/**
+ * Poll or quiz attached to a message. `chosen` is the zero-based index of the
+ * answer the signed-in account voted for, when it voted.
+ */
+data class FfiPoll (
+    var `id`: kotlin.Long
+    , 
+    var `question`: kotlin.String
+    , 
+    var `options`: List<FfiPollOption>
+    , 
+    var `totalVoters`: kotlin.Long
+    , 
+    var `chosen`: kotlin.Long?
+    , 
+    var `closed`: kotlin.Boolean
+    , 
+    var `quiz`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPoll: FfiConverterRustBuffer<FfiPoll> {
+    override fun read(buf: ByteBuffer): FfiPoll {
+        return FfiPoll(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeFfiPollOption.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiPoll) = (
+            FfiConverterLong.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`question`) +
+            FfiConverterSequenceTypeFfiPollOption.allocationSize(value.`options`) +
+            FfiConverterLong.allocationSize(value.`totalVoters`) +
+            FfiConverterOptionalLong.allocationSize(value.`chosen`) +
+            FfiConverterBoolean.allocationSize(value.`closed`) +
+            FfiConverterBoolean.allocationSize(value.`quiz`)
+    )
+
+    override fun write(value: FfiPoll, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`id`, buf)
+            FfiConverterString.write(value.`question`, buf)
+            FfiConverterSequenceTypeFfiPollOption.write(value.`options`, buf)
+            FfiConverterLong.write(value.`totalVoters`, buf)
+            FfiConverterOptionalLong.write(value.`chosen`, buf)
+            FfiConverterBoolean.write(value.`closed`, buf)
+            FfiConverterBoolean.write(value.`quiz`, buf)
+    }
+}
+
+
+
+/**
+ * One answer of a Telegram poll with its current voter count.
+ */
+data class FfiPollOption (
+    var `text`: kotlin.String
+    , 
+    var `voters`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPollOption: FfiConverterRustBuffer<FfiPollOption> {
+    override fun read(buf: ByteBuffer): FfiPollOption {
+        return FfiPollOption(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiPollOption) = (
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterLong.allocationSize(value.`voters`)
+    )
+
+    override fun write(value: FfiPollOption, buf: ByteBuffer) {
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterLong.write(value.`voters`, buf)
     }
 }
 
@@ -6540,6 +6778,38 @@ public object FfiConverterOptionalTypeFfiPluginScript: FfiConverterRustBuffer<Ff
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeFfiPoll: FfiConverterRustBuffer<FfiPoll?> {
+    override fun read(buf: ByteBuffer): FfiPoll? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiPoll.read(buf)
+    }
+
+    override fun allocationSize(value: FfiPoll?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiPoll.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiPoll?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiPoll.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceLong: FfiConverterRustBuffer<List<kotlin.Long>> {
     override fun read(buf: ByteBuffer): List<kotlin.Long> {
         val len = buf.getInt()
@@ -6866,6 +7136,34 @@ public object FfiConverterSequenceTypeFfiPluginPermission: FfiConverterRustBuffe
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiPluginPermission.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiPollOption: FfiConverterRustBuffer<List<FfiPollOption>> {
+    override fun read(buf: ByteBuffer): List<FfiPollOption> {
+        val len = buf.getInt()
+        return List<FfiPollOption>(len) {
+            FfiConverterTypeFfiPollOption.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiPollOption>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiPollOption.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiPollOption>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiPollOption.write(it, buf)
         }
     }
 }

@@ -20,6 +20,8 @@ import com.ayurust.data.model.MessageSearchHit
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.PluginPermission
+import com.ayurust.data.model.Poll
+import com.ayurust.data.model.PollOption
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
 import kotlinx.coroutines.CoroutineDispatcher
@@ -44,6 +46,8 @@ import uniffi.ayu_ffi.FfiMedia
 import uniffi.ayu_ffi.FfiMediaKind
 import uniffi.ayu_ffi.FfiMessage
 import uniffi.ayu_ffi.FfiMessageStatus
+import uniffi.ayu_ffi.FfiPoll
+import uniffi.ayu_ffi.FfiPollOption
 import uniffi.ayu_ffi.FfiReaction
 
 /**
@@ -642,6 +646,40 @@ class NativeAyuBridge private constructor(
         ).toDomain()
     }
 
+    override suspend fun telegramSendPoll(
+        chatId: Long,
+        question: String,
+        options: List<String>,
+        multiple: Boolean,
+        quiz: Boolean,
+        correct: Int?,
+    ): Message = call {
+        core.telegramSendPoll(
+            chatId,
+            question,
+            options,
+            multiple,
+            quiz,
+            correct?.toLong(),
+        ).toDomain()
+    }
+
+    override suspend fun telegramVotePoll(
+        chatId: Long,
+        messageId: Long,
+        optionIndex: Int,
+    ): Message = call {
+        core.telegramVotePoll(chatId, messageId, optionIndex.toUInt()).toDomain()
+    }
+
+    override suspend fun telegramSendLocation(
+        chatId: Long,
+        latitude: Double,
+        longitude: Double,
+    ): Message = call {
+        core.telegramSendLocation(chatId, latitude, longitude).toDomain()
+    }
+
     override suspend fun plugins(): List<PluginInfo> = call {
         core.plugins().map(FfiPlugin::toDomain)
     }
@@ -796,6 +834,7 @@ private fun FfiMessage.toDomain(): Message = Message(
             chosen = reaction.chosen,
         )
     },
+    poll = poll?.toDomain(),
 )
 
 private fun Message.toFfi(): FfiMessage = FfiMessage(
@@ -842,6 +881,31 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
             chosen = reaction.chosen,
         )
     },
+    poll = poll?.toFfi(),
+)
+
+private fun FfiPoll.toDomain(): Poll = Poll(
+    id = id,
+    question = question,
+    options = options.map { option ->
+        PollOption(text = option.text, voters = option.voters.toInt())
+    },
+    totalVoters = totalVoters.toInt(),
+    chosen = chosen?.toInt(),
+    closed = closed,
+    quiz = quiz,
+)
+
+private fun Poll.toFfi(): FfiPoll = FfiPoll(
+    id = id,
+    question = question,
+    options = options.map { option ->
+        FfiPollOption(text = option.text, voters = option.voters.toLong())
+    },
+    totalVoters = totalVoters.toLong(),
+    chosen = chosen?.toLong(),
+    closed = closed,
+    quiz = quiz,
 )
 
 private fun FfiMedia.toDomain(): MediaRef = MediaRef(

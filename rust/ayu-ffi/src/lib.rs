@@ -221,6 +221,26 @@ pub struct FfiReaction {
     pub chosen: bool,
 }
 
+/// One answer of a Telegram poll with its current voter count.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPollOption {
+    pub text: String,
+    pub voters: i64,
+}
+
+/// Poll or quiz attached to a message. `chosen` is the zero-based index of the
+/// answer the signed-in account voted for, when it voted.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPoll {
+    pub id: i64,
+    pub question: String,
+    pub options: Vec<FfiPollOption>,
+    pub total_voters: i64,
+    pub chosen: Option<i64>,
+    pub closed: bool,
+    pub quiz: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiMessage {
     pub id: i64,
@@ -237,6 +257,8 @@ pub struct FfiMessage {
     /// Edited after sending; previous texts are kept in the store.
     pub edited: bool,
     pub reactions: Vec<FfiReaction>,
+    /// Poll or quiz carried by the message, when it has one.
+    pub poll: Option<FfiPoll>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -518,6 +540,27 @@ impl From<FfiReaction> for ayu_core::model::Reaction {
     }
 }
 
+impl From<ayu_mtproto::RemotePoll> for FfiPoll {
+    fn from(value: ayu_mtproto::RemotePoll) -> Self {
+        Self {
+            id: value.id,
+            question: value.question,
+            options: value
+                .options
+                .into_iter()
+                .map(|option| FfiPollOption {
+                    text: option.text,
+                    voters: option.voters,
+                })
+                .collect(),
+            total_voters: value.total_voters,
+            chosen: value.chosen,
+            closed: value.closed,
+            quiz: value.quiz,
+        }
+    }
+}
+
 impl From<Message> for FfiMessage {
     fn from(value: Message) -> Self {
         Self {
@@ -542,6 +585,7 @@ impl From<Message> for FfiMessage {
             deleted: value.deleted,
             edited: value.edited,
             reactions: value.reactions.into_iter().map(Into::into).collect(),
+            poll: None,
         }
     }
 }
@@ -1233,20 +1277,7 @@ impl AyuCore {
         let mut state = self.lock();
         let mut result = Vec::with_capacity(messages.len());
         for message in messages {
-            let ffi = FfiMessage {
-                id: message.id,
-                chat_id: message.chat_id,
-                sender_id: message.sender_id,
-                sent_at: message.sent_at,
-                text: message.text,
-                outgoing: message.outgoing,
-                status: FfiMessageStatus::Sent,
-                reply_to: message.reply_to,
-                media: message.media.map(media_to_ffi),
-                deleted: false,
-                edited: false,
-                reactions: message.reactions.into_iter().map(Into::into).collect(),
-            };
+            let ffi = remote_to_ffi(message, MessageStatus::Sent);
             // Re-fetched history refreshes reactions, text and media of rows we
             // already cached; `insert_message` alone is INSERT OR IGNORE and
             // would keep a stale aggregate forever.
@@ -1308,10 +1339,10 @@ impl AyuCore {
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
             session.edit_message(chat_id, message_id, &text)?
         };
-        let message = remote_to_message(edited, MessageStatus::Sent);
+        let ffi = remote_to_ffi(edited, MessageStatus::Sent);
         let mut state = self.lock();
-        state.store.apply_edit(&message)?;
-        Ok(message.into())
+        state.store.apply_edit(&ffi.clone().into())?;
+        Ok(ffi)
     }
 
     /// Forwards messages into another chat and caches the copies.
@@ -1364,10 +1395,10 @@ impl AyuCore {
             }
             message
         };
-        let message = remote_to_message(refreshed, MessageStatus::Sent);
+        let ffi = remote_to_ffi(refreshed, MessageStatus::Sent);
         let mut state = self.lock();
-        state.store.apply_edit(&message)?;
-        Ok(message.into())
+        state.store.apply_edit(&ffi.clone().into())?;
+        Ok(ffi)
     }
 
     /// Translates a message with Telegram's translator (no third-party API key).
@@ -1398,7 +1429,7 @@ impl AyuCore {
         };
         Ok(messages
             .into_iter()
-            .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent)))
+            .map(|message| remote_to_ffi(message, MessageStatus::Sent))
             .collect())
     }
 
@@ -1421,7 +1452,7 @@ impl AyuCore {
         };
         Ok(messages
             .into_iter()
-            .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent)))
+            .map(|message| remote_to_ffi(message, MessageStatus::Sent))
             .collect())
     }
 
@@ -1440,7 +1471,7 @@ impl AyuCore {
             session.set_message_pinned(chat_id, message_id, pinned)?;
             session.pinned_message(chat_id)?
         };
-        Ok(result.map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent))))
+        Ok(result.map(|message| remote_to_ffi(message, MessageStatus::Sent)))
     }
 
     /// The pinned message shown in the chat header, if one exists.
@@ -1452,10 +1483,7 @@ impl AyuCore {
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
             session.pinned_message(chat_id)?
         };
-        Ok(
-            message
-                .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent))),
-        )
+        Ok(message.map(|message| remote_to_ffi(message, MessageStatus::Sent)))
     }
 
     /// Sets or clears the account's reaction to a story.
@@ -1819,7 +1847,7 @@ impl AyuCore {
         let messages = session.fetch_scheduled(chat_id)?;
         Ok(messages
             .into_iter()
-            .map(|message| FfiMessage::from(remote_to_message(message, MessageStatus::Sent)))
+            .map(|message| remote_to_ffi(message, MessageStatus::Sent))
             .collect())
     }
 
@@ -1899,6 +1927,7 @@ impl AyuCore {
             deleted: false,
             edited: false,
             reactions: Vec::new(),
+            poll: None,
         };
         let now = now_unix_ms();
         let mut state = self.lock();
@@ -1906,6 +1935,92 @@ impl AyuCore {
         if let Some(chat) = state.store.chat(chat_id)? {
             let mut chat: FfiChat = chat.into();
             chat.last_message_preview = ffi.text.clone();
+            chat.last_message_ts = ffi.sent_at;
+            chat.last_message_id = ffi.id;
+            state.store.upsert_chat(&chat.into(), now)?;
+        }
+        Ok(ffi)
+    }
+
+    /// Sends a poll or quiz and stores the local row for the dialog preview.
+    pub fn telegram_send_poll(
+        &self,
+        chat_id: i64,
+        question: String,
+        options: Vec<String>,
+        multiple: bool,
+        quiz: bool,
+        correct: Option<i64>,
+    ) -> AyuResult<FfiMessage> {
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_poll(chat_id, &question, options, multiple, quiz, correct)?
+        };
+        let ffi = remote_to_ffi(sent, MessageStatus::Sent);
+        let preview = ffi
+            .poll
+            .as_ref()
+            .map(|poll| poll.question.clone())
+            .unwrap_or_default();
+        let now = now_unix_ms();
+        let mut state = self.lock();
+        state.store.insert_message(&ffi.clone().into())?;
+        if let Some(chat) = state.store.chat(chat_id)? {
+            let mut chat: FfiChat = chat.into();
+            chat.last_message_preview = preview;
+            chat.last_message_ts = ffi.sent_at;
+            chat.last_message_id = ffi.id;
+            state.store.upsert_chat(&chat.into(), now)?;
+        }
+        Ok(ffi)
+    }
+
+    /// Registers one vote and returns the message with fresh voter counts.
+    pub fn telegram_vote_poll(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        option_index: u32,
+    ) -> AyuResult<FfiMessage> {
+        let updated = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.vote_poll(chat_id, message_id, option_index)?
+        };
+        Ok(remote_to_ffi(updated, MessageStatus::Sent))
+    }
+
+    /// Sends a static location pin.
+    pub fn telegram_send_location(
+        &self,
+        chat_id: i64,
+        latitude: f64,
+        longitude: f64,
+    ) -> AyuResult<FfiMessage> {
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_location(chat_id, latitude, longitude)?
+        };
+        let mut ffi = remote_to_ffi(sent, MessageStatus::Sent);
+        // Telegram stores no text for a geo point; a readable fallback keeps the
+        // local cache and the dialog preview meaningful without a map renderer.
+        if ffi.text.is_empty() {
+            ffi.text = format!("📍 {latitude:.5}, {longitude:.5}");
+        }
+        let now = now_unix_ms();
+        let mut state = self.lock();
+        state.store.insert_message(&ffi.clone().into())?;
+        if let Some(chat) = state.store.chat(chat_id)? {
+            let mut chat: FfiChat = chat.into();
+            chat.last_message_preview = "Location".to_string();
             chat.last_message_ts = ffi.sent_at;
             chat.last_message_id = ffi.id;
             state.store.upsert_chat(&chat.into(), now)?;
@@ -1964,7 +2079,7 @@ impl AyuCore {
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
             session.send_photo(chat_id, std::path::Path::new(&path), &caption)?
         };
-        let ffi = FfiMessage::from(remote_to_message(sent, MessageStatus::Sent));
+        let ffi = remote_to_ffi(sent, MessageStatus::Sent);
         let now = now_unix_ms();
         let mut state = self.lock();
         state.store.insert_message(&ffi.clone().into())?;
@@ -2004,7 +2119,7 @@ impl AyuCore {
                 duration_secs,
             )?
         };
-        let ffi = FfiMessage::from(remote_to_message(sent, MessageStatus::Sent));
+        let ffi = remote_to_ffi(sent, MessageStatus::Sent);
         let now = now_unix_ms();
         let mut state = self.lock();
         state.store.insert_message(&ffi.clone().into())?;
@@ -2521,6 +2636,26 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
     }
 }
 
+/// Builds an FFI row directly from the server representation so poll metadata
+/// (which storage does not persist) is not lost.
+fn remote_to_ffi(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) -> FfiMessage {
+    FfiMessage {
+        id: remote.id,
+        chat_id: remote.chat_id,
+        sender_id: remote.sender_id,
+        sent_at: remote.sent_at,
+        text: remote.text,
+        outgoing: remote.outgoing,
+        status: status.into(),
+        reply_to: remote.reply_to,
+        media: remote.media.map(media_to_ffi),
+        deleted: false,
+        edited: false,
+        reactions: remote.reactions.into_iter().map(Into::into).collect(),
+        poll: remote.poll.map(Into::into),
+    }
+}
+
 struct PluginHost {
     allowed: bool,
     values: Mutex<BTreeMap<String, String>>,
@@ -2821,6 +2956,7 @@ mod tests {
             deleted: false,
             edited: false,
             reactions: Vec::new(),
+            poll: None,
         };
         assert!(core.record_incoming(message.clone(), true).unwrap());
         let page = core.load_messages(1, None, 10).unwrap();

@@ -33,6 +33,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
@@ -52,7 +54,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -279,6 +284,8 @@ fun ChatListScreen(
                     onLoadMore = onLoadMore,
                     startupPhase = startupPhase,
                     bridgeStatus = bridgeStatus,
+                    onTogglePin = onTogglePin,
+                    onToggleMute = onToggleMute,
                 )
             }
         }
@@ -439,6 +446,8 @@ private fun ChatPage(
     onLoadMore: () -> Unit,
     startupPhase: StartupPhase,
     bridgeStatus: BridgeStatus,
+    onTogglePin: (Chat) -> Unit = {},
+    onToggleMute: (Chat) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val motionEnabled = LocalAyuMotionEnabled.current
@@ -506,6 +515,8 @@ private fun ChatPage(
                             onNeedAvatar = onNeedAvatar,
                             onClick = { onChatClick(chat) },
                             onLongClick = { onChatLongClick(chat) },
+                            onSwipePin = { onTogglePin(chat) },
+                            onSwipeMute = { onToggleMute(chat) },
                             modifier = chatItemMotion(motionEnabled),
                         )
                     }
@@ -529,6 +540,8 @@ private fun ChatPage(
                         onNeedAvatar = onNeedAvatar,
                         onClick = { onChatClick(chat) },
                         onLongClick = { onChatLongClick(chat) },
+                        onSwipePin = { onTogglePin(chat) },
+                        onSwipeMute = { onToggleMute(chat) },
                         modifier = chatItemMotion(motionEnabled),
                     )
                 }
@@ -769,13 +782,22 @@ private fun ChatListItem(
     onNeedAvatar: (Long) -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
+    onSwipePin: () -> Unit = {},
+    onSwipeMute: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(chat.id, avatarPath) {
         if (avatarPath == null) onNeedAvatar(chat.id)
     }
     Column(modifier) {
-        ChatRow(chat = chat, avatarPath = avatarPath, onClick = onClick, onLongClick = onLongClick)
+        ChatRow(
+            chat = chat,
+            avatarPath = avatarPath,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onSwipePin = onSwipePin,
+            onSwipeMute = onSwipeMute,
+        )
         HorizontalDivider(
             modifier = Modifier.padding(start = 78.dp),
             thickness = 0.5.dp,
@@ -784,9 +806,60 @@ private fun ChatListItem(
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/** Fraction of the row width a swipe must travel before its action fires. */
+private const val SwipeActionThreshold = 0.30f
+
+/**
+ * Telegram-style quick actions: swiping right pins/unpins, swiping left
+ * mutes/unmutes. `confirmValueChange` vetoes the dismissal after the callback
+ * ran, so the row springs back into place instead of leaving the list.
+ */
 @Composable
 private fun ChatRow(
+    chat: Chat,
+    avatarPath: String?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onSwipePin: () -> Unit = {},
+    onSwipeMute: () -> Unit = {},
+) {
+    val dismissState = rememberSwipeToDismissBoxState(
+        positionalThreshold = { totalDistance -> totalDistance * SwipeActionThreshold },
+        confirmValueChange = { target ->
+            when (target) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    onSwipePin()
+                    false
+                }
+                SwipeToDismissBoxValue.EndToStart -> {
+                    onSwipeMute()
+                    false
+                }
+                SwipeToDismissBoxValue.Settled -> true
+            }
+        },
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            ChatSwipeBackground(chat = chat, direction = dismissState.dismissDirection)
+        },
+        enableDismissFromStartToEnd = true,
+        enableDismissFromEndToStart = true,
+        gesturesEnabled = true,
+    ) {
+        ChatRowContent(
+            chat = chat,
+            avatarPath = avatarPath,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun ChatRowContent(
     chat: Chat,
     avatarPath: String?,
     onClick: () -> Unit,
@@ -798,6 +871,7 @@ private fun ChatRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
+            .background(MaterialTheme.colorScheme.surface)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(start = 12.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -881,6 +955,67 @@ private fun ChatRow(
                 UnreadBadge(count = chat.unreadCount, muted = chat.muted)
             }
         }
+    }
+}
+
+/**
+ * Coloured strip revealed under the row while it is dragged: pin on the start
+ * side, mute/unmute on the end side, with the action that a completed swipe
+ * performs.
+ */
+@Composable
+private fun ChatSwipeBackground(chat: Chat, direction: SwipeToDismissBoxValue) {
+    val strings = LocalUiStrings.current
+    when (direction) {
+        SwipeToDismissBoxValue.Settled -> Unit
+        SwipeToDismissBoxValue.StartToEnd -> SwipeActionBackground(
+            container = MaterialTheme.colorScheme.primary,
+            content = MaterialTheme.colorScheme.onPrimary,
+            icon = Icons.Filled.PushPin,
+            label = if (chat.pinned) strings.unpin else strings.pin,
+            alignToStart = true,
+        )
+        SwipeToDismissBoxValue.EndToStart -> SwipeActionBackground(
+            container = MaterialTheme.colorScheme.secondaryContainer,
+            content = MaterialTheme.colorScheme.onSecondaryContainer,
+            icon = if (chat.muted) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+            label = if (chat.muted) strings.unmute else strings.mute,
+            alignToStart = false,
+        )
+    }
+}
+
+@Composable
+private fun SwipeActionBackground(
+    container: Color,
+    content: Color,
+    icon: ImageVector,
+    label: String,
+    alignToStart: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(container)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (alignToStart) Arrangement.Start else Arrangement.End,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            color = content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

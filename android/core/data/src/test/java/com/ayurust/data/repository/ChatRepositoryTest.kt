@@ -244,6 +244,24 @@ class ChatRepositoryTest {
             height: Int,
             durationSecs: Int,
         ): Message = error("not used")
+        override suspend fun telegramSendPoll(
+            chatId: Long,
+            question: String,
+            options: List<String>,
+            multiple: Boolean,
+            quiz: Boolean,
+            correct: Int?,
+        ): Message = error("not used")
+        override suspend fun telegramVotePoll(
+            chatId: Long,
+            messageId: Long,
+            optionIndex: Int,
+        ): Message = error("not used")
+        override suspend fun telegramSendLocation(
+            chatId: Long,
+            latitude: Double,
+            longitude: Double,
+        ): Message = error("not used")
         override suspend fun plugins(): List<PluginInfo> = emptyList()
         override suspend fun inspectPlugin(path: String): PluginInspection =
             error("not used")

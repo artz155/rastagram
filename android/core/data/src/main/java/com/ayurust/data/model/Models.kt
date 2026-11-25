@@ -52,6 +52,26 @@ data class Reaction(
     val chosen: Boolean,
 )
 
+/** One answer of a Telegram poll with its current voter count. */
+data class PollOption(
+    val text: String,
+    val voters: Int,
+)
+
+/**
+ * Poll or quiz attached to a message. [chosen] is the zero-based index of the
+ * answer the signed-in account voted for, when it voted.
+ */
+data class Poll(
+    val id: Long,
+    val question: String,
+    val options: List<PollOption>,
+    val totalVoters: Int,
+    val chosen: Int? = null,
+    val closed: Boolean = false,
+    val quiz: Boolean = false,
+)
+
 data class Message(
     val id: Long,
     val chatId: Long,
@@ -67,6 +87,8 @@ data class Message(
     /** Edited after sending; the bubble shows an "edited" marker. */
     val edited: Boolean = false,
     val reactions: List<Reaction> = emptyList(),
+    /** Poll or quiz carried by the message, when it has one. */
+    val poll: Poll? = null,
 )
 
 /** A message kept locally after being deleted on the server (anti-recall). */

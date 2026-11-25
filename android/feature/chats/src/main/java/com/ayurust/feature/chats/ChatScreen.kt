@@ -44,6 +44,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.MoreVert
@@ -70,7 +72,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -93,6 +98,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -175,6 +181,9 @@ fun ChatScreen(
     onOpenInfo: () -> Unit = {},
     onVideoPicked: (android.net.Uri) -> Unit = {},
     onFilePicked: (android.net.Uri) -> Unit = {},
+    onVotePoll: (Message, Int) -> Unit = { _, _ -> },
+    onSendPoll: (String, List<String>, Boolean, Int?) -> Unit = { _, _, _, _ -> },
+    onSendLocation: (Double, Double) -> Unit = { _, _ -> },
     active: Boolean = true,
 ) {
     val listState = rememberLazyListState()
@@ -564,6 +573,7 @@ fun ChatScreen(
                                             },
                                             selected = message.id in state.selectedIds,
                                             onReaction = onReaction,
+                                            onVote = onVotePoll,
                                             voicePlayback = state.voicePlayback,
                                             onVoiceToggle = onToggleVoice,
                                             joinsPrevious = !showSeparator &&
@@ -633,6 +643,8 @@ fun ChatScreen(
                     onCancelVoice = onCancelVoice,
                     onSendVoice = onSendVoice,
                     onSchedule = onSchedule,
+                    onSendPoll = onSendPoll,
+                    onSendLocation = onSendLocation,
                 )
             }
         }
@@ -1051,6 +1063,8 @@ private fun Composer(
     onSendVoice: () -> Unit = {},
     onSchedule: (String, Long) -> Unit = { _, _ -> },
     onToggleStickers: () -> Unit = {},
+    onSendPoll: (String, List<String>, Boolean, Int?) -> Unit = { _, _, _, _ -> },
+    onSendLocation: (Double, Double) -> Unit = { _, _ -> },
 ) {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onPhotoPicked(uri)
@@ -1075,6 +1089,8 @@ private fun Composer(
         if (granted) onStartVoice() else permissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
     }
     var attachMenu by remember { mutableStateOf(false) }
+    var pollDialog by remember { mutableStateOf(false) }
+    var locationDialog by remember { mutableStateOf(false) }
 
     val colors = MaterialTheme.colorScheme
     val hasDraft = draft.isNotBlank()
@@ -1151,6 +1167,25 @@ private fun Composer(
                                 onClick = {
                                     attachMenu = false
                                     filePicker.launch("*/*")
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Poll") },
+                                onClick = {
+                                    attachMenu = false
+                                    pollDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Location") },
+                                onClick = {
+                                    attachMenu = false
+                                    val fix = lastKnownLocation(context)
+                                    if (fix != null) {
+                                        onSendLocation(fix.first, fix.second)
+                                    } else {
+                                        locationDialog = true
+                                    }
                                 },
                             )
                         }
@@ -1245,6 +1280,250 @@ private fun Composer(
             }
         }
     }
+    if (pollDialog) {
+        PollComposerDialog(
+            onDismiss = { pollDialog = false },
+            onSend = { question, options, quiz, correct ->
+                pollDialog = false
+                onSendPoll(question, options, quiz, correct)
+            },
+        )
+    }
+    if (locationDialog) {
+        LocationComposerDialog(
+            onDismiss = { locationDialog = false },
+            onSend = { latitude, longitude ->
+                locationDialog = false
+                onSendLocation(latitude, longitude)
+            },
+        )
+    }
+}
+
+/**
+ * Last known fix from a foreground provider. Returns `null` when the app has no
+ * coarse-location permission or the provider has no cached point yet; callers
+ * then fall back to manual coordinates instead of asking for a permission.
+ */
+private fun lastKnownLocation(context: android.content.Context): Pair<Double, Double>? {
+    val coarse = androidx.core.content.ContextCompat.checkSelfPermission(
+        context,
+        android.Manifest.permission.ACCESS_COARSE_LOCATION,
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val fine = androidx.core.content.ContextCompat.checkSelfPermission(
+        context,
+        android.Manifest.permission.ACCESS_FINE_LOCATION,
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (!coarse && !fine) return null
+    val manager = context.getSystemService(android.content.Context.LOCATION_SERVICE)
+        as? android.location.LocationManager ?: return null
+    return manager.getProviders(true)
+        .mapNotNull { provider ->
+            runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+        }
+        .maxByOrNull { location -> location.time }
+        ?.let { location -> location.latitude to location.longitude }
+}
+
+/** Composer dialog for a poll or quiz with 2..10 answers. */
+@Composable
+private fun PollComposerDialog(
+    onDismiss: () -> Unit,
+    onSend: (String, List<String>, Boolean, Int?) -> Unit,
+) {
+    var question by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf(listOf("", "")) }
+    var quiz by remember { mutableStateOf(false) }
+    var correct by remember { mutableStateOf<Int?>(null) }
+    val filled = options.count { it.isNotBlank() }
+    val correctFilled = !quiz ||
+        correct?.let { options.getOrNull(it)?.isNotBlank() == true } == true
+    val valid = question.isNotBlank() && filled >= 2 && correctFilled
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New poll") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = { question = it.take(300) },
+                    label = { Text("Question") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                options.forEachIndexed { index, option ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (quiz) {
+                            RadioButton(
+                                selected = correct == index,
+                                onClick = { correct = index },
+                            )
+                        }
+                        OutlinedTextField(
+                            value = option,
+                            onValueChange = { value ->
+                                options = options.toMutableList().also {
+                                    it[index] = value.take(300)
+                                }
+                            },
+                            label = { Text("Option ${index + 1}") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                options = options.filterIndexed { i, _ -> i != index }
+                                correct = correct?.let { chosen ->
+                                    when {
+                                        chosen == index -> null
+                                        chosen > index -> chosen - 1
+                                        else -> chosen
+                                    }
+                                }
+                            },
+                            enabled = options.size > 2,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove option")
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+                TextButton(
+                    onClick = {
+                        options = options + ""
+                        if (correct == null && quiz) correct = 0
+                    },
+                    enabled = options.size < 10,
+                ) {
+                    Text("Add option")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = quiz, onCheckedChange = { checked ->
+                        quiz = checked
+                        correct = when {
+                            checked -> correct ?: 0
+                            else -> null
+                        }
+                    })
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text("Quiz", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "One correct answer; voters see results after answering.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (!quiz) {
+                    Text(
+                        "Anonymous poll",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val cleaned = options.map { it.trim() }.filter { it.isNotEmpty() }
+                    // Removing blank fields shifts indices; resolve the chosen
+                    // answer by its text before handing it to the network layer.
+                    val selected = correct?.let { index ->
+                        options.getOrNull(index)?.trim()?.let { chosen ->
+                            cleaned.indexOfFirst { it == chosen }.takeIf { it >= 0 }
+                        }
+                    }
+                    onSend(question.trim(), cleaned, quiz, if (quiz) selected else null)
+                },
+                enabled = valid,
+            ) {
+                Text("Send")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+/** Manual coordinate entry used when no cached location fix is available. */
+@Composable
+private fun LocationComposerDialog(
+    onDismiss: () -> Unit,
+    onSend: (Double, Double) -> Unit,
+) {
+    var latitude by remember { mutableStateOf("") }
+    var longitude by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Send location") },
+        text = {
+            Column {
+                Text(
+                    "No recent location fix. Enter coordinates manually.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = latitude,
+                    onValueChange = { latitude = it },
+                    label = { Text("Latitude") },
+                    placeholder = { Text("55.7558") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = longitude,
+                    onValueChange = { longitude = it },
+                    label = { Text("Longitude") },
+                    placeholder = { Text("37.6173") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val lat = latitude.trim().replace(',', '.').toDoubleOrNull()
+                    val lon = longitude.trim().replace(',', '.').toDoubleOrNull()
+                    if (lat == null || lon == null || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
+                        error = "Enter a latitude between -90 and 90 and a longitude between -180 and 180."
+                    } else {
+                        onSend(lat, lon)
+                    }
+                },
+            ) {
+                Text("Send")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 private enum class ComposerAction(val icon: ImageVector, val description: String) {
