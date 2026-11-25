@@ -71,12 +71,18 @@ try {
     }
 
     $remoteUrl = "https://github.com/$owner/$Name.git"
-    git remote remove origin 2>$null
-    git remote add origin $remoteUrl
+    $remotes = @(git remote 2>&1)
+    if ($remotes -contains "origin") {
+        git remote remove origin 2>&1 | Out-Null
+    }
+    git remote add origin $remoteUrl 2>&1 | Out-Null
 
     # Authenticate the push without embedding the token in .git/config.
     $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$token"))
-    git -c http.extraheader="AUTHORIZATION: basic $basic" push -u origin HEAD
+    $env:GIT_TERMINAL_PROMPT = "0"
+    git -c http.extraheader="AUTHORIZATION: basic $basic" push -u origin HEAD 2>&1 | ForEach-Object {
+        Write-Host $_
+    }
     if ($LASTEXITCODE -ne 0) { throw "git push failed" }
     Write-Host "Done: $remoteUrl"
 } finally {
