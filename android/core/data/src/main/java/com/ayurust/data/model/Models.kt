@@ -296,6 +296,15 @@ data class StoryPeer(
     val hasUnread: Boolean get() = stories.any { !it.viewed }
 }
 
+/** One viewer of a story, with the reaction they left (if any). */
+data class StoryViewer(
+    val userId: Long,
+    val name: String,
+    val username: String?,
+    val date: Long,
+    val reaction: String?,
+)
+
 /** Name, username and phone of the signed-in account. */
 data class SelfProfile(
     val id: Long,

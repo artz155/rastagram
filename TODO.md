@@ -81,15 +81,15 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [ ] Forward without the original author.
 - [ ] Contact cards: send, render, add to contacts.
 - [ ] Live location.
-- [ ] Story viewers list.
+- [x] Story viewers list (who watched and which reaction they left).
 - [ ] Story replies.
-- [ ] Kick/ban group members.
-- [ ] Promote/demote admins.
-- [ ] Participant search.
-- [ ] Invite links (create/revoke/copy).
+- [x] Kick/ban group members.
+- [x] Promote/demote admins.
+- [x] Participant search.
+- [x] Invite links (create/revoke/copy).
 - [ ] Edit group/channel title, description and photo.
 - [ ] Slow mode.
-- [ ] Chat export to JSON.
+- [x] Chat export to JSON.
 - [ ] Settings backup and restore.
 - [ ] Download list (active and finished files).
 - [ ] Auto-download rules (photos/videos/files per network).

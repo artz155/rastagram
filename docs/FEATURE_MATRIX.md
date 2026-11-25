@@ -31,6 +31,9 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Contact list and opening a contact | ✅ |
 | Create group (contacts multi-select) | ✅ |
 | Create channel (title + description) | ✅ |
+| Invite by @username, participant search, invite link copying | ✅ |
+| Kick/ban members, promote/demote admins | ✅ |
+| Chat export to JSON (share sheet) | ✅ |
 | Secret chats | ⛔ (needs end-to-end crypto implementation) |
 
 ## Messages
@@ -76,7 +79,8 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Ghost-aware read receipts | ✅ |
 | Posting photo/video stories | ✅ |
 | Reactions | ✅ |
-| Viewers list, replies, comments | ❌ |
+| Story viewers list | ✅ (watchers and their reactions) |
+| Story replies and comments | ❌ |
 
 ## People and profiles
 | Feature | Status |

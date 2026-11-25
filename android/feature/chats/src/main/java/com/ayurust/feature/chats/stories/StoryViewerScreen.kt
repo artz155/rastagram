@@ -20,10 +20,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +81,8 @@ fun StoryViewerScreen(
     onPrevious: () -> Unit,
     onRetry: () -> Unit,
     onReact: (String) -> Unit,
+    onOpenViewers: () -> Unit = {},
+    onCloseViewers: () -> Unit = {},
 ) {
     val strings = LocalUiStrings.current
     val peer = state.activePeerId?.let { id -> state.peers.firstOrNull { it.peerId == id } }
@@ -213,6 +219,13 @@ fun StoryViewerScreen(
                         color = Color.White.copy(alpha = 0.7f),
                     )
                 }
+                IconButton(onClick = onOpenViewers) {
+                    Icon(
+                        Icons.Filled.Visibility,
+                        contentDescription = "Viewers",
+                        tint = Color.White,
+                    )
+                }
                 IconButton(onClick = onClose) {
                     Icon(
                         Icons.Filled.Close,
@@ -263,6 +276,61 @@ fun StoryViewerScreen(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = if (story.caption.isBlank()) 26.dp else 104.dp),
             onReact = onReact,
+        )
+    }
+
+    val viewers = state.viewers
+    if (viewers != null || state.viewersLoading || state.viewersError != null) {
+        AlertDialog(
+            onDismissRequest = onCloseViewers,
+            title = { Text("Viewers") },
+            text = {
+                when {
+                    state.viewersLoading -> Box(
+                        Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator(Modifier.size(24.dp)) }
+
+                    state.viewersError != null -> Text(
+                        state.viewersError,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+
+                    viewers.isNullOrEmpty() -> Text("No views yet")
+
+                    else -> LazyColumn(Modifier.height(320.dp)) {
+                        items(viewers, key = { viewer -> viewer.userId }) { viewer ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        viewer.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!viewer.username.isNullOrBlank()) {
+                                        Text(
+                                            "@${viewer.username}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                                val reaction = viewer.reaction
+                                if (!reaction.isNullOrBlank()) {
+                                    Text(reaction, style = MaterialTheme.typography.titleMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onCloseViewers) { Text(strings.cancel) }
+            },
         )
     }
 }

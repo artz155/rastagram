@@ -376,6 +376,8 @@ fun AyuApp(
                 onPrevious = storiesViewModel::previous,
                 onRetry = storiesViewModel::retryCurrentStory,
                 onReact = storiesViewModel::reactToStory,
+                onOpenViewers = storiesViewModel::openViewers,
+                onCloseViewers = storiesViewModel::closeViewers,
             )
 
             Screen.Contacts -> ContactsScreen(

@@ -577,6 +577,22 @@ class NativeAyuBridge private constructor(
         core.telegramLeaveChat(chatId)
     }
 
+    override suspend fun telegramKickParticipant(chatId: Long, userId: Long): Unit = call {
+        core.telegramKickParticipant(chatId, userId)
+    }
+
+    override suspend fun telegramSetAdmin(
+        chatId: Long,
+        userId: Long,
+        admin: Boolean,
+    ): Unit = call {
+        core.telegramSetAdmin(chatId, userId, admin)
+    }
+
+    override suspend fun telegramExportInviteLink(chatId: Long): String = call {
+        core.telegramExportInviteLink(chatId)
+    }
+
     override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> = call {
         core.telegramStories().map { peer ->
             com.ayurust.data.model.StoryPeer(
@@ -609,6 +625,22 @@ class NativeAyuBridge private constructor(
 
     override suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean = call {
         core.telegramReadStories(peerId, maxId)
+    }
+
+    override suspend fun telegramStoryViewers(
+        peerId: Long,
+        storyId: Long,
+        limit: Int,
+    ): List<com.ayurust.data.model.StoryViewer> = call {
+        core.telegramStoryViewers(peerId, storyId, limit.toUInt()).map { viewer ->
+            com.ayurust.data.model.StoryViewer(
+                userId = viewer.userId,
+                name = viewer.name,
+                username = viewer.username,
+                date = viewer.date,
+                reaction = viewer.reaction,
+            )
+        }
     }
 
     override suspend fun telegramReactStory(

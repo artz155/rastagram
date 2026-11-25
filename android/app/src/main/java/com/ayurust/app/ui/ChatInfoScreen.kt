@@ -18,7 +18,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PersonAdd
@@ -49,7 +52,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ayurust.app.AppContainer
@@ -100,6 +106,10 @@ fun ChatInfoScreen(
     var membersLoading by remember(chatId) { mutableStateOf(false) }
     var membersFailed by remember(chatId) { mutableStateOf(false) }
     var membersReload by remember(chatId) { mutableIntStateOf(0) }
+    var membersQuery by remember(chatId) { mutableStateOf("") }
+    var managedMember by remember { mutableStateOf<Participant?>(null) }
+    var memberBusy by remember { mutableStateOf(false) }
+    var exportBusy by remember { mutableStateOf(false) }
     var ttlSeconds by remember(chatId) { mutableStateOf(0L) }
     var showTtl by remember(chatId) { mutableStateOf(false) }
     var ttlBusy by remember(chatId) { mutableStateOf(false) }
@@ -107,6 +117,8 @@ fun ChatInfoScreen(
     var clearBusy by remember(chatId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val strings = LocalUiStrings.current
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     LaunchedEffect(chatId) {
         chat = container.chatRepository.state.value.chats.firstOrNull { it.id == chatId }
@@ -222,6 +234,40 @@ fun ChatInfoScreen(
                             showInvite = true
                         },
                     )
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.Link,
+                        title = strings.inviteLink,
+                        subtitle = strings.inviteLinkDescription,
+                        onClick = {
+                            actionError = false
+                            scope.launch {
+                                container.telegramRepository.exportInviteLink(chatId)
+                                    .onSuccess { link ->
+                                        clipboard.setText(AnnotatedString(link))
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            strings.linkCopied,
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                    .onFailure { actionError = true }
+                            }
+                        },
+                    )
+                    if (members.isNotEmpty()) {
+                        OutlinedTextField(
+                            value = membersQuery,
+                            onValueChange = { membersQuery = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            placeholder = { Text(strings.findMembers) },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(Icons.Filled.Search, contentDescription = null)
+                            },
+                        )
+                    }
                     when {
                         membersLoading -> Box(
                             Modifier.fillMaxWidth()
@@ -245,14 +291,33 @@ fun ChatInfoScreen(
                             divider = false,
                         )
 
-                        else -> members.forEachIndexed { index, member ->
-                            MemberRow(
-                                name = member.name,
-                                username = member.username,
-                                divider = index != members.lastIndex,
-                                admin = member.admin,
-                                onClick = { onOpenUser(member.userId) },
-                            )
+                        else -> {
+                            val query = membersQuery.trim().lowercase()
+                            val visible = if (query.isEmpty()) {
+                                members
+                            } else {
+                                members.filter { member ->
+                                    member.name.lowercase().contains(query) ||
+                                        member.username?.lowercase()?.contains(query) == true
+                                }
+                            }
+                            if (visible.isEmpty()) {
+                                TelegramSettingsRow(
+                                    title = strings.membersEmpty,
+                                    divider = false,
+                                )
+                            } else {
+                                visible.forEachIndexed { index, member ->
+                                    MemberRow(
+                                        name = member.name,
+                                        username = member.username,
+                                        divider = index != visible.lastIndex,
+                                        admin = member.admin,
+                                        onClick = { onOpenUser(member.userId) },
+                                        onManage = { managedMember = member },
+                                    )
+                                }
+                            }
                         }
                     }
                     TelegramSettingsRow(
@@ -303,6 +368,32 @@ fun ChatInfoScreen(
                     divider = false,
                     enabled = !ttlBusy,
                     onClick = { showTtl = true },
+                )
+                TelegramSettingsRow(
+                    icon = Icons.Filled.FileDownload,
+                    title = strings.exportChat,
+                    subtitle = strings.exportChatDescription,
+                    divider = false,
+                    enabled = !exportBusy,
+                    onClick = {
+                        actionError = false
+                        scope.launch {
+                            exportBusy = true
+                            val file = runCatching {
+                                exportChatJson(context, container, chatId)
+                            }.getOrNull()
+                            if (file == null) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    strings.actionFailed,
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                shareExport(context, file, strings.exportChatTitle)
+                            }
+                            exportBusy = false
+                        }
+                    },
                 )
             }
         }
@@ -501,6 +592,69 @@ fun ChatInfoScreen(
             },
         )
     }
+
+    managedMember?.let { member ->
+        AlertDialog(
+            onDismissRequest = { if (!memberBusy) managedMember = null },
+            title = { Text(member.name) },
+            text = {
+                Column {
+                    TextButton(
+                        enabled = !memberBusy,
+                        onClick = {
+                            scope.launch {
+                                memberBusy = true
+                                actionError = false
+                                container.telegramRepository
+                                    .setAdmin(chatId, member.userId, !member.admin)
+                                    .onSuccess {
+                                        managedMember = null
+                                        membersReload += 1
+                                    }
+                                    .onFailure { actionError = true }
+                                memberBusy = false
+                            }
+                        },
+                    ) { Text(if (member.admin) strings.removeAdmin else strings.makeAdmin) }
+                    TextButton(
+                        enabled = !memberBusy,
+                        onClick = {
+                            scope.launch {
+                                memberBusy = true
+                                actionError = false
+                                container.telegramRepository
+                                    .kickParticipant(chatId, member.userId)
+                                    .onSuccess {
+                                        managedMember = null
+                                        membersReload += 1
+                                    }
+                                    .onFailure { actionError = true }
+                                memberBusy = false
+                            }
+                        },
+                    ) {
+                        Text(
+                            strings.removeMember,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (actionError) {
+                        Text(
+                            strings.actionFailed,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !memberBusy,
+                    onClick = { managedMember = null },
+                ) { Text(strings.cancel) }
+            },
+        )
+    }
 }
 
 @Composable
@@ -510,12 +664,14 @@ private fun MemberRow(
     divider: Boolean,
     admin: Boolean = false,
     onClick: () -> Unit,
+    onManage: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         Row(
             modifier = Modifier.fillMaxWidth()
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(start = 16.dp, end = if (onManage != null) 4.dp else 16.dp, top = 8.dp,
+                    bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             InitialsAvatar(title = name, color = 0xFF3390EC.toInt(), size = 42.dp)
@@ -537,9 +693,82 @@ private fun MemberRow(
                     )
                 }
             }
+            if (onManage != null) {
+                IconButton(onClick = onManage) {
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = "Member actions",
+                    )
+                }
+            }
         }
         if (divider) {
             HorizontalDivider(modifier = Modifier.padding(start = 70.dp), thickness = 0.5.dp)
         }
     }
+}
+
+/**
+ * Writes the cached history of [chatId] to a JSON file under `cache/media`.
+ *
+ * Pages older messages until the local database is exhausted or 10 000 rows are
+ * collected; returns `null` when there is nothing to export.
+ */
+private suspend fun exportChatJson(
+    context: android.content.Context,
+    container: AppContainer,
+    chatId: Long,
+): java.io.File? {
+    val bridge = container.bridgeProvider.bridge ?: return null
+    val collected = ArrayList<com.ayurust.data.model.Message>()
+    var before: Long? = null
+    while (collected.size < 10_000) {
+        val page = bridge.loadMessages(chatId, before, 200)
+        if (page.messages.isEmpty()) break
+        collected += page.messages
+        val next = page.nextBeforeId
+        if (page.reachedStart || next == null || next == before) break
+        before = next
+    }
+    if (collected.isEmpty()) return null
+    val array = org.json.JSONArray()
+    collected.sortedBy { it.sentAt }.forEach { message ->
+        val row = org.json.JSONObject()
+        row.put("id", message.id)
+        row.put("date", message.sentAt)
+        row.put("outgoing", message.outgoing)
+        row.put("text", message.text)
+        row.put("deleted", message.deleted)
+        row.put("edited", message.edited)
+        message.replyTo?.let { row.put("replyTo", it) }
+        message.media?.let { media ->
+            row.put("mediaKind", media.kind.name.lowercase())
+            row.put("mediaSize", media.sizeBytes)
+            row.put("mimeType", media.mimeType)
+        }
+        array.put(row)
+    }
+    val file = java.io.File(java.io.File(context.cacheDir, "media"), "chat-$chatId-export.json")
+    file.parentFile?.mkdirs()
+    file.writeText(array.toString(2))
+    return file
+}
+
+/** Shares an exported file through the system share sheet. */
+private fun shareExport(
+    context: android.content.Context,
+    file: java.io.File,
+    title: String,
+) {
+    val uri = androidx.core.content.FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.files",
+        file,
+    )
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "application/json"
+        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(android.content.Intent.createChooser(send, title))
 }

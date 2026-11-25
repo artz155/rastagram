@@ -172,6 +172,15 @@ pub struct FfiStoryPeer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiStoryViewer {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub date: i64,
+    pub reaction: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPluginScript {
     /// Absolute path of the extracted plugin directory or script.
     pub path: String,
@@ -2021,6 +2030,30 @@ impl AyuCore {
             .collect())
     }
 
+    /// Viewers of one story (who watched it and which reaction was left).
+    pub fn telegram_story_viewers(
+        &self,
+        peer_id: i64,
+        story_id: i64,
+        limit: u32,
+    ) -> AyuResult<Vec<FfiStoryViewer>> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session
+            .story_viewers(peer_id, story_id, limit)?
+            .into_iter()
+            .map(|viewer| FfiStoryViewer {
+                user_id: viewer.user_id,
+                name: viewer.name,
+                username: viewer.username,
+                date: viewer.date,
+                reaction: viewer.reaction,
+            })
+            .collect())
+    }
+
     /// Recent members of a group, megagroup or channel.
     pub fn telegram_participants(
         &self,
@@ -2081,6 +2114,35 @@ impl AyuCore {
         let mut state = self.lock();
         state.store.delete_chat(chat_id)?;
         Ok(())
+    }
+
+    /// Removes a member from a group, megagroup or channel.
+    pub fn telegram_kick_participant(&self, chat_id: i64, user_id: i64) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.kick_participant(chat_id, user_id)?;
+        Ok(())
+    }
+
+    /// Grants a moderator role (`admin = true`) or removes every admin right.
+    pub fn telegram_set_admin(&self, chat_id: i64, user_id: i64, admin: bool) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.set_admin(chat_id, user_id, admin)?;
+        Ok(())
+    }
+
+    /// Primary invite link of a group or channel; created on demand.
+    pub fn telegram_export_invite_link(&self, chat_id: i64) -> AyuResult<String> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.export_invite_link(chat_id)?)
     }
 
     /// Resolves a username and registers a local chat row for it.

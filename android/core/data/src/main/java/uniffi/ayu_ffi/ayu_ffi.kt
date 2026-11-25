@@ -801,6 +801,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_edit_message(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_export_invite_link(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_message(
@@ -812,6 +814,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_is_authorized(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_join_chat(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_kick_participant(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_leave_chat(
     ): Int
@@ -883,6 +887,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_sessions(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_admin(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_blocked(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_chat_ttl(
@@ -900,6 +906,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_state(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_stories(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_story_viewers(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_submit_code(
     ): Int
@@ -1089,6 +1097,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_edit_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_export_invite_link(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_history(`ptr`: Long,`chatId`: Long,`limit`: Int,`beforeId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_fetch_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1101,6 +1111,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_join_chat(`ptr`: Long,`link`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_kick_participant(`ptr`: Long,`chatId`: Long,`userId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_leave_chat(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_logout(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1171,6 +1183,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_admin(`ptr`: Long,`chatId`: Long,`userId`: Long,`admin`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_blocked(`ptr`: Long,`chatId`: Long,`blocked`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_chat_ttl(`ptr`: Long,`chatId`: Long,`periodSecs`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1188,6 +1202,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_stories(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_story_viewers(`ptr`: Long,`peerId`: Long,`storyId`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_code(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1531,6 +1547,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_edit_message() and 0xFFFF) != 65479) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_export_invite_link() and 0xFFFF) != 25183) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_fetch_history() and 0xFFFF) != 16790) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1547,6 +1566,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_join_chat() and 0xFFFF) != 29240) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_kick_participant() and 0xFFFF) != 44400) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_leave_chat() and 0xFFFF) != 27402) {
@@ -1654,6 +1676,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_sessions() and 0xFFFF) != 9924) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_admin() and 0xFFFF) != 9532) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_blocked() and 0xFFFF) != 7985) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1679,6 +1704,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_stories() and 0xFFFF) != 12621) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_story_viewers() and 0xFFFF) != 10754) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_submit_code() and 0xFFFF) != 56912) {
@@ -2431,6 +2459,11 @@ public interface AyuCoreInterface {
      */
     fun `telegramEditMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `text`: kotlin.String): FfiMessage
     
+    /**
+     * Primary invite link of a group or channel; created on demand.
+     */
+    fun `telegramExportInviteLink`(`chatId`: kotlin.Long): kotlin.String
+    
     fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt, `beforeId`: kotlin.Long?): List<FfiMessage>
     
     /**
@@ -2459,6 +2492,11 @@ public interface AyuCoreInterface {
      * dialog locally so it opens immediately.
      */
     fun `telegramJoinChat`(`link`: kotlin.String): FfiChat
+    
+    /**
+     * Removes a member from a group, megagroup or channel.
+     */
+    fun `telegramKickParticipant`(`chatId`: kotlin.Long, `userId`: kotlin.Long)
     
     /**
      * Leaves a group or channel. The local chat row is removed on success so
@@ -2636,6 +2674,11 @@ public interface AyuCoreInterface {
     fun `telegramSessions`(): List<FfiSession>
     
     /**
+     * Grants a moderator role (`admin = true`) or removes every admin right.
+     */
+    fun `telegramSetAdmin`(`chatId`: kotlin.Long, `userId`: kotlin.Long, `admin`: kotlin.Boolean)
+    
+    /**
      * Blocks or unblocks another account.
      */
     fun `telegramSetBlocked`(`chatId`: kotlin.Long, `blocked`: kotlin.Boolean)
@@ -2677,6 +2720,11 @@ public interface AyuCoreInterface {
      * Active stories grouped by peer, with chat titles from the local cache.
      */
     fun `telegramStories`(): List<FfiStoryPeer>
+    
+    /**
+     * Viewers of one story (who watched it and which reaction was left).
+     */
+    fun `telegramStoryViewers`(`peerId`: kotlin.Long, `storyId`: kotlin.Long, `limit`: kotlin.UInt): List<FfiStoryViewer>
     
     fun `telegramSubmitCode`(`code`: kotlin.String): FfiTelegramState
     
@@ -3906,6 +3954,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
+    /**
+     * Primary invite link of a group or channel; created on demand.
+     */
+    @Throws(AyuException::class)override fun `telegramExportInviteLink`(`chatId`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_export_invite_link(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(AyuException::class)override fun `telegramFetchHistory`(`chatId`: kotlin.Long, `limit`: kotlin.UInt, `beforeId`: kotlin.Long?): List<FfiMessage> {
             return FfiConverterSequenceTypeFfiMessage.lift(
     callWithHandle {
@@ -4015,6 +4081,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Removes a member from a group, megagroup or channel.
+     */
+    @Throws(AyuException::class)override fun `telegramKickParticipant`(`chatId`: kotlin.Long, `userId`: kotlin.Long)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_kick_participant(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`userId`),_status)
+}
+    }
+    
     
 
     
@@ -4695,6 +4779,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * Grants a moderator role (`admin = true`) or removes every admin right.
+     */
+    @Throws(AyuException::class)override fun `telegramSetAdmin`(`chatId`: kotlin.Long, `userId`: kotlin.Long, `admin`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_set_admin(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`userId`),
+        FfiConverterBoolean.lower(`admin`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Blocks or unblocks another account.
      */
     @Throws(AyuException::class)override fun `telegramSetBlocked`(`chatId`: kotlin.Long, `blocked`: kotlin.Boolean)
@@ -4846,6 +4949,26 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_stories(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Viewers of one story (who watched it and which reaction was left).
+     */
+    @Throws(AyuException::class)override fun `telegramStoryViewers`(`peerId`: kotlin.Long, `storyId`: kotlin.Long, `limit`: kotlin.UInt): List<FfiStoryViewer> {
+            return FfiConverterSequenceTypeFfiStoryViewer.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_story_viewers(
+        it,
+        
+        FfiConverterLong.lower(`peerId`),
+        FfiConverterLong.lower(`storyId`),
+        FfiConverterUInt.lower(`limit`),_status)
 }
     }
     )
@@ -7093,6 +7216,59 @@ public object FfiConverterTypeFfiStoryPeer: FfiConverterRustBuffer<FfiStoryPeer>
             FfiConverterString.write(value.`title`, buf)
             FfiConverterLong.write(value.`maxReadId`, buf)
             FfiConverterSequenceTypeFfiStory.write(value.`stories`, buf)
+    }
+}
+
+
+
+data class FfiStoryViewer (
+    var `userId`: kotlin.Long
+    , 
+    var `name`: kotlin.String
+    , 
+    var `username`: kotlin.String?
+    , 
+    var `date`: kotlin.Long
+    , 
+    var `reaction`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiStoryViewer: FfiConverterRustBuffer<FfiStoryViewer> {
+    override fun read(buf: ByteBuffer): FfiStoryViewer {
+        return FfiStoryViewer(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiStoryViewer) = (
+            FfiConverterLong.allocationSize(value.`userId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`username`) +
+            FfiConverterLong.allocationSize(value.`date`) +
+            FfiConverterOptionalString.allocationSize(value.`reaction`)
+    )
+
+    override fun write(value: FfiStoryViewer, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`userId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`username`, buf)
+            FfiConverterLong.write(value.`date`, buf)
+            FfiConverterOptionalString.write(value.`reaction`, buf)
     }
 }
 
@@ -9373,6 +9549,34 @@ public object FfiConverterSequenceTypeFfiStoryPeer: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiStoryPeer.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiStoryViewer: FfiConverterRustBuffer<List<FfiStoryViewer>> {
+    override fun read(buf: ByteBuffer): List<FfiStoryViewer> {
+        val len = buf.getInt()
+        return List<FfiStoryViewer>(len) {
+            FfiConverterTypeFfiStoryViewer.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiStoryViewer>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiStoryViewer.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiStoryViewer>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiStoryViewer.write(it, buf)
         }
     }
 }

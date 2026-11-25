@@ -46,6 +46,10 @@ data class StoriesUiState(
     val addError: String? = null,
     /** Failure of the last story reaction, shown inside the viewer. */
     val reactionError: String? = null,
+    /** Viewers dialog: `null` closed, otherwise the fetched (possibly empty) list. */
+    val viewers: List<com.ayurust.data.model.StoryViewer>? = null,
+    val viewersLoading: Boolean = false,
+    val viewersError: String? = null,
 )
 
 /**
@@ -228,8 +232,39 @@ class StoriesViewModel(
     }
 
     /** Toggles the account's reaction to the open story. */
-    fun reactToStory(emoticon: String) {
+    /** Loads the viewer list for the story currently on screen. */
+    fun openViewers() {
         val current = _state.value
+        val peer = activePeer(current) ?: return
+        val story = peer.stories.getOrNull(current.index) ?: return
+        _state.update {
+            it.copy(viewers = emptyList(), viewersLoading = true, viewersError = null)
+        }
+        viewModelScope.launch {
+            telegram.storyViewers(peer.peerId, story.id)
+                .onSuccess { list ->
+                    _state.update { it.copy(viewers = list, viewersLoading = false) }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            viewers = null,
+                            viewersLoading = false,
+                            viewersError = error.message ?: "viewers are unavailable",
+                        )
+                    }
+                }
+        }
+    }
+
+    /** Closes the viewers dialog without touching the viewer itself. */
+    fun closeViewers() {
+        _state.update {
+            it.copy(viewers = null, viewersLoading = false, viewersError = null)
+        }
+    }
+
+    fun reactToStory(emoticon: String) {        val current = _state.value
         val peer = activePeer(current) ?: return
         val story = peer.stories.getOrNull(current.index) ?: return
         val target = if (story.sentReaction == emoticon) null else emoticon

@@ -215,6 +215,9 @@ class ChatRepositoryTest {
             username: String,
         ): com.ayurust.data.model.Participant = error("not used")
         override suspend fun telegramLeaveChat(chatId: Long) = Unit
+        override suspend fun telegramKickParticipant(chatId: Long, userId: Long) = Unit
+        override suspend fun telegramSetAdmin(chatId: Long, userId: Long, admin: Boolean) = Unit
+        override suspend fun telegramExportInviteLink(chatId: Long): String = ""
         override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> =
             emptyList()
         override suspend fun telegramDownloadStoryMedia(
@@ -223,6 +226,11 @@ class ChatRepositoryTest {
             path: String,
         ): Long = 0L
         override suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean = false
+        override suspend fun telegramStoryViewers(
+            peerId: Long,
+            storyId: Long,
+            limit: Int,
+        ): List<com.ayurust.data.model.StoryViewer> = emptyList()
         override suspend fun telegramReactStory(peerId: Long, storyId: Long, emoticon: String?) = Unit
         override suspend fun telegramRecentStickers() =
             emptyList<com.ayurust.data.model.Sticker>()

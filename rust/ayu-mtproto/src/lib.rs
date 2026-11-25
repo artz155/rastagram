@@ -326,6 +326,16 @@ pub struct RemoteStoryPeer {
     pub stories: Vec<RemoteStory>,
 }
 
+/// One viewer of a story, with an optional reaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteStoryViewer {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub date: i64,
+    pub reaction: Option<String>,
+}
+
 /// Options for [`TelegramSession::send_file`].
 pub struct OutgoingFile<'a> {
     pub is_video: bool,
@@ -2626,6 +2636,72 @@ impl TelegramSession {
         Ok(())
     }
 
+    /// Removes a member from a group, megagroup or channel.
+    ///
+    /// The account needs the "ban users" right; the server rejects the call
+    /// otherwise and the error reaches the caller unchanged.
+    pub fn kick_participant(&mut self, chat_id: i64, user_id: i64) -> Result<(), MtError> {
+        let chat = self.peer_ref(chat_id)?;
+        let user = self.peer_ref(user_id)?;
+        self.runtime
+            .block_on(self.client.kick_participant(chat, user))
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Grants or revokes a standard moderator role.
+    ///
+    /// Promotion grants change-info, delete-messages, ban-users, invite-users
+    /// and pin-messages; demotion clears every right, which turns the user back
+    /// into a regular member.
+    pub fn set_admin(&mut self, chat_id: i64, user_id: i64, admin: bool) -> Result<(), MtError> {
+        let chat = self.peer_ref(chat_id)?;
+        let user = self.peer_ref(user_id)?;
+        let result = if admin {
+            self.runtime.block_on(
+                self.client
+                    .set_admin_rights(chat, user)
+                    .change_info(true)
+                    .delete_messages(true)
+                    .ban_users(true)
+                    .invite_users(true)
+                    .pin_messages(true),
+            )
+        } else {
+            self.runtime
+                .block_on(self.client.set_admin_rights(chat, user))
+        };
+        result.map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Returns the primary invite link for a group or channel, creating one on
+    /// the server if the chat has none yet.
+    pub fn export_invite_link(&mut self, chat_id: i64) -> Result<String, MtError> {
+        use grammers_client::tl;
+
+        let peer = self.peer_ref(chat_id)?;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::ExportChatInvite {
+                        legacy_revoke_permanent: false,
+                        request_needed: false,
+                        peer: peer.into(),
+                        expire_date: None,
+                        usage_limit: None,
+                        title: None,
+                        subscription_pricing: None,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        match response {
+            tl::enums::ExportedChatInvite::ChatInviteExported(invite) => Ok(invite.link),
+            tl::enums::ExportedChatInvite::ChatInvitePublicJoinRequests => {
+                Err(MtError::Config("chat only accepts join requests".into()))
+            }
+        }
+    }
+
     /// Updates the signed-in account's name and bio.
     pub fn update_profile(
         &mut self,
@@ -3091,6 +3167,60 @@ impl TelegramSession {
             }))
             .map_err(|error| MtError::Network(error.to_string()))?;
         Ok(())
+    }
+
+    /// Viewers of a story with the reaction each one left. Blocked accounts are
+    /// filtered out client-side, matching what Telegram shows.
+    pub fn story_viewers(
+        &mut self,
+        peer_id: i64,
+        story_id: i64,
+        limit: u32,
+    ) -> Result<Vec<RemoteStoryViewer>, MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(peer_id)?;
+        let limit = limit.clamp(1, 100) as i32;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::stories::GetStoryViewsList {
+                        just_contacts: false,
+                        reactions_first: false,
+                        forwards_first: false,
+                        peer: peer.into(),
+                        q: None,
+                        id: story_id.clamp(1, i32::MAX as i64) as i32,
+                        offset: String::new(),
+                        limit,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::stories::StoryViewsList::List(list) = response;
+        let users = participant_users(list.users);
+        Ok(list
+            .views
+            .into_iter()
+            .filter_map(|entry| match entry {
+                tl::enums::StoryView::View(view) => {
+                    if view.blocked || view.blocked_my_stories_from {
+                        return None;
+                    }
+                    let participant = remote_participant(users.get(&view.user_id)?);
+                    Some(RemoteStoryViewer {
+                        user_id: view.user_id,
+                        name: participant.name,
+                        username: participant.username,
+                        date: i64::from(view.date),
+                        reaction: match view.reaction {
+                            Some(tl::enums::Reaction::Emoji(reaction)) => Some(reaction.emoticon),
+                            _ => None,
+                        },
+                    })
+                }
+                _ => None,
+            })
+            .collect())
     }
 
     /// Translates one message through Telegram's server-side translator.

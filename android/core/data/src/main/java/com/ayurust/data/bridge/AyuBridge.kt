@@ -161,9 +161,17 @@ interface AyuBridge {
     suspend fun telegramInviteToGroup(chatId: Long, username: String): com.ayurust.data.model.Participant
     /** Leaves a group or channel and drops its local chat row. */
     suspend fun telegramLeaveChat(chatId: Long)
+    suspend fun telegramKickParticipant(chatId: Long, userId: Long)
+    suspend fun telegramSetAdmin(chatId: Long, userId: Long, admin: Boolean)
+    suspend fun telegramExportInviteLink(chatId: Long): String
     suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer>
     suspend fun telegramDownloadStoryMedia(peerId: Long, storyId: Long, path: String): Long
     suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean
+    suspend fun telegramStoryViewers(
+        peerId: Long,
+        storyId: Long,
+        limit: Int = 100,
+    ): List<com.ayurust.data.model.StoryViewer>
     suspend fun telegramReactStory(peerId: Long, storyId: Long, emoticon: String?)
     suspend fun telegramRecentStickers(): List<com.ayurust.data.model.Sticker>
     suspend fun telegramDownloadStickerThumb(stickerId: Long, path: String): Long

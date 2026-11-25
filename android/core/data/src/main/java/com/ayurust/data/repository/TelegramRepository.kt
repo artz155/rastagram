@@ -302,6 +302,21 @@ class TelegramRepository(
         it.telegramLeaveChat(chatId)
     }
 
+    /** Removes a member from a group or channel (needs the ban-users right). */
+    suspend fun kickParticipant(chatId: Long, userId: Long): Result<Unit> = callResult {
+        it.telegramKickParticipant(chatId, userId)
+    }
+
+    /** Grants a moderator role or removes every admin right. */
+    suspend fun setAdmin(chatId: Long, userId: Long, admin: Boolean): Result<Unit> = callResult {
+        it.telegramSetAdmin(chatId, userId, admin)
+    }
+
+    /** Primary invite link of a group or channel, created on demand. */
+    suspend fun exportInviteLink(chatId: Long): Result<String> = callResult {
+        it.telegramExportInviteLink(chatId)
+    }
+
     suspend fun startChat(username: String): Result<com.ayurust.data.model.Chat> = callResult {
         it.telegramStartChat(username)
     }
@@ -419,6 +434,11 @@ class TelegramRepository(
     suspend fun readStories(peerId: Long, maxId: Long): Result<Boolean> = callResult {
         it.telegramReadStories(peerId, maxId)
     }
+
+    suspend fun storyViewers(peerId: Long, storyId: Long): Result<List<com.ayurust.data.model.StoryViewer>> =
+        callResult {
+            it.telegramStoryViewers(peerId, storyId)
+        }
 
     suspend fun recentStickers(): Result<List<com.ayurust.data.model.Sticker>> = callResult {
         it.telegramRecentStickers()
