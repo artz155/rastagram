@@ -218,6 +218,8 @@ class ChatRepositoryTest {
         override suspend fun telegramKickParticipant(chatId: Long, userId: Long) = Unit
         override suspend fun telegramSetAdmin(chatId: Long, userId: Long, admin: Boolean) = Unit
         override suspend fun telegramExportInviteLink(chatId: Long): String = ""
+        override suspend fun telegramEditChatTitle(chatId: Long, title: String) = Unit
+        override suspend fun telegramSetSlowMode(chatId: Long, seconds: Long) = Unit
         override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> =
             emptyList()
         override suspend fun telegramDownloadStoryMedia(

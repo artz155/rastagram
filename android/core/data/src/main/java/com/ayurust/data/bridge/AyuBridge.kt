@@ -164,6 +164,8 @@ interface AyuBridge {
     suspend fun telegramKickParticipant(chatId: Long, userId: Long)
     suspend fun telegramSetAdmin(chatId: Long, userId: Long, admin: Boolean)
     suspend fun telegramExportInviteLink(chatId: Long): String
+    suspend fun telegramEditChatTitle(chatId: Long, title: String)
+    suspend fun telegramSetSlowMode(chatId: Long, seconds: Long)
     suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer>
     suspend fun telegramDownloadStoryMedia(peerId: Long, storyId: Long, path: String): Long
     suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean

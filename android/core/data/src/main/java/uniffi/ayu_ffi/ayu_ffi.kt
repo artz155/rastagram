@@ -799,6 +799,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_thumbnail(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_edit_chat_title(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_edit_message(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_export_invite_link(
@@ -900,6 +902,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_online(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_privacy(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_slow_mode(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_start_chat(
     ): Int
@@ -1095,6 +1099,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_thumbnail(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,`maxWidth`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_edit_chat_title(`ptr`: Long,`chatId`: Long,`title`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_edit_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_export_invite_link(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1196,6 +1202,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_online(`ptr`: Long,`online`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_privacy(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_set_slow_mode(`ptr`: Long,`chatId`: Long,`seconds`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_start_chat(`ptr`: Long,`username`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1544,6 +1552,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_thumbnail() and 0xFFFF) != 63955) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_edit_chat_title() and 0xFFFF) != 13658) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_edit_message() and 0xFFFF) != 65479) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1695,6 +1706,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_privacy() and 0xFFFF) != 6884) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_set_slow_mode() and 0xFFFF) != 61884) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_start_chat() and 0xFFFF) != 42234) {
@@ -2455,6 +2469,11 @@ public interface AyuCoreInterface {
     fun `telegramDownloadThumbnail`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String, `maxWidth`: kotlin.UInt): kotlin.ULong
     
     /**
+     * Renames a group or channel.
+     */
+    fun `telegramEditChatTitle`(`chatId`: kotlin.Long, `title`: kotlin.String)
+    
+    /**
      * Edits a message's text; storage keeps the previous version.
      */
     fun `telegramEditMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `text`: kotlin.String): FfiMessage
@@ -2708,6 +2727,11 @@ public interface AyuCoreInterface {
      * Rewrites one account privacy rule.
      */
     fun `telegramSetPrivacy`(`key`: kotlin.String, `value`: FfiPrivacy)
+    
+    /**
+     * Sets the slow-mode interval (seconds; 0 disables it).
+     */
+    fun `telegramSetSlowMode`(`chatId`: kotlin.Long, `seconds`: kotlin.Long)
     
     /**
      * Resolves a username and registers a local chat row for it.
@@ -3935,6 +3959,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * Renames a group or channel.
+     */
+    @Throws(AyuException::class)override fun `telegramEditChatTitle`(`chatId`: kotlin.Long, `title`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_edit_chat_title(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterString.lower(`title`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Edits a message's text; storage keeps the previous version.
      */
     @Throws(AyuException::class)override fun `telegramEditMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `text`: kotlin.String): FfiMessage {
@@ -4902,6 +4944,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         
         FfiConverterString.lower(`key`),
         FfiConverterTypeFfiPrivacy.lower(`value`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Sets the slow-mode interval (seconds; 0 disables it).
+     */
+    @Throws(AyuException::class)override fun `telegramSetSlowMode`(`chatId`: kotlin.Long, `seconds`: kotlin.Long)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_set_slow_mode(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`seconds`),_status)
 }
     }
     

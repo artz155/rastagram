@@ -317,6 +317,16 @@ class TelegramRepository(
         it.telegramExportInviteLink(chatId)
     }
 
+    /** Renames a group or channel; the local cache is updated by the core. */
+    suspend fun editChatTitle(chatId: Long, title: String): Result<Unit> = callResult {
+        it.telegramEditChatTitle(chatId, title.trim())
+    }
+
+    /** Sets the slow-mode interval (seconds; 0 disables it). */
+    suspend fun setSlowMode(chatId: Long, seconds: Long): Result<Unit> = callResult {
+        it.telegramSetSlowMode(chatId, seconds)
+    }
+
     suspend fun startChat(username: String): Result<com.ayurust.data.model.Chat> = callResult {
         it.telegramStartChat(username)
     }

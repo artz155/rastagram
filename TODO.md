@@ -87,10 +87,10 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Promote/demote admins.
 - [x] Participant search.
 - [x] Invite links (create/revoke/copy).
-- [ ] Edit group/channel title, description and photo.
-- [ ] Slow mode.
+- [x] Edit group/channel title (description and photo still pending).
+- [x] Slow mode.
 - [x] Chat export to JSON.
-- [ ] Settings backup and restore.
+- [x] Settings backup and restore.
 - [ ] Download list (active and finished files).
 - [ ] Auto-download rules (photos/videos/files per network).
 - [ ] Jump to date in a chat.

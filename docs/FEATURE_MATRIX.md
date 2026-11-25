@@ -33,6 +33,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Create channel (title + description) | ✅ |
 | Invite by @username, participant search, invite link copying | ✅ |
 | Kick/ban members, promote/demote admins | ✅ |
+| Rename groups/channels, slow mode | ✅ |
 | Chat export to JSON (share sheet) | ✅ |
 | Secret chats | ⛔ (needs end-to-end crypto implementation) |
 
@@ -104,6 +105,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Notifications with per-chat alerts, quick reply, muted skip | ✅ |
 | Notification settings (master, preview, screen-off only) | ✅ |
 | Localisation | EN + RU (241 keys; chats, stories, settings, profiles, plugins, group/channel creation) |
+| Settings backup and restore (local JSON) | ✅ |
 
 ## Calls and live features
 | Feature | Status |

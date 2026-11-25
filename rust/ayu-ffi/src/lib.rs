@@ -2145,6 +2145,33 @@ impl AyuCore {
         Ok(session.export_invite_link(chat_id)?)
     }
 
+    /// Renames a group or channel.
+    pub fn telegram_edit_chat_title(&self, chat_id: i64, title: String) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.edit_chat_title(chat_id, &title)?;
+        drop(guard);
+        let mut state = self.lock();
+        if let Some(chat) = state.store.chat(chat_id)? {
+            let mut updated = chat.clone();
+            updated.title = title;
+            state.store.upsert_chat(&updated, now_unix_ms())?;
+        }
+        Ok(())
+    }
+
+    /// Sets the slow-mode interval (seconds; 0 disables it).
+    pub fn telegram_set_slow_mode(&self, chat_id: i64, seconds: i64) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.set_slow_mode(chat_id, seconds)?;
+        Ok(())
+    }
+
     /// Resolves a username and registers a local chat row for it.
     pub fn telegram_start_chat(&self, username: String) -> AyuResult<FfiChat> {
         let resolved = {

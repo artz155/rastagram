@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Swipe
@@ -67,6 +69,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -130,6 +134,7 @@ fun SettingsScreen(
     var cacheQuotaMb by remember { mutableStateOf(mediaCacheSettings.quotaMb) }
     var accentDialogOpen by remember { mutableStateOf(false) }
     var wallpaperDialogOpen by remember { mutableStateOf(false) }
+    var restoreNotice by remember { mutableStateOf<String?>(null) }
     var textSizeOpen by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
     var sessions by remember { mutableStateOf<List<com.ayurust.data.model.Session>>(emptyList()) }
@@ -150,6 +155,25 @@ fun SettingsScreen(
     var updateUrlDraft by remember { mutableStateOf(container.updates.manifestUrl) }
     var updateEditingUrl by remember { mutableStateOf(false) }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            val raw = runCatching {
+                container.appContext.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()?.use { reader -> reader.readText() }
+            }.getOrNull()
+            if (raw == null) {
+                restoreNotice = strings.restoreFailed
+            } else {
+                runCatching { com.ayurust.app.SettingsBackup.restore(container.appContext, raw) }
+                    .onSuccess { count ->
+                        restoreNotice = String.format(strings.restoreDone, count)
+                    }
+                    .onFailure { restoreNotice = strings.restoreFailed }
+            }
+        }
+    }
 
     val checkForUpdates: () -> Unit = {
         updateError = null
@@ -493,6 +517,52 @@ fun SettingsScreen(
                             filtersOpen = true
                         }
                     },
+                )
+            }
+            item(key = "backup-settings") {
+                SettingAction(
+                    icon = Icons.Filled.Backup,
+                    tone = TelegramTileTone.Green,
+                    title = strings.backupSettings,
+                    description = strings.backupSettingsDescription,
+                    onClick = {
+                        runCatching {
+                            val file = java.io.File(
+                                java.io.File(container.appContext.cacheDir, "media"),
+                                "ayu-settings.json",
+                            )
+                            file.parentFile?.mkdirs()
+                            file.writeText(
+                                com.ayurust.app.SettingsBackup.export(container.appContext),
+                            )
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                container.appContext,
+                                "${container.appContext.packageName}.files",
+                                file,
+                            )
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                                .apply {
+                                    type = "application/json"
+                                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                    addFlags(
+                                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                                    )
+                                }
+                            container.appContext.startActivity(
+                                android.content.Intent.createChooser(send, strings.backupSettings)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                )
+            }
+            item(key = "restore-settings") {
+                SettingAction(
+                    icon = Icons.Filled.Restore,
+                    tone = TelegramTileTone.Green,
+                    title = strings.restoreSettings,
+                    description = restoreNotice ?: strings.restoreSettingsDescription,
+                    onClick = { restoreLauncher.launch("application/json") },
                 )
             }
             item(key = "appearance") {

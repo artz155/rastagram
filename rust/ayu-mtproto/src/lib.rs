@@ -2673,6 +2673,76 @@ impl TelegramSession {
         result.map_err(|error| MtError::Network(error.to_string()))
     }
 
+    /// Renames a group or channel. Basic groups use `messages.editChatTitle`,
+    /// megagroups and channels use `channels.editTitle`.
+    pub fn edit_chat_title(&mut self, chat_id: i64, title: &str) -> Result<(), MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(MtError::Config("title cannot be empty".into()));
+        }
+        let peer = self.peer_ref(chat_id)?;
+        let raw_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Session("chat has no id".into()))?;
+        match peer.id.kind() {
+            PeerKind::Channel => self
+                .runtime
+                .block_on(
+                    self.client
+                        .invoke(&tl::functions::channels::EditTitle {
+                            channel: input_channel(peer, raw_id),
+                            title: title.to_string(),
+                        }),
+                )
+                .map(drop)
+                .map_err(|error| MtError::Network(error.to_string())),
+            PeerKind::Chat => self
+                .runtime
+                .block_on(
+                    self.client
+                        .invoke(&tl::functions::messages::EditChatTitle {
+                            chat_id: raw_id,
+                            title: title.to_string(),
+                        }),
+                )
+                .map(drop)
+                .map_err(|error| MtError::Network(error.to_string())),
+            PeerKind::User => Err(MtError::Config("only groups and channels have titles".into())),
+        }
+    }
+
+    /// Sets the slow-mode interval of a megagroup or channel, in seconds
+    /// (`0` turns it off). Basic groups reject the call.
+    pub fn set_slow_mode(&mut self, chat_id: i64, seconds: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        if peer.id.kind() != PeerKind::Channel {
+            return Err(MtError::Config(
+                "slow mode is only available in megagroups and channels".into(),
+            ));
+        }
+        let channel_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Session("channel has no id".into()))?;
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::channels::ToggleSlowMode {
+                        channel: input_channel(peer, channel_id),
+                        seconds: seconds.clamp(0, 86_400) as i32,
+                    }),
+            )
+            .map(drop)
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
     /// Returns the primary invite link for a group or channel, creating one on
     /// the server if the chat has none yet.
     pub fn export_invite_link(&mut self, chat_id: i64) -> Result<String, MtError> {

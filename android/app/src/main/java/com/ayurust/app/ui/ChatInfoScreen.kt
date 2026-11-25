@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
@@ -110,6 +111,11 @@ fun ChatInfoScreen(
     var managedMember by remember { mutableStateOf<Participant?>(null) }
     var memberBusy by remember { mutableStateOf(false) }
     var exportBusy by remember { mutableStateOf(false) }
+    var showTitleDialog by remember { mutableStateOf(false) }
+    var titleDraft by remember { mutableStateOf("") }
+    var titleBusy by remember { mutableStateOf(false) }
+    var showSlowMode by remember { mutableStateOf(false) }
+    var slowModeBusy by remember { mutableStateOf(false) }
     var ttlSeconds by remember(chatId) { mutableStateOf(0L) }
     var showTtl by remember(chatId) { mutableStateOf(false) }
     var ttlBusy by remember(chatId) { mutableStateOf(false) }
@@ -339,6 +345,25 @@ fun ChatInfoScreen(
                     title = current.displayTitle,
                     subtitle = kind,
                 )
+                if (membersVisible) {
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.Edit,
+                        title = strings.editChatTitle,
+                        subtitle = current.displayTitle,
+                        divider = true,
+                        onClick = {
+                            actionError = false
+                            titleDraft = current.title
+                            showTitleDialog = true
+                        },
+                    )
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.Timer,
+                        title = strings.slowMode,
+                        divider = false,
+                        onClick = { showSlowMode = true },
+                    )
+                }
                 TelegramSettingsRow(
                     icon = Icons.Filled.PushPin,
                     title = if (current.pinned) strings.unpin else strings.pin,
@@ -589,6 +614,90 @@ fun ChatInfoScreen(
                 TextButton(enabled = !leaveBusy, onClick = { confirmLeave = false }) {
                     Text(strings.cancel)
                 }
+            },
+        )
+    }
+
+    if (showTitleDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!titleBusy) showTitleDialog = false },
+            title = { Text(strings.editChatTitle) },
+            text = {
+                OutlinedTextField(
+                    value = titleDraft,
+                    onValueChange = { titleDraft = it },
+                    label = { Text(strings.chatTitleHint) },
+                    singleLine = true,
+                    enabled = !titleBusy,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !titleBusy && titleDraft.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            titleBusy = true
+                            actionError = false
+                            container.telegramRepository
+                                .editChatTitle(chatId, titleDraft)
+                                .onSuccess {
+                                    container.chatRepository.refresh()
+                                    chat = container.chatRepository.state.value.chats
+                                        .firstOrNull { it.id == chatId }
+                                    showTitleDialog = false
+                                }
+                                .onFailure { actionError = true }
+                            titleBusy = false
+                        }
+                    },
+                ) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(enabled = !titleBusy, onClick = { showTitleDialog = false }) {
+                    Text(strings.cancel)
+                }
+            },
+        )
+    }
+
+    if (showSlowMode) {
+        val options = listOf(
+            0L to strings.slowModeOff,
+            30L to strings.slowMode30,
+            60L to strings.slowMode60,
+            300L to strings.slowMode300,
+            900L to strings.slowMode900,
+            3600L to strings.slowMode3600,
+        )
+        AlertDialog(
+            onDismissRequest = { if (!slowModeBusy) showSlowMode = false },
+            title = { Text(strings.slowMode) },
+            text = {
+                Column {
+                    options.forEach { (seconds, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !slowModeBusy) {
+                                    scope.launch {
+                                        slowModeBusy = true
+                                        container.telegramRepository
+                                            .setSlowMode(chatId, seconds)
+                                            .onSuccess { showSlowMode = false }
+                                            .onFailure { actionError = true }
+                                        slowModeBusy = false
+                                    }
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSlowMode = false }) { Text(strings.cancel) }
             },
         )
     }

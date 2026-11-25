@@ -593,6 +593,14 @@ class NativeAyuBridge private constructor(
         core.telegramExportInviteLink(chatId)
     }
 
+    override suspend fun telegramEditChatTitle(chatId: Long, title: String): Unit = call {
+        core.telegramEditChatTitle(chatId, title)
+    }
+
+    override suspend fun telegramSetSlowMode(chatId: Long, seconds: Long): Unit = call {
+        core.telegramSetSlowMode(chatId, seconds)
+    }
+
     override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> = call {
         core.telegramStories().map { peer ->
             com.ayurust.data.model.StoryPeer(
