@@ -391,6 +391,37 @@ class NativeAyuBridge private constructor(
         }
     }
 
+    override suspend fun telegramParticipants(
+        chatId: Long,
+        limit: Int,
+    ): List<com.ayurust.data.model.Participant> = call {
+        core.telegramParticipants(chatId, limit.toUInt()).map { participant ->
+            com.ayurust.data.model.Participant(
+                userId = participant.userId,
+                name = participant.name,
+                username = participant.username,
+                bot = participant.bot,
+            )
+        }
+    }
+
+    override suspend fun telegramInviteToGroup(
+        chatId: Long,
+        username: String,
+    ): com.ayurust.data.model.Participant = call {
+        val participant = core.telegramInviteToGroup(chatId, username)
+        com.ayurust.data.model.Participant(
+            userId = participant.userId,
+            name = participant.name,
+            username = participant.username,
+            bot = participant.bot,
+        )
+    }
+
+    override suspend fun telegramLeaveChat(chatId: Long): Unit = call {
+        core.telegramLeaveChat(chatId)
+    }
+
     override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> = call {
         core.telegramStories().map { peer ->
             com.ayurust.data.model.StoryPeer(

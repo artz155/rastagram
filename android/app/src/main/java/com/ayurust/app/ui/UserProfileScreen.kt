@@ -2,6 +2,7 @@ package com.ayurust.app.ui
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,19 +20,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -53,12 +51,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ayurust.app.AppContainer
+import com.ayurust.app.ui.components.TelegramProfileAction
+import com.ayurust.app.ui.components.TelegramProfileHeader
+import com.ayurust.app.ui.components.TelegramSectionGap
+import com.ayurust.app.ui.components.TelegramSectionHeader
+import com.ayurust.app.ui.components.TelegramSettingsRow
 import com.ayurust.data.model.UserProfile
 import com.ayurust.ui.components.InitialsAvatar
+import com.ayurust.ui.strings.LocalUiStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,7 +72,6 @@ import java.io.File
 // independently.
 private const val SEND_MESSAGE_LABEL = "Send message"
 private const val NO_BIO_LABEL = "(no bio)"
-private const val USERNAME_LABEL = "Username"
 private const val PROFILE_LOAD_FAILED_LABEL = "Could not load profile"
 private const val MUTE_FAILED_LABEL = "Could not update notifications"
 
@@ -139,6 +141,7 @@ fun UserProfileScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text(strings.profile) },
@@ -205,139 +208,74 @@ private fun ProfileContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
+            .verticalScroll(rememberScrollState()),
     ) {
-        Spacer(Modifier.height(24.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val phone = profile.phone?.trim()?.takeIf { it.isNotEmpty() }
+        val username = profile.username?.trim()?.trimStart('@')?.takeIf { it.isNotEmpty() }?.let { "@$it" }
+        TelegramProfileHeader(
+            title = profile.name,
+            subtitle = phone,
+            username = username,
+            badge = {
+                if (profile.premium) {
+                    Surface(
+                        modifier = Modifier.padding(top = 8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.premium, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            },
+        ) {
             if (avatar != null) {
                 Image(
                     bitmap = avatar,
                     contentDescription = null,
                     modifier = Modifier
-                        .size(104.dp)
+                        .size(96.dp)
                         .clip(CircleShape),
                     contentScale = ContentScale.Crop,
                 )
             } else {
-                InitialsAvatar(title = profile.name, color = avatarColor, size = 104.dp)
+                InitialsAvatar(title = profile.name, color = avatarColor, size = 96.dp)
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            text = profile.name,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        val username = profile.username?.trim()?.trimStart('@')
-        if (!username.isNullOrEmpty()) {
-            Text(
-                text = "@$username",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (profile.premium) {
-            Spacer(Modifier.height(10.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    shape = RoundedCornerShape(50),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Filled.Star,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.premium, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-        ProfileDetails(profile, strings)
-        Spacer(Modifier.height(20.dp))
-        Text(
-            text = strings.bio,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = profile.bio.ifBlank { NO_BIO_LABEL },
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Spacer(Modifier.height(28.dp))
-        Button(onClick = onSendMessage, modifier = Modifier.fillMaxWidth()) {
-            Text(SEND_MESSAGE_LABEL)
-        }
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = onToggleMute,
-            enabled = !muteBusy,
-            modifier = Modifier.fillMaxWidth(),
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
         ) {
-            Icon(
-                if (muted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
+            TelegramProfileAction(
+                label = SEND_MESSAGE_LABEL,
+                icon = Icons.AutoMirrored.Filled.Send,
+                modifier = Modifier.weight(1f),
+                onClick = onSendMessage,
             )
-            Spacer(Modifier.width(8.dp))
-            Text(if (muted) strings.unmute else strings.mute)
+            TelegramProfileAction(
+                label = if (muted) strings.unmute else strings.mute,
+                icon = if (muted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff,
+                modifier = Modifier.weight(1f),
+                enabled = !muteBusy,
+                onClick = onToggleMute,
+            )
         }
-        Spacer(Modifier.height(32.dp))
-    }
-}
-
-@Composable
-private fun ProfileDetails(profile: UserProfile, strings: UiStrings) {
-    val phone = profile.phone?.trim()
-    val username = profile.username?.trim()?.trimStart('@')
-    if (phone.isNullOrEmpty() && username.isNullOrEmpty()) return
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        ),
-    ) {
-        Column(Modifier.padding(vertical = 4.dp)) {
-            if (!phone.isNullOrEmpty()) {
-                DetailRow(label = strings.phoneNumber, value = phone)
-            }
-            if (!username.isNullOrEmpty() && !phone.isNullOrEmpty()) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-            }
-            if (!username.isNullOrEmpty()) {
-                DetailRow(label = USERNAME_LABEL, value = "@$username")
-            }
+        TelegramSectionGap()
+        TelegramSectionHeader(strings.profile)
+        if (phone != null) {
+            TelegramSettingsRow(title = phone, subtitle = strings.phoneNumber)
         }
-    }
-}
-
-@Composable
-private fun DetailRow(label: String, value: String) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(text = value, style = MaterialTheme.typography.bodyLarge)
+        if (username != null) {
+            TelegramSettingsRow(title = username, subtitle = strings.username)
+        }
+        TelegramSettingsRow(title = profile.bio.ifBlank { NO_BIO_LABEL }, subtitle = strings.bio, divider = false)
     }
 }
 

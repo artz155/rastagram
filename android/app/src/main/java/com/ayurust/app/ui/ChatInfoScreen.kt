@@ -1,26 +1,23 @@
 package com.ayurust.app.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,14 +32,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ayurust.app.AppContainer
+import com.ayurust.app.ui.components.TelegramProfileAction
+import com.ayurust.app.ui.components.TelegramProfileHeader
+import com.ayurust.app.ui.components.TelegramSectionGap
+import com.ayurust.app.ui.components.TelegramSectionHeader
+import com.ayurust.app.ui.components.TelegramSettingsRow
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.ChatKind
 import com.ayurust.ui.components.InitialsAvatar
+import com.ayurust.ui.strings.LocalUiStrings
 import kotlinx.coroutines.launch
 
 /**
@@ -65,9 +66,9 @@ fun ChatInfoScreen(
 
     LaunchedEffect(chatId) {
         chat = container.chatRepository.state.value.chats.firstOrNull { it.id == chatId }
-    }
-
+}
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text(strings.chatInfo) },
@@ -86,63 +87,71 @@ fun ChatInfoScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             val current = chat
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            val kind = when (current?.kind) {
+                ChatKind.PRIVATE -> strings.privateChat
+                ChatKind.GROUP -> strings.group
+                ChatKind.CHANNEL -> strings.channel
+                ChatKind.SAVED_MESSAGES -> strings.savedMessages
+                ChatKind.SECRET -> strings.secretChat
+                null -> null
+            }
+            TelegramProfileHeader(
+                title = current?.displayTitle ?: strings.chat,
+                subtitle = kind,
             ) {
                 InitialsAvatar(
                     title = current?.title ?: strings.chat,
                     color = current?.avatarColor ?: 0xFF3390EC.toInt(),
-                    size = 72.dp,
+                    size = 96.dp,
                 )
-                Spacer(Modifier.padding(horizontal = 8.dp))
-                Column {
-                    Text(
-                        text = current?.displayTitle ?: strings.chat,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
+            }
+            if (current != null) {
+                Row(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                ) {
+                    TelegramProfileAction(
+                        icon = Icons.Filled.Search,
+                        label = strings.searchInChat,
+                        description = strings.searchInChatSubtitle,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenSearch,
                     )
-                    Text(
-                        text = when (current?.kind) {
-                            ChatKind.PRIVATE -> strings.privateChat
-                            ChatKind.GROUP -> strings.group
-                            ChatKind.CHANNEL -> strings.channel
-                            ChatKind.SAVED_MESSAGES -> strings.savedMessages
-                            ChatKind.SECRET -> strings.secretChat
-                            null -> ""
+                    TelegramProfileAction(
+                        icon = if (current.muted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff,
+                        label = if (current.muted) strings.unmute else strings.mute,
+                        description = strings.muteSubtitle,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            scope.launch {
+                                container.telegramRepository.setMuted(current.id, !current.muted)
+                                container.chatRepository.refresh()
+                                chat = container.chatRepository.state.value.chats
+                                    .firstOrNull { it.id == chatId }
+                            }
                         },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TelegramProfileAction(
+                        icon = Icons.Filled.Delete,
+                        label = strings.deleteChat,
+                        description = strings.deleteChatSubtitle,
+                        modifier = Modifier.weight(1f),
+                        destructive = true,
+                        onClick = { confirmDelete = true },
                     )
                 }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            if (current != null) {
-                InfoRow(
-                    icon = Icons.Filled.Search,
-                    title = strings.searchInChat,
-                    subtitle = strings.searchInChatSubtitle,
-                    onClick = onOpenSearch,
+                TelegramSectionGap()
+                TelegramSectionHeader(strings.chatInfo)
+                TelegramSettingsRow(
+                    icon = Icons.Filled.Info,
+                    title = current.displayTitle,
+                    subtitle = kind,
                 )
-                InfoRow(
-                    icon = Icons.Filled.NotificationsOff,
-                    title = if (current.muted) strings.unmute else strings.mute,
-                    subtitle = strings.muteSubtitle,
-                    onClick = {
-                        scope.launch {
-                            container.telegramRepository.setMuted(current.id, !current.muted)
-                            container.chatRepository.refresh()
-                            chat = container.chatRepository.state.value.chats
-                                .firstOrNull { it.id == chatId }
-                        }
-                    },
-                )
-                InfoRow(
+                TelegramSettingsRow(
                     icon = Icons.Filled.PushPin,
                     title = if (current.pinned) strings.unpin else strings.pin,
                     subtitle = strings.pinSubtitle,
+                    divider = false,
                     onClick = {
                         scope.launch {
                             container.chatRepository.setPinned(current.id, !current.pinned)
@@ -150,13 +159,6 @@ fun ChatInfoScreen(
                                 .firstOrNull { it.id == chatId }
                         }
                     },
-                )
-                InfoRow(
-                    icon = Icons.Filled.Delete,
-                    title = strings.deleteChat,
-                    subtitle = strings.deleteChatSubtitle,
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = { confirmDelete = true },
                 )
             }
         }
@@ -183,50 +185,4 @@ fun ChatInfoScreen(
             },
         )
     }
-}
-
-@Composable
-private fun InfoRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (tint == MaterialTheme.colorScheme.onSurface) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                tint
-            },
-        )
-        Spacer(Modifier.padding(horizontal = 10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = tint)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    HorizontalDivider(
-        modifier = Modifier.padding(start = 56.dp),
-        thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outlineVariant,
-    )
 }

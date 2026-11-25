@@ -1,19 +1,21 @@
 package com.ayurust.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,7 +30,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.ayurust.app.ui.components.TelegramField
+import com.ayurust.app.ui.components.TelegramPlaneLogo
+import com.ayurust.app.ui.components.TelegramPrimaryButton
 import com.ayurust.data.model.TelegramLoginStep
+import com.ayurust.ui.strings.LocalUiStrings
 
 /**
  * Login gate. The developer API credentials are entered once and encrypted by
@@ -47,27 +53,36 @@ fun LoginScreen(
     onResetCredentials: () -> Unit,
 ) {
     val strings = LocalUiStrings.current
-    Scaffold { padding ->
-        Column(
+    Scaffold(containerColor = MaterialTheme.colorScheme.surface) { padding ->
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Text("AyuRust", style = MaterialTheme.typography.headlineLarge)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                strings.loginSubtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(24.dp))
+            Column(
+                modifier = Modifier.widthIn(max = 468.dp).fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = maxHeight)
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                TelegramPlaneLogo()
+                Spacer(Modifier.height(18.dp))
+                Text("AyuRust", style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    strings.loginSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(24.dp))
 
-            Card(modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     when {
@@ -88,24 +103,21 @@ fun LoginScreen(
                         )
 
                         state.auth.step == TelegramLoginStep.AUTHORIZED -> {
-                            Text(strings.signedIn, style = MaterialTheme.typography.titleLarge)
-                            Text(state.auth.me ?: strings.telegramAccount)
+                            LoginStepTitle(strings.signedIn)
+                            LoginStepCaption(state.auth.me ?: strings.telegramAccount)
                         }
 
                         state.auth.step == TelegramLoginStep.AWAITING_PASSWORD -> {
-                            Text(strings.twoStepVerification, style = MaterialTheme.typography.titleLarge)
+                            LoginStepTitle(strings.twoStepVerification)
                             state.auth.passwordHint?.let {
-                                Text(strings.hint.format(it), style = MaterialTheme.typography.bodySmall)
+                                LoginStepCaption(strings.hint.format(it))
                             }
                             PasswordForm(busy = state.busy || state.floodWaitSeconds > 0, onSubmit = onSubmitPassword)
                         }
 
                         state.auth.step == TelegramLoginStep.AWAITING_CODE -> {
-                            Text(strings.enterCode, style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                state.auth.phone ?: strings.sentByTelegram,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            LoginStepTitle(strings.enterCode)
+                            LoginStepCaption(state.auth.phone ?: strings.sentByTelegram)
                             CodeForm(
                                 busy = state.busy || state.floodWaitSeconds > 0,
                                 onSubmit = onSubmitCode,
@@ -114,7 +126,7 @@ fun LoginScreen(
                         }
 
                         else -> {
-                            Text(strings.signIn, style = MaterialTheme.typography.titleLarge)
+                            LoginStepTitle(strings.signIn)
                             PhoneForm(busy = state.busy || state.floodWaitSeconds > 0, onSubmit = onSendCode)
                         }
                     }
@@ -161,6 +173,27 @@ fun LoginScreen(
 }
 
 @Composable
+private fun LoginStepTitle(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.headlineSmall,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun LoginStepCaption(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
 private fun CredentialsForm(busy: Boolean, onSave: (String, String) -> Unit) {
     var apiId by remember { mutableStateOf("") }
     var apiHash by remember { mutableStateOf("") }
@@ -169,7 +202,7 @@ private fun CredentialsForm(busy: Boolean, onSave: (String, String) -> Unit) {
         strings.credentialsHint,
         style = MaterialTheme.typography.bodySmall,
     )
-    OutlinedTextField(
+    TelegramField(
         value = apiId,
         onValueChange = { apiId = it.filter(Char::isDigit) },
         label = { Text(strings.apiId) },
@@ -178,7 +211,7 @@ private fun CredentialsForm(busy: Boolean, onSave: (String, String) -> Unit) {
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
+    TelegramField(
         value = apiHash,
         onValueChange = { apiHash = it.trim() },
         label = { Text(strings.apiHash) },
@@ -186,7 +219,7 @@ private fun CredentialsForm(busy: Boolean, onSave: (String, String) -> Unit) {
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
     )
-    Button(
+    TelegramPrimaryButton(
         onClick = { onSave(apiId, apiHash) },
         enabled = !busy && apiId.isNotBlank() && apiHash.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
@@ -199,7 +232,7 @@ private fun CredentialsForm(busy: Boolean, onSave: (String, String) -> Unit) {
 private fun PhoneForm(busy: Boolean, onSubmit: (String) -> Unit) {
     var phone by remember { mutableStateOf("+") }
     val strings = LocalUiStrings.current
-    OutlinedTextField(
+    TelegramField(
         value = phone,
         onValueChange = { phone = it },
         label = { Text(strings.phoneNumber) },
@@ -209,7 +242,7 @@ private fun PhoneForm(busy: Boolean, onSubmit: (String) -> Unit) {
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
     )
-    Button(
+    TelegramPrimaryButton(
         onClick = { onSubmit(phone) },
         enabled = !busy && phone.length >= 8,
         modifier = Modifier.fillMaxWidth(),
@@ -231,7 +264,7 @@ private fun CodeForm(
 ) {
     var code by remember { mutableStateOf("") }
     val strings = LocalUiStrings.current
-    OutlinedTextField(
+    TelegramField(
         value = code,
         onValueChange = { code = it.filter(Char::isDigit).take(6) },
         label = { Text(strings.loginCode) },
@@ -240,7 +273,7 @@ private fun CodeForm(
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
     )
-    Button(
+    TelegramPrimaryButton(
         onClick = { onSubmit(code) },
         enabled = !busy && code.length >= 4,
         modifier = Modifier.fillMaxWidth(),
@@ -260,7 +293,7 @@ private fun CodeForm(
 private fun PasswordForm(busy: Boolean, onSubmit: (String) -> Unit) {
     var password by remember { mutableStateOf("") }
     val strings = LocalUiStrings.current
-    OutlinedTextField(
+    TelegramField(
         value = password,
         onValueChange = { password = it },
         label = { Text(strings.password) },
@@ -269,7 +302,7 @@ private fun PasswordForm(busy: Boolean, onSubmit: (String) -> Unit) {
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
     )
-    Button(
+    TelegramPrimaryButton(
         onClick = { onSubmit(password) },
         enabled = !busy && password.isNotEmpty(),
         modifier = Modifier.fillMaxWidth(),

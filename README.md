@@ -26,6 +26,7 @@ and the law allow it.
 | WASM plugin runtime | Sandboxed host ABI v2: pure JSON transforms plus permission-gated key/value storage; messages/UI host APIs pending |
 | Python plugin runtime | CPython 3.8 via Chaquopy, `on_event` entry, `ayu.log`/`ayu.kv_get`/`ayu.kv_set`, grant-gated storage, crash counting; message/UI host APIs pending |
 | MTProto: login (code/2FA), dialog + history sync, pinned order + dialog folders + archive, send text/replies/photos/round videos/voice notes, edit, forward, reactions, delete, live updates, media metadata + thumbnails + download, stories (list/view/read receipts) and Ghost-aware read receipts | Implemented in `ayu-mtproto`; live account testing pending |
+| Rich messaging: polls + voting, location, albums, forwarded media, scheduled list/cancel, quick reply from notifications | Implemented in `ayu-mtproto` + Compose |
 | AyuGram-style privacy: Ghost Mode (read receipts, typing, online), anti-recall with a toggle, edit history | Implemented; policies evaluated in Rust and audited |
 | Notifications: foreground sync service, per-chat alerts, muted dialogs skipped | Implemented; Doze/on-device verification pending |
 | Benchmarks | Macrobenchmark classes exist; **no measurements have been taken yet** |

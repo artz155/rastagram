@@ -8,6 +8,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import kotlin.math.abs
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -81,6 +86,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ayurust.data.model.BridgeStatus
 import com.ayurust.data.model.Chat
@@ -270,26 +276,47 @@ fun ChatListScreen(
                 onDismissAddError = onDismissStoriesError,
             )
 
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                key = { page -> pages.getOrNull(page) ?: 0L },
-            ) { page ->
-                ChatPage(
-                    pageFolderId = pages.getOrNull(page),
-                    state = state,
-                    query = query,
-                    avatars = avatars,
-                    onNeedAvatar = onNeedAvatar,
-                    onChatClick = onChatClick,
-                    onChatLongClick = { chat -> actionChat = chat },
-                    swipeActionsEnabled = swipeActionsEnabled,
-                    onLoadMore = onLoadMore,
-                    startupPhase = startupPhase,
-                    bridgeStatus = bridgeStatus,
-                    onTogglePin = onTogglePin,
-                    onToggleMute = onToggleMute,
-                )
+            Box(Modifier.fillMaxSize()) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    key = { page -> pages.getOrNull(page) ?: 0L },
+                ) { page ->
+                    ChatPage(
+                        pageFolderId = pages.getOrNull(page),
+                        state = state,
+                        query = query,
+                        avatars = avatars,
+                        onNeedAvatar = onNeedAvatar,
+                        onChatClick = onChatClick,
+                        onChatLongClick = { chat -> actionChat = chat },
+                        swipeActionsEnabled = swipeActionsEnabled,
+                        onLoadMore = onLoadMore,
+                        startupPhase = startupPhase,
+                        bridgeStatus = bridgeStatus,
+                        onTogglePin = onTogglePin,
+                        onToggleMute = onToggleMute,
+                    )
+                }
+                if (!state.archived && pages.size > 1) {
+                    FolderSwipeBar(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(18.dp),
+                        onSwipe = { direction ->
+                            android.util.Log.d(
+                                "AyuFolder",
+                                "bar swipe dir=$direction page=${pagerState.currentPage}",
+                            )
+                            val target = (pagerState.currentPage + direction)
+                                .coerceIn(0, pages.lastIndex)
+                            if (target != pagerState.currentPage) {
+                                scope.launch { pagerState.animateScrollToPage(target) }
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -1222,4 +1249,37 @@ private fun ErrorState(message: String) {
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+/**
+ * Thin strip along the bottom of the chat list that pages folders even when
+ * chat-row swipe actions are enabled. It sits outside the rows, so a swipe here
+ * never pins or mutes a chat.
+ */
+@Composable
+private fun FolderSwipeBar(
+    modifier: Modifier,
+    onSwipe: (Int) -> Unit,
+) {
+    var accumulated by remember { mutableFloatStateOf(0f) }
+    Box(
+        modifier = modifier.pointerInput(Unit) {
+            detectHorizontalDragGestures(
+                onDragStart = { accumulated = 0f },
+                onHorizontalDrag = { change, amount ->
+                    change.consume()
+                    accumulated += amount
+                },
+                onDragEnd = {
+                    val threshold = 10.dp.toPx()
+                    when {
+                        accumulated > threshold -> onSwipe(-1)
+                        accumulated < -threshold -> onSwipe(1)
+                    }
+                    accumulated = 0f
+                },
+                onDragCancel = { accumulated = 0f },
+            )
+        },
+    )
 }

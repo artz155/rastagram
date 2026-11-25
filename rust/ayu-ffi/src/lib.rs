@@ -131,6 +131,15 @@ pub struct FfiContact {
     pub phone: Option<String>,
 }
 
+/// One member of a group, megagroup or channel.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiParticipant {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub bot: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSticker {
     pub id: i64,
@@ -1664,6 +1673,66 @@ impl AyuCore {
                 phone: contact.phone,
             })
             .collect())
+    }
+
+    /// Recent members of a group, megagroup or channel.
+    pub fn telegram_participants(
+        &self,
+        chat_id: i64,
+        limit: u32,
+    ) -> AyuResult<Vec<FfiParticipant>> {
+        let participants = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.fetch_participants(chat_id, limit)?
+        };
+        Ok(participants
+            .into_iter()
+            .map(|participant| FfiParticipant {
+                user_id: participant.user_id,
+                name: participant.name,
+                username: participant.username,
+                bot: participant.bot,
+            })
+            .collect())
+    }
+
+    /// Invites a public username to a group, megagroup or channel.
+    pub fn telegram_invite_to_group(
+        &self,
+        chat_id: i64,
+        username: String,
+    ) -> AyuResult<FfiParticipant> {
+        let participant = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.invite_to_group(chat_id, &username)?
+        };
+        Ok(FfiParticipant {
+            user_id: participant.user_id,
+            name: participant.name,
+            username: participant.username,
+            bot: participant.bot,
+        })
+    }
+
+    /// Leaves a group or channel. The local chat row is removed on success so
+    /// the next dialog sync does not resurrect a chat the account left.
+    pub fn telegram_leave_chat(&self, chat_id: i64) -> AyuResult<()> {
+        {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.leave_chat(chat_id)?;
+        }
+        let mut state = self.lock();
+        state.store.delete_chat(chat_id)?;
+        Ok(())
     }
 
     /// Resolves a username and registers a local chat row for it.

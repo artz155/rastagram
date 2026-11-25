@@ -122,6 +122,12 @@ interface AyuBridge {
     suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat
     suspend fun telegramCreateChannel(title: String, about: String): Chat
     suspend fun telegramContacts(): List<com.ayurust.data.model.Contact>
+    /** Recent members of a group, megagroup or channel. */
+    suspend fun telegramParticipants(chatId: Long, limit: Int = 200): List<com.ayurust.data.model.Participant>
+    /** Invites a public username and returns the new member. */
+    suspend fun telegramInviteToGroup(chatId: Long, username: String): com.ayurust.data.model.Participant
+    /** Leaves a group or channel and drops its local chat row. */
+    suspend fun telegramLeaveChat(chatId: Long)
     suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer>
     suspend fun telegramDownloadStoryMedia(peerId: Long, storyId: Long, path: String): Long
     suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean

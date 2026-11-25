@@ -1,29 +1,24 @@
 package com.ayurust.app.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import kotlinx.coroutines.launch
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -32,18 +27,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ayurust.app.ui.components.TelegramProfileHeader
+import com.ayurust.app.ui.components.TelegramSectionGap
+import com.ayurust.app.ui.components.TelegramSectionHeader
+import com.ayurust.app.ui.components.TelegramSettingsRow
+import com.ayurust.app.ui.components.TelegramTileTone
 import com.ayurust.ui.components.InitialsAvatar
+import com.ayurust.ui.strings.LocalUiStrings
+import kotlinx.coroutines.launch
 
-/**
- * Account overview. The avatar and the phone number come from the live MTProto
- * session; there are no placeholder profiles. A richer profile (bio, username,
- * stories) belongs to the profile stage.
- */
+/** Account overview with live profile fields and an initials avatar. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
@@ -66,6 +61,7 @@ fun ProfileScreen(
         .ifBlank { me?.trim().orEmpty() }
         .ifBlank { strings.telegramAccount }
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = { TopAppBar(title = { Text(strings.profile) }) },
     ) { padding ->
         Column(
@@ -74,57 +70,33 @@ fun ProfileScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState()),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                InitialsAvatar(title = displayName, color = 0xFF3390EC.toInt(), size = 72.dp)
-                Spacer(Modifier.padding(horizontal = 8.dp))
-                Column {
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    profile?.username?.let { username ->
-                        Text(
-                            text = "@$username",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                    }
+            TelegramProfileHeader(
+                title = displayName,
+                username = profile?.username?.trim()?.trimStart('@')
+                    ?.takeIf { it.isNotEmpty() }?.let { "@$it" },
+                subtitle = profile?.phone?.trim()?.takeIf { it.isNotEmpty() } ?: strings.ayuRustCore,
+                badge = {
                     if (profile?.premium == true) {
-                        androidx.compose.foundation.layout.Row(
-                            modifier = Modifier.padding(top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            modifier = Modifier.padding(top = 8.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ) {
-                            androidx.compose.material3.Surface(
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                            ) {
-                                Text(
-                                    text = strings.premium,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
+                            Text(
+                                text = strings.premium,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
                         }
-                        Spacer(Modifier.height(4.dp))
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = strings.ayuRustCore,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                },
+            ) {
+                InitialsAvatar(title = displayName, color = 0xFF3390EC.toInt(), size = 96.dp)
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            ProfileRow(
+            TelegramSectionGap()
+            TelegramSectionHeader(strings.telegramAccount)
+            TelegramSettingsRow(
                 icon = Icons.Filled.Edit,
                 title = strings.editProfile,
                 subtitle = strings.editProfileSubtitle,
@@ -135,28 +107,31 @@ fun ProfileScreen(
                     editOpen = true
                 },
             )
-            ProfileRow(
+            TelegramSettingsRow(
                 icon = Icons.Filled.Settings,
                 title = strings.settings,
                 subtitle = strings.settingsSubtitle,
                 onClick = onOpenSettings,
             )
-            ProfileRow(
+            TelegramSettingsRow(
                 icon = Icons.Filled.Extension,
                 title = strings.plugins,
                 subtitle = strings.pluginsSubtitle,
+                tone = TelegramTileTone.Green,
+                divider = false,
                 onClick = onOpenPlugins,
             )
-            ProfileRow(
+            TelegramSectionGap()
+            TelegramSettingsRow(
                 icon = Icons.AutoMirrored.Filled.Logout,
                 title = strings.logout,
                 subtitle = strings.logoutSubtitle,
-                tint = MaterialTheme.colorScheme.error,
+                tone = TelegramTileTone.Red,
+                divider = false,
                 onClick = { confirmLogout = true },
             )
         }
-    }
-
+}
     if (editOpen) {
         AlertDialog(
             onDismissRequest = { editOpen = false },
@@ -231,46 +206,4 @@ fun ProfileScreen(
             },
         )
     }
-}
-
-@Composable
-private fun ProfileRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = tint)
-        Spacer(Modifier.padding(horizontal = 8.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = tint,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    HorizontalDivider(
-        modifier = Modifier.padding(start = 56.dp),
-        thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outlineVariant,
-    )
 }

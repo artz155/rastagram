@@ -247,6 +247,14 @@ data class Contact(
     val phone: String?,
 )
 
+/** One member of a group, megagroup or channel. */
+data class Participant(
+    val userId: Long,
+    val name: String,
+    val username: String?,
+    val bot: Boolean,
+)
+
 data class Sticker(
     val id: Long,
     val emoji: String,

@@ -232,6 +232,15 @@ pub struct RemoteContact {
     pub phone: Option<String>,
 }
 
+/// One member of a group, megagroup or channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteParticipant {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub bot: bool,
+}
+
 /// A peer resolved from a public username.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedChat {
@@ -1473,6 +1482,228 @@ impl TelegramSession {
         })
     }
 
+    /// Recent members of a group, megagroup or channel.
+    ///
+    /// Megagroups and channels use `channels.getParticipants` with the
+    /// `ChannelParticipantsRecent` filter; basic groups read
+    /// `messages.getFullChat`, whose `ChatFull.participants` carries the member
+    /// list. Deleted and empty accounts are skipped.
+    pub fn fetch_participants(
+        &mut self,
+        chat_id: i64,
+        limit: u32,
+    ) -> Result<Vec<RemoteParticipant>, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        let limit = limit.clamp(1, 200) as usize;
+        match peer.id.kind() {
+            PeerKind::Channel => {
+                let channel_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Session("channel has no id".into()))?;
+                let response = self
+                    .runtime
+                    .block_on(
+                        self.client
+                            .invoke(&tl::functions::channels::GetParticipants {
+                                channel: input_channel(peer, channel_id),
+                                filter:
+                                    tl::enums::ChannelParticipantsFilter::ChannelParticipantsRecent,
+                                offset: 0,
+                                limit: limit as i32,
+                                hash: 0,
+                            }),
+                    )
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+                let tl::enums::channels::ChannelParticipants::Participants(result) = response
+                else {
+                    return Ok(Vec::new());
+                };
+                let users = participant_users(result.users);
+                Ok(result
+                    .participants
+                    .iter()
+                    .filter_map(channel_participant_user_id)
+                    .filter_map(|user_id| users.get(&user_id))
+                    .map(remote_participant)
+                    .take(limit)
+                    .collect())
+            }
+            PeerKind::Chat => {
+                let raw_chat_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Session("chat has no id".into()))?;
+                let response = self
+                    .runtime
+                    .block_on(self.client.invoke(&tl::functions::messages::GetFullChat {
+                        chat_id: raw_chat_id,
+                    }))
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+                let tl::enums::messages::ChatFull::Full(full) = response;
+                let users = participant_users(full.users);
+                let participants = match full.full_chat {
+                    tl::enums::ChatFull::Full(full) => match full.participants {
+                        tl::enums::ChatParticipants::Participants(participants) => {
+                            participants.participants
+                        }
+                        tl::enums::ChatParticipants::Forbidden(_) => Vec::new(),
+                    },
+                    // A basic-group lookup only returns `chatFull`; other
+                    // variants carry counts but no member list.
+                    _ => Vec::new(),
+                };
+                Ok(participants
+                    .iter()
+                    .map(tl::enums::ChatParticipant::user_id)
+                    .filter_map(|user_id| users.get(&user_id))
+                    .map(remote_participant)
+                    .take(limit)
+                    .collect())
+            }
+            PeerKind::User => Err(MtError::Config(
+                "participants are only available for groups and channels".into(),
+            )),
+        }
+    }
+
+    /// Invites a public username to a group, megagroup or channel.
+    ///
+    /// The username is resolved to a user first; a channel or a group handle is
+    /// rejected with [`MtError::Config`]. Inviting the signed-in account itself
+    /// is rejected as well.
+    pub fn invite_to_group(
+        &mut self,
+        chat_id: i64,
+        username: &str,
+    ) -> Result<RemoteParticipant, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let username = username.trim().trim_start_matches('@');
+        if username.is_empty() {
+            return Err(MtError::Config("username is empty".into()));
+        }
+        let resolved = self.resolve_username(username)?;
+        let me = self
+            .runtime
+            .block_on(self.client.get_me())
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        if me.id().bare_id() == Some(resolved.chat_id) {
+            return Err(MtError::Config("cannot invite yourself".into()));
+        }
+        if resolved.kind != RemoteChatKind::Private {
+            return Err(MtError::Config("username does not belong to a user".into()));
+        }
+        let user_peer = self
+            .peers
+            .get(&resolved.chat_id)
+            .copied()
+            .ok_or_else(|| MtError::Session("resolved user has no authority".into()))?;
+        let input_user = tl::enums::InputUser::User(tl::types::InputUser {
+            user_id: resolved.chat_id,
+            access_hash: user_peer.auth.hash(),
+        });
+        let peer = self.peer_ref(chat_id)?;
+        match peer.id.kind() {
+            PeerKind::Channel => {
+                let channel_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Session("channel has no id".into()))?;
+                self.runtime
+                    .block_on(
+                        self.client
+                            .invoke(&tl::functions::channels::InviteToChannel {
+                                channel: input_channel(peer, channel_id),
+                                users: vec![input_user],
+                            }),
+                    )
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+            }
+            PeerKind::Chat => {
+                let raw_chat_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Session("chat has no id".into()))?;
+                self.runtime
+                    .block_on(self.client.invoke(&tl::functions::messages::AddChatUser {
+                        chat_id: raw_chat_id,
+                        user_id: input_user,
+                        fwd_limit: 0,
+                    }))
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+            }
+            PeerKind::User => {
+                return Err(MtError::Config(
+                    "can only invite to groups and channels".into(),
+                ))
+            }
+        }
+        let participant = self
+            .peer_objects
+            .get(&resolved.chat_id)
+            .and_then(|peer| match peer {
+                Peer::User(user) => remote_participant_from_peer(&user.raw),
+                _ => None,
+            })
+            .unwrap_or_else(|| RemoteParticipant {
+                user_id: resolved.chat_id,
+                name: resolved.title,
+                username: Some(username.to_string()),
+                bot: false,
+            });
+        Ok(participant)
+    }
+
+    /// Leaves a group or channel and drops its cached peer.
+    pub fn leave_chat(&mut self, chat_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        match peer.id.kind() {
+            PeerKind::Channel => {
+                let channel_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Session("channel has no id".into()))?;
+                self.runtime
+                    .block_on(self.client.invoke(&tl::functions::channels::LeaveChannel {
+                        channel: input_channel(peer, channel_id),
+                    }))
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+            }
+            PeerKind::Chat => {
+                let raw_chat_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Session("chat has no id".into()))?;
+                self.runtime
+                    .block_on(
+                        self.client
+                            .invoke(&tl::functions::messages::DeleteChatUser {
+                                revoke_history: false,
+                                chat_id: raw_chat_id,
+                                // `inputUserSelf`: the server resolves the signed-in
+                                // account without exposing its access hash here.
+                                user_id: tl::enums::InputUser::UserSelf,
+                            }),
+                    )
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+            }
+            PeerKind::User => {
+                return Err(MtError::Config("can only leave groups and channels".into()))
+            }
+        }
+        self.peers.remove(&chat_id);
+        self.peer_objects.remove(&chat_id);
+        Ok(())
+    }
+
     /// Updates the signed-in account's name and bio.
     pub fn update_profile(
         &mut self,
@@ -2435,6 +2666,78 @@ fn input_peer_dialog_id(peer: &grammers_client::tl::enums::InputPeer) -> Option<
     }
 }
 
+/// Builds the `InputChannel` used by `channels.*` methods from a cached peer.
+fn input_channel(peer: PeerRef, channel_id: i64) -> grammers_client::tl::enums::InputChannel {
+    use grammers_client::tl;
+    tl::enums::InputChannel::Channel(tl::types::InputChannel {
+        channel_id,
+        access_hash: peer.auth.hash(),
+    })
+}
+
+/// Indexes a participant response's users by id, dropping deleted accounts.
+fn participant_users(
+    users: Vec<grammers_client::tl::enums::User>,
+) -> BTreeMap<i64, grammers_client::tl::types::User> {
+    use grammers_client::tl;
+    users
+        .into_iter()
+        .filter_map(|user| match user {
+            tl::enums::User::User(user) if !user.deleted => Some((user.id, user)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The bare user id carried by a `channels.channelParticipants` entry.
+fn channel_participant_user_id(
+    participant: &grammers_client::tl::enums::ChannelParticipant,
+) -> Option<i64> {
+    use grammers_client::tl;
+    match participant {
+        tl::enums::ChannelParticipant::Participant(participant) => Some(participant.user_id),
+        tl::enums::ChannelParticipant::ParticipantSelf(participant) => Some(participant.user_id),
+        tl::enums::ChannelParticipant::Creator(participant) => Some(participant.user_id),
+        tl::enums::ChannelParticipant::Admin(participant) => Some(participant.user_id),
+        tl::enums::ChannelParticipant::Banned(participant) => match &participant.peer {
+            tl::enums::Peer::User(user) => Some(user.user_id),
+            _ => None,
+        },
+        tl::enums::ChannelParticipant::Left(participant) => match &participant.peer {
+            tl::enums::Peer::User(user) => Some(user.user_id),
+            _ => None,
+        },
+    }
+}
+
+/// Maps a raw user into the membership record shown by the member list.
+fn remote_participant(user: &grammers_client::tl::types::User) -> RemoteParticipant {
+    let first = user.first_name.clone().unwrap_or_default();
+    let last = user.last_name.clone().unwrap_or_default();
+    let name = format!("{first} {last}").trim().to_string();
+    RemoteParticipant {
+        user_id: user.id,
+        name: if name.is_empty() {
+            format!("User {}", user.id)
+        } else {
+            name
+        },
+        username: user.username.clone(),
+        bot: user.bot,
+    }
+}
+
+/// Same mapping for an enum raw user, skipping empty accounts.
+fn remote_participant_from_peer(
+    user: &grammers_client::tl::enums::User,
+) -> Option<RemoteParticipant> {
+    use grammers_client::tl;
+    match user {
+        tl::enums::User::User(user) if !user.deleted => Some(remote_participant(user)),
+        _ => None,
+    }
+}
+
 fn raw_dialog_flags(dialog: &grammers_client::peer::Dialog) -> (u32, bool) {
     use grammers_client::tl;
     match &dialog.raw {
@@ -3195,6 +3498,33 @@ mod tests {
         assert!(validate_album(&paths(10)).is_ok());
         assert!(validate_album(&paths(1)).is_err());
         assert!(validate_album(&paths(11)).is_err());
+    }
+
+    #[test]
+    fn channel_participant_user_ids_cover_member_variants() {
+        use grammers_client::tl;
+        let member = tl::enums::ChannelParticipant::Participant(tl::types::ChannelParticipant {
+            user_id: 42,
+            date: 0,
+            subscription_until_date: None,
+            rank: None,
+        });
+        assert_eq!(channel_participant_user_id(&member), Some(42));
+        let left = tl::enums::ChannelParticipant::Left(tl::types::ChannelParticipantLeft {
+            peer: tl::enums::Peer::User(tl::types::PeerUser { user_id: 7 }),
+        });
+        assert_eq!(channel_participant_user_id(&left), Some(7));
+    }
+
+    #[test]
+    fn empty_users_never_reach_the_member_list() {
+        use grammers_client::tl;
+        let users = vec![tl::enums::User::Empty(tl::types::UserEmpty { id: 9 })];
+        assert!(participant_users(users).is_empty());
+        assert!(
+            remote_participant_from_peer(&tl::enums::User::Empty(tl::types::UserEmpty { id: 9 }))
+                .is_none()
+        );
     }
 
     fn tl_text(value: &str) -> grammers_client::tl::enums::TextWithEntities {

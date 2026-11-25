@@ -1,8 +1,9 @@
 package com.ayurust.app.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,8 +16,23 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Swipe
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -27,6 +43,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,17 +55,26 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ayurust.app.AppContainer
+import com.ayurust.app.ui.components.TelegramSectionGap
+import com.ayurust.app.ui.components.TelegramSectionHeader
+import com.ayurust.app.ui.components.TelegramSettingsRow
+import com.ayurust.app.ui.components.TelegramTileTone
 import com.ayurust.data.model.BridgeStatus
 import com.ayurust.data.model.CoreLifecycleState
 import com.ayurust.data.model.CoreStats
 import com.ayurust.data.model.GhostSettingsPatch
 import com.ayurust.ui.components.formatByteSize
 import com.ayurust.ui.components.formatMessageTime
+import com.ayurust.ui.strings.LocalUiStrings
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
@@ -97,6 +123,7 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text(strings.settingsTitle) },
@@ -110,75 +137,44 @@ fun SettingsScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 8.dp,
-                bottom = 32.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            item(key = "account") {                Card {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(
-                            telegram.me ?: strings.telegramAccount,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            if (telegram.authorized) strings.settingsConnected
-                            else strings.notSignedIn,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            enabled = telegram.authorized && !busy,
-                            onClick = {
-                                scope.launch {
-                                    busy = true
-                                    container.telegramRepository.logout()
-                                    busy = false
-                                }
-                            },
-                        ) {
-                            Text(strings.signOut)
+            item(key = "account-header") { TelegramSectionHeader(strings.telegramAccount) }
+            item(key = "account") {
+                TelegramSettingsRow(
+                    title = telegram.me ?: strings.telegramAccount,
+                    subtitle = if (telegram.authorized) strings.settingsConnected else strings.notSignedIn,
+                    icon = Icons.Filled.AccountCircle,
+                )
+                TelegramSettingsRow(
+                    title = strings.signOut,
+                    icon = Icons.AutoMirrored.Filled.Logout,
+                    tone = TelegramTileTone.Red,
+                    enabled = telegram.authorized && !busy,
+                    divider = false,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            container.telegramRepository.logout()
+                            busy = false
                         }
-                    }
-                }
-            }
-
-            item(key = "plugins") {
-                Card {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(strings.plugins, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            strings.settingsPluginsDescription,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(onClick = onOpenPlugins) {
-                            Text(strings.managePlugins)
-                        }
-                    }
-                }
+                    },
+                )
             }
 
             item(key = "intro") {
-                Card {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(strings.noBackgroundService, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            strings.noBackgroundServiceDescription,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
+                TelegramSectionGap()
+                TelegramSettingsRow(
+                    title = strings.noBackgroundService,
+                    subtitle = strings.noBackgroundServiceDescription,
+                    icon = Icons.Filled.Info,
+                    tone = TelegramTileTone.Green,
+                )
             }
 
             item(key = "settings") {
                 SettingSwitch(
+                    icon = Icons.Filled.VisibilityOff,
                     title = strings.hideOnlineStatus,
                     description = strings.hideOnlineStatusDescription,
                     checked = ghost.hideOnlineStatus,
@@ -191,6 +187,7 @@ fun SettingsScreen(
             }
             item(key = "typing") {
                 SettingSwitch(
+                    icon = Icons.Filled.Edit,
                     title = strings.hideTyping,
                     description = strings.hideTypingDescription,
                     checked = ghost.hideTyping,
@@ -203,6 +200,7 @@ fun SettingsScreen(
             }
             item(key = "reads") {
                 SettingSwitch(
+                    icon = Icons.Filled.Check,
                     title = strings.hideReadReceipts,
                     description = strings.hideReadReceiptsDescription,
                     checked = ghost.hideReadReceipts,
@@ -215,6 +213,7 @@ fun SettingsScreen(
             }
             item(key = "stories") {
                 SettingSwitch(
+                    icon = Icons.Filled.VisibilityOff,
                     title = strings.hideStoryViews,
                     description = strings.hideStoryViewsDescription,
                     checked = ghost.hideStoryViews,
@@ -231,15 +230,19 @@ fun SettingsScreen(
                     strings.protocolLimits,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
                 )
             }
 
             item(key = "notifications-header") {
-                Spacer(Modifier.height(8.dp))
-                Text("Notifications", style = MaterialTheme.typography.titleMedium)
+                TelegramSectionGap()
+                TelegramSectionHeader("Notifications")
             }
             item(key = "notifications-enabled") {
                 SettingSwitch(
+                    icon = Icons.Filled.Notifications,
+                    tone = TelegramTileTone.Coral,
                     title = "Allow notifications",
                     description = "Post a notification for each new message. Sync keeps " +
                         "running while alerts are off.",
@@ -249,6 +252,8 @@ fun SettingsScreen(
             }
             item(key = "notifications-preview") {
                 SettingSwitch(
+                    icon = Icons.Filled.Info,
+                    tone = TelegramTileTone.Coral,
                     title = "Message preview",
                     description = "Show the message text in notifications. When off they " +
                         "only say \"New message\".",
@@ -258,6 +263,8 @@ fun SettingsScreen(
             }
             item(key = "notifications-screen-off") {
                 SettingSwitch(
+                    icon = Icons.Filled.NotificationsOff,
+                    tone = TelegramTileTone.Coral,
                     title = "Only when screen is off",
                     description = "Alert only while the device screen is off.",
                     checked = container.notifications.alertsOnlyWhenScreenOff,
@@ -268,11 +275,21 @@ fun SettingsScreen(
             }
 
             item(key = "ayugram-header") {
-                Spacer(Modifier.height(8.dp))
-                Text(strings.ayugram, style = MaterialTheme.typography.titleMedium)
+                TelegramSectionGap()
+                TelegramSectionHeader(strings.ayugram)
+            }
+            item(key = "plugins") {
+                SettingAction(
+                    icon = Icons.Filled.Extension,
+                    tone = TelegramTileTone.Green,
+                    title = strings.managePlugins,
+                    description = strings.settingsPluginsDescription,
+                    onClick = onOpenPlugins,
+                )
             }
             item(key = "anti-recall") {
                 SettingSwitch(
+                    icon = Icons.Filled.Delete,
                     title = strings.keepDeletedMessages,
                     description = strings.keepDeletedMessagesDescription,
                     checked = antiRecall,
@@ -283,6 +300,7 @@ fun SettingsScreen(
             }
             item(key = "deleted-viewer") {
                 SettingAction(
+                    icon = Icons.Filled.Delete,
                     title = strings.deletedMessages,
                     description = strings.deletedMessagesDescription,
                     onClick = onOpenDeleted,
@@ -290,6 +308,7 @@ fun SettingsScreen(
             }
             item(key = "app-lock") {
                 SettingAction(
+                    icon = Icons.Filled.Lock,
                     title = strings.appLock,
                     description = if (container.appLock.isEnabled) {
                         strings.appLockEnabledDescription
@@ -306,6 +325,7 @@ fun SettingsScreen(
             }
             item(key = "filters") {
                 SettingAction(
+                    icon = Icons.Filled.FilterList,
                     title = strings.messageFilters,
                     description = strings.messageFiltersDescription,
                     onClick = {
@@ -318,6 +338,8 @@ fun SettingsScreen(
             }
             item(key = "appearance") {
                 SettingAction(
+                    icon = Icons.Filled.Settings,
+                    tone = TelegramTileTone.Green,
                     title = strings.appearance + " · " + when (container.appearance.mode) {
                         com.ayurust.app.security.Appearance.Mode.SYSTEM -> strings.themeSystem
                         com.ayurust.app.security.Appearance.Mode.LIGHT -> strings.themeLight
@@ -329,6 +351,8 @@ fun SettingsScreen(
             }
             item(key = "text-size") {
                 SettingAction(
+                    icon = Icons.Filled.TextFields,
+                    tone = TelegramTileTone.Green,
                     title = "Text size · " +
                         textScaleLabel(container.appearance.textScale),
                     description = "Message and interface text size",
@@ -337,6 +361,8 @@ fun SettingsScreen(
             }
             item(key = "chat-swipe") {
                 SettingSwitch(
+                    icon = Icons.Filled.Swipe,
+                    tone = TelegramTileTone.Green,
                     title = "Swipe actions on chats",
                     description = "Swipe right to pin and left to mute. Turn off to swipe " +
                         "between folders again.",
@@ -346,6 +372,8 @@ fun SettingsScreen(
             }
             item(key = "media-cache") {
                 SettingAction(
+                    icon = Icons.Filled.Storage,
+                    tone = TelegramTileTone.Green,
                     title = "${strings.mediaCache} · ${formatByteSize(mediaBytes)}",
                     description = cacheNotice ?: strings.mediaCacheDescription,
                     onClick = {
@@ -361,28 +389,35 @@ fun SettingsScreen(
             }
 
             item(key = "diag-header") {
-                Spacer(Modifier.height(8.dp))
-                Text(strings.diagnostics, style = MaterialTheme.typography.titleMedium)
+                TelegramSectionGap()
+                TelegramSectionHeader(strings.diagnostics)
             }
 
             item(key = "diag") {
-                Card {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        DiagRow(strings.core, bridgeStatus.display(strings))
-                        DiagRow(strings.startupPhase, startup.phase.name)
-                        DiagRow(strings.lifecycle, lifecycle?.name ?: "—")
-                        DiagRow(strings.schemaVersion, stats?.schemaVersion?.toString() ?: "—")
-                        DiagRow(strings.chats, stats?.chats?.toString() ?: "—")
-                        DiagRow(strings.messages, stats?.messages?.toString() ?: "—")
-                        DiagRow(strings.databaseSize, stats?.databaseBytes?.let(::formatByteSize) ?: "—")
-                        checkResult?.let { DiagRow(strings.quickCheck, it) }
-                    }
+                Column(
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    DiagRow(strings.core, bridgeStatus.display(strings))
+                    DiagRow(strings.startupPhase, startup.phase.name)
+                    DiagRow(strings.lifecycle, lifecycle?.name ?: "—")
+                    DiagRow(strings.schemaVersion, stats?.schemaVersion?.toString() ?: "—")
+                    DiagRow(strings.chats, stats?.chats?.toString() ?: "—")
+                    DiagRow(strings.messages, stats?.messages?.toString() ?: "—")
+                    DiagRow(strings.databaseSize, stats?.databaseBytes?.let(::formatByteSize) ?: "—")
+                    checkResult?.let { DiagRow(strings.quickCheck, it) }
                 }
             }
 
             item(key = "diag-actions") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Button(
+                        modifier = Modifier.weight(1f),
                         enabled = !busy,
                         onClick = {
                             scope.launch {
@@ -405,6 +440,7 @@ fun SettingsScreen(
                         },
                     ) { Text(strings.sqliteCheck) }
                     OutlinedButton(
+                        modifier = Modifier.weight(1f),
                         enabled = !busy,
                         onClick = {
                             scope.launch {
@@ -419,13 +455,9 @@ fun SettingsScreen(
             }
 
             item(key = "audit-header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(strings.ghostActivityLog, style = MaterialTheme.typography.titleMedium)
-                    OutlinedButton(
+                TelegramSectionGap()
+                TelegramSectionHeader(strings.ghostActivityLog) {
+                    TextButton(
                         onClick = {
                             scope.launch {
                                 container.ghostRepository.clearAudit()
@@ -441,6 +473,8 @@ fun SettingsScreen(
                         strings.auditEmpty,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                 }
             } else {
@@ -448,7 +482,10 @@ fun SettingsScreen(
                     items = audit.asReversed(),
                     key = { index, entry -> "$index-${entry.atUnixMs}-${entry.method}" },
                 ) { _, entry ->
-                    Column {
+                    Column(
+                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                            .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                    ) {
                         Text(
                             "${formatMessageTime(entry.atUnixMs / 1000)}  ${entry.method}  " +
                                 if (entry.suppressed) strings.suppressed else strings.allowed,
@@ -646,59 +683,41 @@ private fun textScaleLabel(value: Float): String =
 
 @Composable
 private fun SettingSwitch(
+    icon: ImageVector,
     title: String,
     description: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    tone: TelegramTileTone = TelegramTileTone.Blue,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    TelegramSettingsRow(title = title, subtitle = description, icon = icon, tone = tone) {
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.scale(0.84f).semantics { contentDescription = title },
+        )
     }
 }
 
 @Composable
 private fun SettingAction(
+    icon: ImageVector,
     title: String,
     description: String,
     onClick: () -> Unit,
+    tone: TelegramTileTone = TelegramTileTone.Blue,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    TelegramSettingsRow(title = title, subtitle = description, icon = icon, tone = tone, onClick = onClick)
 }
 
 @Composable
 private fun DiagRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
         Text(
             value,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.End,
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

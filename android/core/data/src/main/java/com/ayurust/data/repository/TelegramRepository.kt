@@ -228,6 +228,27 @@ class TelegramRepository(
         it.telegramContacts()
     }
 
+    /** Recent members of a group, megagroup or channel. */
+    suspend fun participants(
+        chatId: Long,
+        limit: Int = 200,
+    ): Result<List<com.ayurust.data.model.Participant>> = callResult {
+        it.telegramParticipants(chatId, limit)
+    }
+
+    /** Invites a public username and returns the new member. */
+    suspend fun inviteToGroup(
+        chatId: Long,
+        username: String,
+    ): Result<com.ayurust.data.model.Participant> = callResult {
+        it.telegramInviteToGroup(chatId, username.trim())
+    }
+
+    /** Leaves a group or channel; the local chat row is removed on success. */
+    suspend fun leaveChat(chatId: Long): Result<Unit> = callResult {
+        it.telegramLeaveChat(chatId)
+    }
+
     suspend fun startChat(username: String): Result<com.ayurust.data.model.Chat> = callResult {
         it.telegramStartChat(username)
     }
