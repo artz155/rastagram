@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -173,6 +174,21 @@ private val AyuTypography = Typography(
 )
 
 /**
+ * Accent palettes for chat bubbles, links and selected controls. Containers and
+ * "on" colours are derived from the primary so a new swatch needs one value per
+ * theme only.
+ */
+enum class AyuAccent(val light: Color, val dark: Color) {
+    BLUE(Color(0xFF3390EC), Color(0xFF66B8F5)),
+    GREEN(Color(0xFF3E9E63), Color(0xFF7DD3A3)),
+    PURPLE(Color(0xFF8A63D2), Color(0xFFB79CE8)),
+    ORANGE(Color(0xFFE07B39), Color(0xFFF2A96B)),
+    PINK(Color(0xFFD24B8A), Color(0xFFF08CBB)),
+    RED(Color(0xFFD9564F), Color(0xFFFF8E86)),
+    TEAL(Color(0xFF2E9E9E), Color(0xFF6FD0CF)),
+}
+
+/**
  * Deliberately no dynamic colour by default: wallpaper-derived palettes make
  * screenshots and benchmark comparisons unstable, and cost a wallpaper query.
  *
@@ -183,9 +199,34 @@ private val AyuTypography = Typography(
 fun AyuTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     textScale: Float = 1f,
+    accent: AyuAccent = AyuAccent.BLUE,
     content: @Composable () -> Unit,
 ) {
-    val colors = if (darkTheme) DarkColors else LightColors
+    val base = if (darkTheme) DarkColors else LightColors
+    val colors = if (accent == AyuAccent.BLUE) {
+        base
+    } else {
+        val primary = if (darkTheme) accent.dark else accent.light
+        base.copy(
+            primary = primary,
+            primaryContainer = if (darkTheme) {
+                lerp(primary, base.background, 0.72f)
+            } else {
+                lerp(primary, Color.White, 0.86f)
+            },
+            onPrimaryContainer = if (darkTheme) {
+                lerp(primary, Color.White, 0.62f)
+            } else {
+                lerp(primary, Color.Black, 0.55f)
+            },
+            inversePrimary = if (darkTheme) {
+                lerp(primary, Color.Black, 0.35f)
+            } else {
+                lerp(primary, Color.White, 0.4f)
+            },
+            surfaceTint = primary,
+        )
+    }
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {

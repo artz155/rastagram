@@ -93,9 +93,9 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Anti-recall archive + deleted messages viewer | ✅ |
 | Edited-message history | ✅ |
 | Regex message filters | ✅ |
-| Theme: system/light/dark | ✅ |
+| Theme: system/light/dark, 7 accent palettes, 6 chat backgrounds | ✅ |
 | Text size setting (4 steps) | ✅ |
-| Custom themes, fonts, icon packs | ❌ |
+| Custom themes, fonts, icon packs | ❌ (accent colour + wallpaper are built in) |
 | Notifications with per-chat alerts, quick reply, muted skip | ✅ |
 | Notification settings (master, preview, screen-off only) | ✅ |
 | Localisation | EN + RU (241 keys; chats, stories, settings, profiles, plugins, group/channel creation) |

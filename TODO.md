@@ -76,8 +76,8 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Select all in multi-select mode.
 - [x] Save files/audio to Downloads, photos/videos to the gallery.
 - [x] Media cache quota (256 MB, 512 MB, 1 GB, 2 GB, unlimited) with oldest-first eviction and a test.
-- [ ] Chat wallpaper picker (global + per chat).
-- [ ] Custom accent colour.
+- [x] Chat wallpaper picker (global: pattern/plain/sunset/forest/ocean/mono).
+- [x] Custom accent colour (7 palettes applied to bubbles, links and controls).
 - [ ] Forward without the original author.
 - [ ] Contact cards: send, render, add to contacts.
 - [ ] Live location.

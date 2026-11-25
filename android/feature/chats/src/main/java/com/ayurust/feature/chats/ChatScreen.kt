@@ -215,6 +215,8 @@ fun ChatScreen(
     onSendPoll: (String, List<String>, Boolean, Int?) -> Unit = { _, _, _, _ -> },
     onSendLocation: (Double, Double) -> Unit = { _, _ -> },
     active: Boolean = true,
+    wallpaper: com.ayurust.ui.components.WallpaperStyle =
+        com.ayurust.ui.components.WallpaperStyle.PATTERN,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -575,7 +577,7 @@ fun ChatScreen(
                         }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth().conversationWallpaper()) {
+                Box(Modifier.weight(1f).fillMaxWidth().conversationWallpaper(wallpaper)) {
                     when {
                         state.loading && state.messages.isEmpty() -> Box(
                             Modifier.fillMaxSize(),

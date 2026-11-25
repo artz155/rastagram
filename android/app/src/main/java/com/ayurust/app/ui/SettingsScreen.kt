@@ -3,6 +3,7 @@ package com.ayurust.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,11 +37,13 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -125,6 +128,8 @@ fun SettingsScreen(
         com.ayurust.data.cache.MediaCacheSettings(container.appContext)
     }
     var cacheQuotaMb by remember { mutableStateOf(mediaCacheSettings.quotaMb) }
+    var accentDialogOpen by remember { mutableStateOf(false) }
+    var wallpaperDialogOpen by remember { mutableStateOf(false) }
     var textSizeOpen by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
     var sessions by remember { mutableStateOf<List<com.ayurust.data.model.Session>>(emptyList()) }
@@ -522,6 +527,30 @@ fun SettingsScreen(
                         "between folders again.",
                     checked = container.appearance.chatSwipeActions,
                     onCheckedChange = { container.appearance.updateChatSwipeActions(it) },
+                )
+            }
+            item(key = "accent") {
+                SettingAction(
+                    icon = Icons.Filled.Palette,
+                    tone = TelegramTileTone.Green,
+                    title = "${strings.accentColor} · " + accentLabel(
+                        strings,
+                        container.appearance.accent,
+                    ),
+                    description = strings.accentColorDescription,
+                    onClick = { accentDialogOpen = true },
+                )
+            }
+            item(key = "wallpaper") {
+                SettingAction(
+                    icon = Icons.Filled.Wallpaper,
+                    tone = TelegramTileTone.Green,
+                    title = "${strings.chatWallpaper} · " + wallpaperLabel(
+                        strings,
+                        container.appearance.wallpaper,
+                    ),
+                    description = strings.chatWallpaperDescription,
+                    onClick = { wallpaperDialogOpen = true },
                 )
             }
             item(key = "media-cache") {
@@ -1209,6 +1238,125 @@ fun SettingsScreen(
             },
         )
     }
+    if (accentDialogOpen) {
+        val stringsValue = strings
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { accentDialogOpen = false },
+            title = { Text(stringsValue.accentColor) },
+            text = {
+                Column {
+                    com.ayurust.ui.theme.AyuAccent.entries.forEach { option ->
+                        val selected = container.appearance.accent == option
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        container.appearance.updateAccent(option)
+                                        accentDialogOpen = false
+                                    },
+                                )
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Box(
+                                Modifier
+                                    .size(22.dp)
+                                    .background(
+                                        if (container.appearance.isDark(
+                                                androidx.compose.foundation.isSystemInDarkTheme(),
+                                            )
+                                        ) {
+                                            option.dark
+                                        } else {
+                                            option.light
+                                        },
+                                        androidx.compose.foundation.shape.CircleShape,
+                                    ),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                accentLabel(stringsValue, option),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { accentDialogOpen = false }) {
+                    Text(stringsValue.cancel)
+                }
+            },
+        )
+    }
+    if (wallpaperDialogOpen) {
+        val stringsValue = strings
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { wallpaperDialogOpen = false },
+            title = { Text(stringsValue.chatWallpaper) },
+            text = {
+                Column {
+                    com.ayurust.ui.components.WallpaperStyle.entries.forEach { option ->
+                        val selected = container.appearance.wallpaper == option
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        container.appearance.updateWallpaper(option)
+                                        wallpaperDialogOpen = false
+                                    },
+                                )
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                wallpaperLabel(stringsValue, option),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { wallpaperDialogOpen = false }) {
+                    Text(stringsValue.cancel)
+                }
+            },
+        )
+    }
+}
+
+private fun accentLabel(strings: UiStrings, accent: com.ayurust.ui.theme.AyuAccent): String =
+    when (accent) {
+        com.ayurust.ui.theme.AyuAccent.BLUE -> strings.accentBlue
+        com.ayurust.ui.theme.AyuAccent.GREEN -> strings.accentGreen
+        com.ayurust.ui.theme.AyuAccent.PURPLE -> strings.accentPurple
+        com.ayurust.ui.theme.AyuAccent.ORANGE -> strings.accentOrange
+        com.ayurust.ui.theme.AyuAccent.PINK -> strings.accentPink
+        com.ayurust.ui.theme.AyuAccent.RED -> strings.accentRed
+        com.ayurust.ui.theme.AyuAccent.TEAL -> strings.accentTeal
+    }
+
+private fun wallpaperLabel(
+    strings: UiStrings,
+    style: com.ayurust.ui.components.WallpaperStyle,
+): String = when (style) {
+    com.ayurust.ui.components.WallpaperStyle.PATTERN -> strings.wallpaperPattern
+    com.ayurust.ui.components.WallpaperStyle.PLAIN -> strings.wallpaperPlain
+    com.ayurust.ui.components.WallpaperStyle.SUNSET -> strings.wallpaperSunset
+    com.ayurust.ui.components.WallpaperStyle.FOREST -> strings.wallpaperForest
+    com.ayurust.ui.components.WallpaperStyle.OCEAN -> strings.wallpaperOcean
+    com.ayurust.ui.components.WallpaperStyle.MONO -> strings.wallpaperMono
 }
 
 private val TextScaleOptions = listOf(

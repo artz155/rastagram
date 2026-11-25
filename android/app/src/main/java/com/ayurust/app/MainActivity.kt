@@ -36,6 +36,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             AyuTheme(
                 darkTheme = darkTheme,
                 textScale = container.appearance.textScale,
+                accent = container.appearance.accent,
             ) {
                 com.ayurust.app.ui.ProvideUiStrings(
                     language = container.language.language.collectAsState().value,
