@@ -129,6 +129,35 @@ class ChatRepositoryTest {
             untilUnixSeconds != null
         override suspend fun telegramSearchMessages(chatId: Long, query: String, limit: Int) =
             emptyList<Message>()
+        override suspend fun telegramFetchMessage(chatId: Long, messageId: Long): Message =
+            error("not used")
+
+        override suspend fun telegramClearHistory(chatId: Long) = error("not used")
+
+        override suspend fun telegramReportSpam(chatId: Long) = error("not used")
+
+        override suspend fun telegramSendTextWhenOnline(
+            chatId: Long,
+            text: String,
+            replyTo: Long?,
+        ): Message = error("not used")
+
+        override suspend fun telegramAddContact(
+            chatId: Long,
+            firstName: String,
+            lastName: String,
+            phone: String,
+        ) = error("not used")
+
+        override suspend fun telegramDeleteContact(chatId: Long) = error("not used")
+
+        override suspend fun telegramSearchMedia(
+            chatId: Long,
+            kind: String,
+            query: String,
+            limit: Int,
+        ): List<Message> = error("not used")
+
         override suspend fun telegramSearchGlobal(query: String, limit: Int) =
             emptyList<Message>()
         override suspend fun telegramPinnedMessage(chatId: Long): Message? = null

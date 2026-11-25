@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ayurust.app.AppContainer
+import com.ayurust.app.BuildConfig
 import com.ayurust.app.ui.components.TelegramSectionGap
 import com.ayurust.app.ui.components.TelegramSectionHeader
 import com.ayurust.app.ui.components.TelegramSettingsRow
@@ -128,6 +131,37 @@ fun SettingsScreen(
     var blockedUsers by remember { mutableStateOf<List<com.ayurust.data.model.BlockedUser>>(emptyList()) }
     var blockedBusy by remember { mutableStateOf(false) }
     var showLanguage by remember { mutableStateOf(false) }
+    var showUpdate by remember { mutableStateOf(false) }
+    var updateChecking by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf<Int?>(null) }
+    var updateInfo by remember { mutableStateOf<com.ayurust.app.update.UpdateInfo?>(null) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+    var updateCurrent by remember { mutableStateOf(false) }
+    var updateUrlDraft by remember { mutableStateOf(container.updates.manifestUrl) }
+    var updateEditingUrl by remember { mutableStateOf(false) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    val checkForUpdates: () -> Unit = {
+        updateError = null
+        updateCurrent = false
+        updateInfo = null
+        updateProgress = null
+        if (!container.updates.configured) {
+            updateEditingUrl = true
+        } else {
+            updateChecking = true
+            scope.launch {
+                container.updates.check()
+                    .onSuccess { info ->
+                        if (info == null) updateCurrent = true else updateInfo = info
+                    }
+                    .onFailure { error ->
+                        updateError = error.message ?: "update check failed"
+                    }
+                updateChecking = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         mediaBytes = runCatching { container.cacheRepository.mediaBytes() }.getOrDefault(0L)
@@ -366,6 +400,29 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "updates") {
+                TelegramSectionGap()
+                TelegramSectionHeader(strings.updates)
+                TelegramSettingsRow(
+                    title = strings.checkForUpdates,
+                    subtitle = String.format(strings.currentVersion, BuildConfig.VERSION_NAME),
+                    icon = Icons.Filled.SystemUpdate,
+                    divider = false,
+                    onClick = {
+                        showUpdate = true
+                        checkForUpdates()
+                    },
+                    trailing = {
+                        if (container.updates.configured) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                            )
+                        }
+                    },
+                )
+            }
+
             item(key = "ayugram-header") {
                 TelegramSectionGap()
                 TelegramSectionHeader(strings.ayugram)
@@ -601,6 +658,115 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showUpdate) {
+        AlertDialog(
+            onDismissRequest = { showUpdate = false },
+            title = { Text(strings.updates) },
+            text = {
+                Column {
+                    when {
+                        updateEditingUrl -> {
+                            androidx.compose.material3.OutlinedTextField(
+                                value = updateUrlDraft,
+                                onValueChange = { updateUrlDraft = it },
+                                label = { Text(strings.updateUrl) },
+                                placeholder = { Text(strings.updateUrlHint) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row {
+                                TextButton(onClick = { updateEditingUrl = false }) {
+                                    Text(strings.cancel)
+                                }
+                                TextButton(
+                                    enabled = updateUrlDraft.isNotBlank(),
+                                    onClick = {
+                                        container.updates.manifestUrl = updateUrlDraft
+                                        updateEditingUrl = false
+                                        checkForUpdates()
+                                    },
+                                ) { Text(strings.save) }
+                            }
+                        }
+                        updateChecking -> {
+                            CircularProgressIndicator(Modifier.size(24.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Text(strings.updateChecking)
+                        }
+                        updateProgress != null -> {
+                            val progress = updateProgress ?: 0
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { progress / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text("$progress%")
+                        }
+                        updateCurrent -> Text(strings.upToDateLabel)
+                        updateInfo != null -> {
+                            val info = updateInfo
+                            Text(String.format(strings.updateAvailable, info?.versionName ?: ""))
+                            if (!info?.notes.isNullOrBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(info?.notes ?: "", style = MaterialTheme.typography.bodySmall)
+                            }
+                            updateError?.let { message ->
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    message,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row {
+                                TextButton(onClick = { updateEditingUrl = true }) {
+                                    Text(strings.updateServer)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val target = updateInfo ?: return@TextButton
+                                        updateProgress = 0
+                                        scope.launch {
+                                            container.updates.download(target) { percent ->
+                                                mainHandler.post { updateProgress = percent }
+                                            }
+                                                .onSuccess { file ->
+                                                    updateProgress = null
+                                                    if (!container.updates.install(file)) {
+                                                        updateError = strings.installPermission
+                                                    }
+                                                }
+                                                .onFailure { failure ->
+                                                    updateProgress = null
+                                                    updateError = failure.message
+                                                }
+                                        }
+                                    },
+                                ) { Text(strings.downloadAndInstall) }
+                            }
+                        }
+                        updateError != null -> {
+                            Text(
+                                updateError ?: "",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = { checkForUpdates() }) {
+                                Text(strings.checkForUpdates)
+                            }
+                        }
+                        else -> Text(strings.updateIdle)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showUpdate = false }) { Text(strings.cancel) }
+            },
+        )
     }
 
     if (showLanguage) {

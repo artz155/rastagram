@@ -121,8 +121,20 @@ interface AyuBridge {
     suspend fun telegramUserProfile(chatId: Long): com.ayurust.data.model.UserProfile
     suspend fun telegramUpdateProfile(firstName: String, lastName: String, about: String)
     suspend fun telegramSearchMessages(chatId: Long, query: String, limit: Int = 50): List<Message>
+    suspend fun telegramSearchMedia(
+        chatId: Long,
+        kind: String,
+        query: String,
+        limit: Int = 50,
+    ): List<Message>
     suspend fun telegramSearchGlobal(query: String, limit: Int = 50): List<Message>
     suspend fun telegramPinnedMessage(chatId: Long): Message?
+    suspend fun telegramFetchMessage(chatId: Long, messageId: Long): Message
+    suspend fun telegramClearHistory(chatId: Long)
+    suspend fun telegramReportSpam(chatId: Long)
+    suspend fun telegramSendTextWhenOnline(chatId: Long, text: String, replyTo: Long? = null): Message
+    suspend fun telegramAddContact(chatId: Long, firstName: String, lastName: String, phone: String)
+    suspend fun telegramDeleteContact(chatId: Long)
     suspend fun telegramPinMessage(chatId: Long, messageId: Long, pinned: Boolean): Message?
     suspend fun telegramTranslateMessage(chatId: Long, messageId: Long, toLang: String): String
     suspend fun telegramTranscribeAudio(chatId: Long, messageId: Long): String

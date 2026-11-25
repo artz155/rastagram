@@ -95,6 +95,7 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [x] Basics batch: in-chat search with jump-to-message, pin/unpin messages, mute timers (1h/8h/2d/forever), video and file attachments, new chat by @username, chat info screen, light/dark/system appearance, global server search merged with local hits, profile name/bio editing.
 - [x] Bot inline keyboards & callbacks, bot command autocomplete, `entities`-форматирование, автоудаление, блокировка, общие чаты, приватность, сеансы, «был(а) в сети», «Черновик:» в списке чатов.
 - [x] Reply-клавиатуры ботов, «без звука», транскрипция голосовых, имена отправителей в группах, «переслано от», спойлер-медиа, индикатор набора, кнопка «к новым», экран заблокированных, переключение языка.
+- [x] Фильтры поиска по медиа, общие медиа в профиле с переходом к сообщению, добавление/удаление контактов, очистка истории, отправка «когда онлайн», бейджи админов, жалоба на спам, скорость голосовых, «прочитать все», per-ABI сборка (`-Payu.abiSplits=true`), самообновление по JSON-манифесту.
 - [ ] Custom emoji rendering in message text (`MessageEntity::CustomEmoji`) and sticker-set browsing.
 - [x] Message menu extras: Repeat, Save to gallery (MediaStore), Delete for everyone vs Delete here.
 - [x] Multi-select: long-press → Select, tap to add, action bar with forward/copy/delete.

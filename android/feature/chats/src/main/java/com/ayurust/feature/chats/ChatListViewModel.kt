@@ -221,6 +221,17 @@ class ChatListViewModel(
         viewModelScope.launch { repository.markRead(chat.id) }
     }
 
+    /** Marks every unread chat read locally and on the server. */
+    fun markAllRead() {
+        val unread = state.value.chats.filter { it.unreadCount > 0 }
+        viewModelScope.launch {
+            for (chat in unread) {
+                telegram.markRead(chat.id)
+                repository.markRead(chat.id)
+            }
+        }
+    }
+
     fun deleteChat(chat: Chat) {
         viewModelScope.launch { repository.delete(chat.id) }
     }

@@ -150,3 +150,18 @@ run is recorded in [PERFORMANCE_PLAN.md](PERFORMANCE_PLAN.md).
 | `Your project path contains non-ASCII characters` | `android.overridePathCheck=true` is set; prefer moving the checkout to an ASCII path. |
 | `Unable to strip libayu_ffi.so` | Non-fatal; the unstripped library is packaged. |
 | APK launches but core is unavailable | APK built without `-Payu.buildRust=true`. |
+
+## Per-ABI APKs
+
+Run Gradle with `-Payu.abiSplits=true` to emit `app-arm64-v8a-<variant>.apk` and `app-x86_64-<variant>.apk` alongside the universal APK. Without the flag the single universal APK is built exactly as before, which keeps the emulator scripts and side-loading commands unchanged.
+
+## Self-update
+
+The app can check a static JSON manifest and install a newer APK (Settings -> Updates). The manifest format is:
+
+``json
+{ "versionCode": 2, "versionName": "0.1.1",
+  "url": "https://example.com/AyuRust.apk",
+  "notes": "What changed" }
+``n
+`versionCode` must be greater than the installed build's versionCode. The APK has to be signed with the same key as the installed app. The URL is bundled with `-Payu.updateUrl=<manifest url>` and can also be changed at runtime in the Updates dialog, so a plain static file host (GitHub raw, S3, nginx) is enough; no API is required. `scripts/update-server.ps1` serves `dist/` on port 8099 for emulator tests (`http://10.0.2.2:8099/update.json`).

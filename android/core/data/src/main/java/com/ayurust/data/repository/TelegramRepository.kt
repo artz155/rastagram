@@ -207,6 +207,13 @@ class TelegramRepository(
         it.telegramUserProfile(chatId)
     }
 
+    suspend fun searchMedia(
+        chatId: Long,
+        kind: String,
+        query: String,
+        limit: Int = 50,
+    ): Result<List<Message>> = callResult { it.telegramSearchMedia(chatId, kind, query, limit) }
+
     suspend fun searchInChat(chatId: Long, query: String, limit: Int = 50): Result<List<Message>> =
         callResult {
             it.telegramSearchMessages(chatId, query, limit)
@@ -214,6 +221,37 @@ class TelegramRepository(
 
     suspend fun searchGlobal(query: String, limit: Int = 50): Result<List<Message>> = callResult {
         it.telegramSearchGlobal(query, limit)
+    }
+
+    suspend fun fetchMessage(chatId: Long, messageId: Long): Result<Message> = callResult {
+        it.telegramFetchMessage(chatId, messageId)
+    }
+
+    /** Reports a peer for spam. */
+    suspend fun reportSpam(chatId: Long): Result<Unit> = callResult {
+        it.telegramReportSpam(chatId)
+    }
+
+    /** Queues a message until the peer is online. */
+    suspend fun sendWhenOnline(chatId: Long, text: String, replyTo: Long? = null): Result<Message> =
+        callResult { it.telegramSendTextWhenOnline(chatId, text, replyTo) }
+
+    /** Deletes a chat's history on the server and locally. */
+    suspend fun clearHistory(chatId: Long): Result<Unit> = callResult {
+        it.telegramClearHistory(chatId)
+    }
+
+    /** Adds a user to the contact list. */
+    suspend fun addContact(
+        chatId: Long,
+        firstName: String,
+        lastName: String,
+        phone: String,
+    ): Result<Unit> = callResult { it.telegramAddContact(chatId, firstName, lastName, phone) }
+
+    /** Removes a user from the contact list. */
+    suspend fun deleteContact(chatId: Long): Result<Unit> = callResult {
+        it.telegramDeleteContact(chatId)
     }
 
     suspend fun pinnedMessage(chatId: Long): Result<Message?> = callResult {

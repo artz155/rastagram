@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -102,6 +103,8 @@ fun ChatInfoScreen(
     var ttlSeconds by remember(chatId) { mutableStateOf(0L) }
     var showTtl by remember(chatId) { mutableStateOf(false) }
     var ttlBusy by remember(chatId) { mutableStateOf(false) }
+    var confirmClear by remember(chatId) { mutableStateOf(false) }
+    var clearBusy by remember(chatId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val strings = LocalUiStrings.current
 
@@ -247,6 +250,7 @@ fun ChatInfoScreen(
                                 name = member.name,
                                 username = member.username,
                                 divider = index != members.lastIndex,
+                                admin = member.admin,
                                 onClick = { onOpenUser(member.userId) },
                             )
                         }
@@ -284,6 +288,15 @@ fun ChatInfoScreen(
                     },
                 )
                 TelegramSettingsRow(
+                    icon = Icons.Filled.DeleteSweep,
+                    title = strings.clearHistory,
+                    subtitle = strings.clearHistoryHint,
+                    tone = TelegramTileTone.Red,
+                    divider = false,
+                    enabled = !clearBusy,
+                    onClick = { confirmClear = true },
+                )
+                TelegramSettingsRow(
                     icon = Icons.Filled.Timer,
                     title = strings.autoDelete,
                     subtitle = ttlLabel(ttlSeconds, strings),
@@ -293,6 +306,34 @@ fun ChatInfoScreen(
                 )
             }
         }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { if (!clearBusy) confirmClear = false },
+            title = { Text(strings.clearHistory) },
+            text = { Text(strings.clearHistoryText) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            clearBusy = true
+                            container.telegramRepository.clearHistory(chatId)
+                                .onSuccess {
+                                    container.chatRepository.refresh()
+                                    confirmClear = false
+                                    onBack()
+                                }
+                                .onFailure { actionError = true }
+                            clearBusy = false
+                        }
+                    },
+                ) { Text(strings.clear) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text(strings.cancel) }
+            },
+        )
     }
 
     if (showTtl) {
@@ -467,6 +508,7 @@ private fun MemberRow(
     name: String,
     username: String?,
     divider: Boolean,
+    admin: Boolean = false,
     onClick: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
@@ -480,7 +522,7 @@ private fun MemberRow(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    name,
+                    if (admin) "$name · admin" else name,
                     style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

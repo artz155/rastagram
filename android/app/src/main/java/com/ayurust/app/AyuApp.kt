@@ -184,6 +184,7 @@ fun AyuApp(
 
     var chatId by rememberSaveable { mutableLongStateOf(0L) }
     var chatTitle by rememberSaveable { mutableStateOf("") }
+    var jumpMessageId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPlugins by rememberSaveable { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -332,6 +333,7 @@ fun AyuApp(
                         showSearch = true
                     },
                     onToggleArchived = { chatListViewModel.showArchived(!state.archived) },
+                    onMarkAllRead = chatListViewModel::markAllRead,
                     onLoadMore = chatListViewModel::loadMore,
                     folders = if (state.archived) emptyList() else state.folders,
                     selectedFolderId = state.folderId,
@@ -426,6 +428,13 @@ fun AyuApp(
                 onOpenChat = { id, title ->
                     profileChatId = 0L
                     chatTitle = title
+                    jumpMessageId = null
+                    chatId = id
+                },
+                onOpenMessage = { id, messageId, title ->
+                    profileChatId = 0L
+                    chatTitle = title
+                    jumpMessageId = messageId
                     chatId = id
                 },
             )
@@ -434,7 +443,11 @@ fun AyuApp(
                 container = container,
                 route = current,
                 active = current == screen,
-                onBack = { chatId = 0L },
+                initialMessageId = jumpMessageId,
+                onBack = {
+                    chatId = 0L
+                    jumpMessageId = null
+                },
                 onOpenInfo = {
                     // Only accounts have a rich profile; groups, channels and
                     // saved messages keep the generic chat-info screen. A
@@ -626,6 +639,7 @@ private fun ConversationRoute(
     container: AppContainer,
     route: Screen.Conversation,
     active: Boolean,
+    initialMessageId: Long? = null,
     onBack: () -> Unit,
     onOpenInfo: () -> Unit,
 ) {
@@ -638,17 +652,18 @@ private fun ConversationRoute(
     DisposableEffect(storeOwner) {
         onDispose { storeOwner.viewModelStore.clear() }
     }
-    val factory = remember(container, route.chatId) {
+    val factory = remember(container, route.chatId, initialMessageId) {
         ChatViewModel.Factory(
             container.messageRepository,
             container.telegramRepository,
             route.chatId,
             java.io.File(container.appContext.cacheDir, "media"),
             container.appContext,
+            initialMessageId,
         )
     }
     val viewModel: ChatViewModel = viewModel(
-        key = "chat-${route.chatId}",
+        key = "chat-${route.chatId}-${initialMessageId ?: 0}",
         factory = factory,
         viewModelStoreOwner = storeOwner,
     )
@@ -723,9 +738,11 @@ private fun ConversationRoute(
                 viewModel.setMuted(!currentlyMuted)
             },
             onSchedule = viewModel::scheduleSend,
+            onScheduleWhenOnline = viewModel::sendWhenOnline,
             onToggleSilentSend = viewModel::toggleSilentSend,
             onTranslate = viewModel::translate,
             onTranscribe = viewModel::transcribe,
+            onVoiceSpeed = { viewModel.cycleVoiceSpeed() },
             showSenders = chatState.chats
                 .firstOrNull { it.id == route.chatId }
                 ?.kind == com.ayurust.data.model.ChatKind.GROUP,
@@ -743,6 +760,7 @@ private fun ConversationRoute(
             onOpenSearch = viewModel::openSearch,
             onCloseSearch = viewModel::closeSearch,
             onSearchQuery = viewModel::updateSearch,
+            onSearchFilter = viewModel::setSearchFilter,
             onJumpToMessage = viewModel::jumpToMessage,
             onPinMessage = viewModel::setPinnedMessage,
             onOpenInfo = onOpenInfo,

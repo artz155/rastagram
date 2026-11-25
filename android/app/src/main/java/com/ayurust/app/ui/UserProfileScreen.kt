@@ -2,6 +2,7 @@ package com.ayurust.app.ui
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,10 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -98,6 +103,7 @@ fun UserProfileScreen(
     onBack: () -> Unit,
     onSendMessage: () -> Unit,
     onOpenChat: (Long, String) -> Unit = { _, _ -> },
+    onOpenMessage: (Long, Long, String) -> Unit = { _, _, _ -> },
 ) {
     val strings = LocalUiStrings.current
     val scope = rememberCoroutineScope()
@@ -118,6 +124,17 @@ fun UserProfileScreen(
     var blockedOverride by remember(chatId) { mutableStateOf<Boolean?>(null) }
     var blockBusy by remember(chatId) { mutableStateOf(false) }
     var blockConfirm by remember(chatId) { mutableStateOf(false) }
+    var contactOverride by remember(chatId) { mutableStateOf<Boolean?>(null) }
+    var contactBusy by remember(chatId) { mutableStateOf(false) }
+    var reportConfirm by remember(chatId) { mutableStateOf(false) }
+    var reportBusy by remember(chatId) { mutableStateOf(false) }
+    var showMedia by remember(chatId) { mutableStateOf(false) }
+    var mediaFilter by remember(chatId) { mutableStateOf("photo") }
+    var mediaItems by remember(chatId) {
+        mutableStateOf<List<com.ayurust.data.model.Message>>(emptyList())
+    }
+    var mediaLoading by remember(chatId) { mutableStateOf(false) }
+    var mediaThumbs by remember(chatId) { mutableStateOf<Map<Long, ImageBitmap>>(emptyMap()) }
     var common by remember(chatId) { mutableStateOf<List<CommonChat>>(emptyList()) }
     var commonFailed by remember(chatId) { mutableStateOf(false) }
 
@@ -125,6 +142,36 @@ fun UserProfileScreen(
         val result = container.telegramRepository.commonChats(chatId)
         common = result.getOrDefault(emptyList())
         commonFailed = result.isFailure
+    }
+
+    LaunchedEffect(showMedia, mediaFilter) {
+        if (!showMedia) return@LaunchedEffect
+        mediaLoading = true
+        mediaThumbs = emptyMap()
+        val items = container.telegramRepository
+            .searchMedia(chatId, mediaFilter, "", 60)
+            .getOrDefault(emptyList())
+        mediaItems = items
+        mediaLoading = false
+        if (mediaFilter == "photo" || mediaFilter == "video") {
+            val dir = File(container.appContext.cacheDir, "thumbs").apply { mkdirs() }
+            val thumbs = mutableMapOf<Long, ImageBitmap>()
+            for (message in items.take(30)) {
+                val file = File(dir, "${chatId}_${message.id}.jpg")
+                if (!file.isFile || file.length() == 0L) {
+                    withContext(Dispatchers.IO) {
+                        container.telegramRepository
+                            .downloadThumbnail(chatId, message.id, file.absolutePath, 320)
+                    }
+                }
+                if (file.isFile && file.length() > 0L) {
+                    BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()?.let { bitmap ->
+                        thumbs[message.id] = bitmap
+                    }
+                }
+            }
+            mediaThumbs = thumbs
+        }
     }
 
     LaunchedEffect(chatId, attempt) {
@@ -190,12 +237,44 @@ fun UserProfileScreen(
                     muteBusy = muteBusy,
                     blocked = blockedOverride ?: current.blocked,
                     blockBusy = blockBusy,
+                    isContact = contactOverride ?: current.isContact,
+                    contactBusy = contactBusy,
                     commonChats = common,
                     commonFailed = commonFailed,
                     strings = strings,
                     onSendMessage = onSendMessage,
                     onOpenChat = onOpenChat,
+                    onOpenMedia = { showMedia = true },
                     onBlockClick = { blockConfirm = true },
+                    onReport = { reportConfirm = true },
+                    reportBusy = reportBusy,
+                    onToggleContact = {
+                        val adding = !(contactOverride ?: current.isContact)
+                        if (adding && current.phone.isNullOrBlank()) {
+                            scope.launch { snackbar.showSnackbar(strings.contactNeedsPhone) }
+                        } else {
+                            scope.launch {
+                                contactBusy = true
+                                val parts = current.name.trim().split(' ', limit = 2)
+                                val result = if (adding) {
+                                    container.telegramRepository.addContact(
+                                        chatId,
+                                        parts.firstOrNull().orEmpty(),
+                                        parts.getOrNull(1).orEmpty(),
+                                        current.phone.orEmpty(),
+                                    )
+                                } else {
+                                    container.telegramRepository.deleteContact(chatId)
+                                }
+                                result
+                                    .onSuccess { contactOverride = adding }
+                                    .onFailure {
+                                        snackbar.showSnackbar(strings.actionFailed)
+                                    }
+                                contactBusy = false
+                            }
+                        }
+                    },
                     onToggleMute = {
                         val target = !muted
                         scope.launch {
@@ -218,6 +297,125 @@ fun UserProfileScreen(
                 )
             }
         }
+    }
+
+    if (reportConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!reportBusy) reportConfirm = false },
+            title = { Text(strings.reportSpam) },
+            text = { Text(strings.reportSpamText) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            reportBusy = true
+                            container.telegramRepository.reportSpam(chatId)
+                                .onSuccess { snackbar.showSnackbar(strings.reportSpamSent) }
+                                .onFailure { snackbar.showSnackbar(strings.actionFailed) }
+                            reportBusy = false
+                            reportConfirm = false
+                        }
+                    },
+                ) { Text(strings.reportSpam) }
+            },
+            dismissButton = {
+                TextButton(onClick = { reportConfirm = false }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    if (showMedia) {
+        val title = profile?.name ?: chat?.title ?: ""
+        AlertDialog(
+            onDismissRequest = { showMedia = false },
+            title = { Text(strings.sharedMedia) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "photo" to strings.photos,
+                            "video" to strings.videos,
+                            "file" to strings.files,
+                        ).forEach { (filter, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = mediaFilter == filter,
+                                onClick = { mediaFilter = filter },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    when {
+                        mediaLoading -> CircularProgressIndicator(
+                            Modifier.size(24.dp).padding(top = 12.dp),
+                        )
+                        mediaItems.isEmpty() -> Text(
+                            strings.sharedMediaEmpty,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                        mediaFilter == "file" -> mediaItems.forEach { message ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showMedia = false
+                                        onOpenMessage(chatId, message.id, title)
+                                    }
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                Text(
+                                    message.media?.fileName ?: message.text.take(48),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    com.ayurust.ui.components.formatMessageTime(message.sentAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        else -> mediaItems.chunked(3).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                rowItems.forEach { message ->
+                                    val bitmap = mediaThumbs[message.id]
+                                    Box(
+                                        Modifier
+                                            .size(96.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable {
+                                                showMedia = false
+                                                onOpenMessage(chatId, message.id, title)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (bitmap != null) {
+                                            Image(
+                                                bitmap = bitmap,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(96.dp),
+                                            )
+                                        } else if (message.media?.kind ==
+                                            com.ayurust.data.model.MediaKind.VIDEO
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.PlayArrow,
+                                                contentDescription = null,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMedia = false }) { Text(strings.cancel) }
+            },
+        )
     }
 
     if (blockConfirm) {
@@ -283,12 +481,18 @@ private fun ProfileContent(
     muteBusy: Boolean,
     blocked: Boolean,
     blockBusy: Boolean,
+    isContact: Boolean,
+    contactBusy: Boolean,
     commonChats: List<CommonChat>,
     commonFailed: Boolean,
     strings: UiStrings,
     onSendMessage: () -> Unit,
     onOpenChat: (Long, String) -> Unit,
+    onOpenMedia: () -> Unit,
     onBlockClick: () -> Unit,
+    onToggleContact: () -> Unit,
+    onReport: () -> Unit,
+    reportBusy: Boolean,
     onToggleMute: () -> Unit,
 ) {
     Column(
@@ -366,12 +570,32 @@ private fun ProfileContent(
         }
         TelegramSettingsRow(title = profile.bio.ifBlank { NO_BIO_LABEL }, subtitle = strings.bio, divider = false)
         TelegramSettingsRow(
+            title = strings.reportSpam,
+            icon = Icons.Filled.Report,
+            tone = TelegramTileTone.Red,
+            enabled = !reportBusy,
+            onClick = onReport,
+        )
+        TelegramSettingsRow(
+            title = if (isContact) strings.deleteContact else strings.addContact,
+            icon = Icons.Filled.PersonAdd,
+            enabled = !contactBusy,
+            divider = true,
+            onClick = onToggleContact,
+        )
+        TelegramSettingsRow(
             title = if (blocked) strings.unblockUser else strings.blockUser,
             icon = Icons.Filled.Block,
             tone = TelegramTileTone.Red,
             enabled = !blockBusy,
             divider = false,
             onClick = onBlockClick,
+        )
+        TelegramSettingsRow(
+            title = strings.sharedMedia,
+            icon = Icons.Filled.PhotoLibrary,
+            divider = false,
+            onClick = onOpenMedia,
         )
         if (commonChats.isNotEmpty() || !commonFailed) {
             TelegramSectionGap()

@@ -317,6 +317,8 @@ data class UserProfile(
     /** The signed-in account has blocked this user. */
     val blocked: Boolean = false,
     val presence: Presence = Presence.Unknown,
+    /** The user is in the account's contact list. */
+    val isContact: Boolean = false,
 )
 
 /** Online / last seen state of another account. */
@@ -375,6 +377,8 @@ data class Participant(
     val name: String,
     val username: String?,
     val bot: Boolean,
+    /** Creator or administrator of the chat. */
+    val admin: Boolean = false,
 )
 
 data class Sticker(

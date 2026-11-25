@@ -45,6 +45,7 @@ class AppContainer(context: Context) {
     val appLock = com.ayurust.app.security.AppLock(appContext)
     val appearance = com.ayurust.app.security.Appearance(appContext)
     val language = LanguageStore(appContext)
+    val updates = com.ayurust.app.update.UpdateChecker(appContext)
     val notifications = NotificationSettings(appContext)
     val telegramRepository = TelegramRepository(
         provider = bridgeProvider,

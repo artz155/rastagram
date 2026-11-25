@@ -127,6 +127,7 @@ internal fun MessageBubble(
     selected: Boolean = false,
     voicePlayback: com.ayurust.feature.chats.VoicePlayback? = null,
     onVoiceToggle: (Message) -> Unit = {},
+    onVoiceSpeed: (Message) -> Unit = {},
     joinsPrevious: Boolean = false,
     joinsNext: Boolean = false,
     translatedText: String? = null,
@@ -243,6 +244,7 @@ internal fun MessageBubble(
                                     media = media,
                                     playback = voicePlayback,
                                     onToggle = onVoiceToggle,
+                                    onSpeed = onVoiceSpeed,
                                 )
                                 MediaKind.AUDIO -> AudioContent(message, media)
                                 MediaKind.DOCUMENT -> DocumentContent(message, media)
@@ -962,6 +964,7 @@ private fun VoiceContent(
     media: MediaRef,
     playback: com.ayurust.feature.chats.VoicePlayback?,
     onToggle: (Message) -> Unit,
+    onSpeed: (Message) -> Unit = {},
 ) {
     val active = playback?.takeIf { it.messageId == message.id }
     val progress = if (active != null && active.durationMs > 0L) {
@@ -988,17 +991,31 @@ private fun VoiceContent(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     )
                 }
-                Text(
-                    text = formatDuration(
-                        if (active != null && active.durationMs > 0L) {
-                            (active.positionMs / 1000L).toInt()
-                        } else {
-                            media.durationSecs ?: 0
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = formatDuration(
+                            if (active != null && active.durationMs > 0L) {
+                                (active.positionMs / 1000L).toInt()
+                            } else {
+                                media.durationSecs ?: 0
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    val speed = active?.speed ?: 1f
+                    Text(
+                        text = when (speed) {
+                            1.5f -> "1.5x"
+                            2f -> "2x"
+                            else -> "1x"
                         },
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onSpeed(message) },
+                    )
+                }
             }
         }
         MetaRow(message, Modifier.align(Alignment.End).padding(end = 12.dp, bottom = 6.dp))

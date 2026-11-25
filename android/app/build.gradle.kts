@@ -18,6 +18,19 @@ android {
     namespace = "com.ayurust.app"
     compileSdk = 35
 
+    // Opt-in per-ABI APKs for store uploads: -Payu.abiSplits=true.
+    // The universal APK is still produced, so side-loading keeps working.
+    if (providers.gradleProperty("ayu.abiSplits").orNull == "true") {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "x86_64")
+                isUniversalApk = true
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.ayurust.app"
         minSdk = 26
@@ -32,6 +45,9 @@ android {
         val bundledApiHash = providers.gradleProperty("ayu.apiHash").orNull.orEmpty()
         buildConfigField("int", "AYU_API_ID", bundledApiId.toString())
         buildConfigField("String", "AYU_API_HASH", "\"$bundledApiHash\"")
+        // Optional self-update manifest; users can also override it in Settings.
+        val bundledUpdateUrl = providers.gradleProperty("ayu.updateUrl").orNull.orEmpty()
+        buildConfigField("String", "AYU_UPDATE_URL", "\"$bundledUpdateUrl\"")
         ndk {
             // Keep only ABIs with a Rust core. JNA publishes desktop/legacy
             // ABIs; installing on a device without libayu_ffi.so would crash.

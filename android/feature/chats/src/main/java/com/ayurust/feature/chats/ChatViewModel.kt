@@ -66,6 +66,8 @@ data class VoicePlayback(
     val positionMs: Long,
     val durationMs: Long,
     val playing: Boolean,
+    /** 1.0, 1.5 or 2.0. */
+    val speed: Float = 1f,
 )
 
 data class ChatUiState(
@@ -132,6 +134,8 @@ data class ChatUiState(
     /** In-chat search panel. */
     val searchOpen: Boolean = false,
     val searchQuery: String = "",
+    /** `text`, or a media kind: photo, video, photo_video, file, link, voice, music. */
+    val searchFilter: String = "text",
     val searchResults: List<Message> = emptyList(),
     val searchLoading: Boolean = false,
     val searchError: String? = null,
@@ -161,6 +165,7 @@ class ChatViewModel(
     private val chatId: Long,
     private val cacheDir: java.io.File,
     private val context: android.content.Context,
+    private val initialMessageId: Long? = null,
     private val pageSize: Int = 50,
     private val maxInMemory: Int = 5_000,
 ) : ViewModel() {
@@ -248,6 +253,15 @@ class ChatViewModel(
             repository.draft(chatId)?.let { draft ->
                 _state.update { current ->
                     if (current.draft.isEmpty()) current.copy(draft = draft) else current
+                }
+            }
+        }
+        viewModelScope.launch {
+            initialMessageId?.let { id ->
+                val message = telegram.fetchMessage(chatId, id).getOrNull()
+                if (message != null) {
+                    while (_state.value.loading) delay(50)
+                    jumpToMessage(message)
                 }
             }
         }
@@ -829,6 +843,23 @@ class ChatViewModel(
     }
 
     /** Plays/pauses a voice message inline, downloading it first when needed. */
+    private var voiceSpeed = 1f
+
+    /** Cycles the voice playback rate: 1x → 1.5x → 2x → 1x. */
+    fun cycleVoiceSpeed() {
+        voiceSpeed = when (voiceSpeed) {
+            1f -> 1.5f
+            1.5f -> 2f
+            else -> 1f
+        }
+        voicePlayer?.let { player ->
+            runCatching { player.playbackParams = player.playbackParams.setSpeed(voiceSpeed) }
+        }
+        _state.update {
+            it.copy(voicePlayback = it.voicePlayback?.copy(speed = voiceSpeed))
+        }
+    }
+
     fun toggleVoice(message: Message) {
         if (message.id <= 0) return
         val current = _state.value.voicePlayback
@@ -856,6 +887,7 @@ class ChatViewModel(
                     start()
                 }
                 voicePlayer = mp
+                runCatching { mp.playbackParams = mp.playbackParams.setSpeed(voiceSpeed) }
                 mp.setOnCompletionListener { stopVoicePlayback() }
                 _state.update {
                     it.copy(
@@ -864,6 +896,7 @@ class ChatViewModel(
                             positionMs = 0L,
                             durationMs = mp.duration.toLong().coerceAtLeast(0L),
                             playing = true,
+                            speed = voiceSpeed,
                         ),
                         error = null,
                     )
@@ -1159,6 +1192,28 @@ class ChatViewModel(
     }
 
     /** Mutes/unmutes this chat on the server; the list refreshes on the next poll. */
+    /** Sends the draft as soon as the peer comes online. */
+    fun sendWhenOnline(text: String) {
+        val body = text.trim()
+        if (body.isEmpty()) return
+        viewModelScope.launch {
+            telegram.sendWhenOnline(chatId, body, _state.value.replyingTo?.id)
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            draft = "",
+                            replyingTo = null,
+                            notice = "Will be sent when online",
+                        )
+                    }
+                    repository.setDraft(chatId, "")
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(sendError = error.message ?: "send failed") }
+                }
+        }
+    }
+
     /** Toggles the "send without sound" mode for this chat. */
     fun toggleSilentSend() {
         val next = !_state.value.silentSend
@@ -1314,7 +1369,8 @@ class ChatViewModel(
         }
     }
 
-    fun openSearch() {        _state.update { it.copy(searchOpen = true, searchError = null) }
+    fun openSearch() {
+        _state.update { it.copy(searchOpen = true, searchError = null) }
     }
 
     fun closeSearch() {
@@ -1326,15 +1382,26 @@ class ChatViewModel(
                 searchResults = emptyList(),
                 searchLoading = false,
                 searchError = null,
+                searchFilter = "text",
             )
         }
+    }
+
+    /** Switches the in-chat search between text and media kinds. */
+    fun setSearchFilter(filter: String) {
+        _state.update { it.copy(searchFilter = filter) }
+        runSearch(_state.value.searchQuery, filter)
     }
 
     /** Debounced in-chat search backed by `messages.search`. */
     fun updateSearch(query: String) {
         _state.update { it.copy(searchQuery = query, searchError = null) }
+        runSearch(query, _state.value.searchFilter)
+    }
+
+    private fun runSearch(query: String, filter: String) {
         searchJob?.cancel()
-        if (query.isBlank()) {
+        if (query.isBlank() && filter == "text") {
             _state.update { it.copy(searchResults = emptyList(), searchLoading = false) }
             return
         }
@@ -1342,7 +1409,11 @@ class ChatViewModel(
             delay(300)
             _state.update { it.copy(searchLoading = true) }
             try {
-                val results = telegram.searchInChat(chatId, query.trim()).getOrThrow()
+                val results = if (filter == "text") {
+                    telegram.searchInChat(chatId, query.trim()).getOrThrow()
+                } else {
+                    telegram.searchMedia(chatId, filter, query.trim()).getOrThrow()
+                }
                 _state.update { it.copy(searchResults = results, searchLoading = false) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -2031,10 +2102,11 @@ class ChatViewModel(
         private val chatId: Long,
         private val cacheDir: java.io.File,
         private val context: android.content.Context,
+        private val initialMessageId: Long? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ChatViewModel(repository, telegram, chatId, cacheDir, context) as T
+            ChatViewModel(repository, telegram, chatId, cacheDir, context, initialMessageId) as T
     }
 
     private companion object {

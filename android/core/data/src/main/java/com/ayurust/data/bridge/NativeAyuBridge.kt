@@ -354,11 +354,52 @@ class NativeAyuBridge private constructor(
         core.telegramSearchMessages(chatId, query, limit.toUInt()).map(FfiMessage::toDomain)
     }
 
+    override suspend fun telegramSearchMedia(
+        chatId: Long,
+        kind: String,
+        query: String,
+        limit: Int,
+    ): List<com.ayurust.data.model.Message> = call {
+        core.telegramSearchMedia(chatId, kind, query, limit.toUInt())
+            .map(FfiMessage::toDomain)
+    }
+
     override suspend fun telegramSearchGlobal(
         query: String,
         limit: Int,
     ): List<com.ayurust.data.model.Message> = call {
         core.telegramSearchGlobal(query, limit.toUInt()).map(FfiMessage::toDomain)
+    }
+
+    override suspend fun telegramFetchMessage(chatId: Long, messageId: Long): Message = call {
+        core.telegramFetchMessage(chatId, messageId).toDomain()
+    }
+
+    override suspend fun telegramClearHistory(chatId: Long) = call {
+        core.telegramClearHistory(chatId)
+    }
+
+    override suspend fun telegramReportSpam(chatId: Long) = call {
+        core.telegramReportSpam(chatId)
+    }
+
+    override suspend fun telegramSendTextWhenOnline(
+        chatId: Long,
+        text: String,
+        replyTo: Long?,
+    ): Message = call {
+        core.telegramSendTextWhenOnline(chatId, text, replyTo).toDomain()
+    }
+
+    override suspend fun telegramAddContact(
+        chatId: Long,
+        firstName: String,
+        lastName: String,
+        phone: String,
+    ) = call { core.telegramAddContact(chatId, firstName, lastName, phone) }
+
+    override suspend fun telegramDeleteContact(chatId: Long) = call {
+        core.telegramDeleteContact(chatId)
     }
 
     override suspend fun telegramPinnedMessage(chatId: Long): com.ayurust.data.model.Message? = call {

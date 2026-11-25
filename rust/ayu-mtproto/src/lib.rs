@@ -295,6 +295,8 @@ pub struct RemoteUserProfile {
     pub premium: bool,
     /// The signed-in account has blocked this user.
     pub blocked: bool,
+    /// The user is in the account's contact list.
+    pub is_contact: bool,
     /// Online / last seen state.
     pub presence: RemotePresence,
 }
@@ -366,6 +368,8 @@ pub struct RemoteParticipant {
     pub name: String,
     pub username: Option<String>,
     pub bot: bool,
+    /// Creator or administrator of the group/channel.
+    pub admin: bool,
 }
 
 /// A peer resolved from a public username.
@@ -1152,6 +1156,29 @@ impl TelegramSession {
         Ok(result)
     }
 
+    /// Sends a text message as soon as the peer comes online.
+    pub fn send_text_when_online(
+        &mut self,
+        chat_id: i64,
+        text: &str,
+        reply_to: Option<i64>,
+    ) -> Result<RemoteMessage, MtError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(MtError::Config("message text is empty".into()));
+        }
+        let peer = self.peer_ref(chat_id)?;
+        let input = InputMessage::new()
+            .text(text)
+            .reply_to(reply_to.map(|id| id.min(i32::MAX as i64) as i32))
+            .schedule_once_online();
+        let message = self
+            .runtime
+            .block_on(self.client.send_message(peer, input))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("sent message has no peer".into()))
+    }
+
     pub fn send_text(
         &mut self,
         chat_id: i64,
@@ -1616,6 +1643,113 @@ impl TelegramSession {
                 .collect());
         }
         Ok(Vec::new())
+    }
+
+    /// Reports a peer for spam. The server may show the account a review notice.
+    pub fn report_spam(&mut self, chat_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        let peer = self.peer_ref(chat_id)?;
+        let input: tl::enums::InputPeer = peer.into();
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::account::ReportPeer {
+                peer: input,
+                reason: tl::enums::ReportReason::InputReportReasonSpam,
+                message: String::new(),
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Deletes the whole conversation on the server and in the local cache.
+    pub fn clear_history(&mut self, chat_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        if peer.id.kind() == PeerKind::Channel {
+            let bare = peer
+                .id
+                .bare_id()
+                .ok_or_else(|| MtError::Config("channel has no id".into()))?;
+            let channel = input_channel(peer, bare);
+            self.runtime
+                .block_on(self.client.invoke(&tl::functions::channels::DeleteHistory {
+                    for_everyone: true,
+                    channel,
+                    max_id: 0,
+                }))
+                .map_err(|error| MtError::Network(error.to_string()))?;
+        } else {
+            let input: tl::enums::InputPeer = peer.into();
+            self.runtime
+                .block_on(self.client.invoke(&tl::functions::messages::DeleteHistory {
+                    just_clear: false,
+                    revoke: true,
+                    peer: input,
+                    max_id: 0,
+                    min_date: None,
+                    max_date: None,
+                }))
+                .map_err(|error| MtError::Network(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Adds a user to the account's contacts. `phone` must be in international
+    /// format; Telegram matches the contact by it.
+    pub fn add_contact(
+        &mut self,
+        user_id: i64,
+        first_name: &str,
+        last_name: &str,
+        phone: &str,
+    ) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        let user = self.input_user(user_id)?;
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::contacts::AddContact {
+                add_phone_privacy_exception: false,
+                id: user,
+                first_name: first_name.trim().to_string(),
+                last_name: last_name.trim().to_string(),
+                phone: phone.trim().to_string(),
+                note: None,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Removes a user from the contact list (the account itself is untouched).
+    pub fn delete_contact(&mut self, user_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        let user = self.input_user(user_id)?;
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::contacts::DeleteContacts { id: vec![user] }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// `InputUser` with the cached access hash of `chat_id`.
+    fn input_user(
+        &mut self,
+        chat_id: i64,
+    ) -> Result<grammers_client::tl::enums::InputUser, MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(chat_id)?;
+        let user_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Config("not a user".into()))?;
+        Ok(tl::enums::InputUser::User(tl::types::InputUser {
+            user_id,
+            access_hash: peer.auth.hash(),
+        }))
     }
 
     /// Users blocked by the signed-in account.
@@ -2294,13 +2428,28 @@ impl TelegramSession {
                 else {
                     return Ok(Vec::new());
                 };
+                let admins: std::collections::BTreeSet<i64> = result
+                    .participants
+                    .iter()
+                    .filter(|participant| {
+                        matches!(
+                            participant,
+                            tl::enums::ChannelParticipant::Creator(_)
+                                | tl::enums::ChannelParticipant::Admin(_)
+                        )
+                    })
+                    .filter_map(channel_participant_user_id)
+                    .collect();
                 let users = participant_users(result.users);
                 Ok(result
                     .participants
                     .iter()
                     .filter_map(channel_participant_user_id)
-                    .filter_map(|user_id| users.get(&user_id))
-                    .map(remote_participant)
+                    .filter_map(|user_id| {
+                        let mut participant = remote_participant(users.get(&user_id)?);
+                        participant.admin = admins.contains(&user_id);
+                        Some(participant)
+                    })
                     .take(limit)
                     .collect())
             }
@@ -2427,6 +2576,7 @@ impl TelegramSession {
                 name: resolved.title,
                 username: Some(username.to_string()),
                 bot: false,
+                admin: false,
             });
         Ok(participant)
     }
@@ -2591,6 +2741,7 @@ impl TelegramSession {
             bio: about,
             premium: user.premium,
             blocked: full_user.blocked,
+            is_contact: user.contact,
             presence: remote_presence(user.status.as_ref()),
         })
     }
@@ -3011,6 +3162,47 @@ impl TelegramSession {
             .client
             .search_messages(peer)
             .query(query)
+            .limit(limit.clamp(1, 100));
+        let mut result = Vec::new();
+        while result.len() < limit {
+            let next = self
+                .runtime
+                .block_on(iter.next())
+                .map_err(|error| MtError::Network(error.to_string()))?;
+            let Some(message) = next else { break };
+            if let Some(remote) = remote_message(&message) {
+                result.push(remote);
+            }
+        }
+        Ok(result)
+    }
+
+    /// Search restricted to one media kind; `query` filters captions/names.
+    pub fn search_media(
+        &mut self,
+        chat_id: i64,
+        kind: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RemoteMessage>, MtError> {
+        use grammers_client::tl;
+
+        let filter = match kind {
+            "photo" => tl::enums::MessagesFilter::InputMessagesFilterPhotos,
+            "video" => tl::enums::MessagesFilter::InputMessagesFilterVideo,
+            "photo_video" => tl::enums::MessagesFilter::InputMessagesFilterPhotoVideo,
+            "file" => tl::enums::MessagesFilter::InputMessagesFilterDocument,
+            "link" => tl::enums::MessagesFilter::InputMessagesFilterUrl,
+            "voice" => tl::enums::MessagesFilter::InputMessagesFilterVoice,
+            "music" => tl::enums::MessagesFilter::InputMessagesFilterMusic,
+            other => return Err(MtError::Config(format!("unknown media filter {other:?}"))),
+        };
+        let peer = self.peer_ref(chat_id)?;
+        let mut iter = self
+            .client
+            .search_messages(peer)
+            .query(query)
+            .filter(filter)
             .limit(limit.clamp(1, 100));
         let mut result = Vec::new();
         while result.len() < limit {
@@ -3529,6 +3721,7 @@ fn remote_participant(user: &grammers_client::tl::types::User) -> RemoteParticip
         },
         username: user.username.clone(),
         bot: user.bot,
+        admin: false,
     }
 }
 

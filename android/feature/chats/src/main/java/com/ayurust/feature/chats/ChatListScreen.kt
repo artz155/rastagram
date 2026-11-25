@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
@@ -124,6 +125,7 @@ fun ChatListScreen(
     onOpenSettings: () -> Unit,
     onSearchMessages: (String) -> Unit,
     onToggleArchived: () -> Unit,
+    onMarkAllRead: () -> Unit = {},
     onLoadMore: () -> Unit,
     folders: List<com.ayurust.data.model.Folder> = emptyList(),
     selectedFolderId: Long? = null,
@@ -242,6 +244,7 @@ fun ChatListScreen(
                 },
                 onToggleArchived = onToggleArchived,
                 onOpenSettings = onOpenSettings,
+                onMarkAllRead = onMarkAllRead,
             )
         },
     ) { padding ->
@@ -623,6 +626,7 @@ private fun ChatListAppBar(
     onAllFoldersClick: () -> Unit,
     onToggleArchived: () -> Unit,
     onOpenSettings: () -> Unit,
+    onMarkAllRead: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val strings = LocalUiStrings.current
@@ -743,6 +747,19 @@ private fun ChatListAppBar(
                                 },
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            DropdownMenuItem(
+                                text = { Text(strings.markAllRead) },
+                                onClick = {
+                                    menuOpen = false
+                                    onMarkAllRead()
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.DoneAll,
+                                        contentDescription = null,
+                                    )
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(strings.settings) },
                                 onClick = {

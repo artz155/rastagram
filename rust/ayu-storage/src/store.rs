@@ -345,6 +345,21 @@ impl Store {
         Ok(chats)
     }
 
+    /// Drops every cached message of a chat and resets its preview/counters.
+    pub fn clear_chat_messages(&mut self, chat_id: i64) -> StorageResult<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM messages WHERE chat_id = ?1", params![chat_id])?;
+        tx.execute(
+            "UPDATE chats
+             SET last_message_preview = '', last_message_ts = 0, last_message_id = 0,
+                 unread_count = 0
+             WHERE id = ?1",
+            params![chat_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn delete_chat(&mut self, chat_id: i64) -> StorageResult<bool> {
         Ok(self
             .conn

@@ -78,6 +78,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -188,17 +189,20 @@ fun ChatScreen(
     onToggleMuted: () -> Unit = {},
     onToggleSilentSend: () -> Unit = {},
     onSchedule: (String, Long) -> Unit = { _, _ -> },
+    onScheduleWhenOnline: (String) -> Unit = {},
     onOpenScheduled: () -> Unit = {},
     onCloseScheduled: () -> Unit = {},
     onCancelScheduled: (List<Long>) -> Unit = {},
     onTranslate: (Message) -> Unit = {},
     onTranscribe: (Message) -> Unit = {},
+    onVoiceSpeed: (Message) -> Unit = {},
     showSenders: Boolean = false,
     onToggleStickers: () -> Unit = {},
     onSendSticker: (com.ayurust.data.model.Sticker) -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onCloseSearch: () -> Unit = {},
     onSearchQuery: (String) -> Unit = {},
+    onSearchFilter: (String) -> Unit = {},
     onJumpToMessage: (Message) -> Unit = {},
     onPinMessage: (Message, Boolean) -> Unit = { _, _ -> },
     onOpenInfo: () -> Unit = {},
@@ -496,6 +500,29 @@ fun ChatScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            "text" to "All",
+                            "photo" to "Photos",
+                            "video" to "Videos",
+                            "file" to "Files",
+                            "link" to "Links",
+                            "voice" to "Voice",
+                            "music" to "Music",
+                        ).forEach { (filter, label) ->
+                            FilterChip(
+                                selected = state.searchFilter == filter,
+                                onClick = { onSearchFilter(filter) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
                     if (state.searchLoading) {
                         androidx.compose.material3.LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
@@ -649,6 +676,7 @@ fun ChatScreen(
                                                         onInlineButton = { button -> handleInlineButton(message, button) },
                                                         voicePlayback = state.voicePlayback,
                                                         onVoiceToggle = onToggleVoice,
+                                                        onVoiceSpeed = onVoiceSpeed,
                                                         joinsPrevious = previous != null &&
                                                             !state.isFiltered(previous) &&
                                                             message.canGroupWith(previous),
@@ -762,6 +790,7 @@ fun ChatScreen(
                     onCancelVoice = onCancelVoice,
                     onSendVoice = onSendVoice,
                     onSchedule = onSchedule,
+                    onScheduleWhenOnline = onScheduleWhenOnline,
                     onSendPoll = onSendPoll,
                     onSendLocation = onSendLocation,
                 )
@@ -1207,6 +1236,7 @@ private fun Composer(
     onCancelVoice: () -> Unit = {},
     onSendVoice: () -> Unit = {},
     onSchedule: (String, Long) -> Unit = { _, _ -> },
+    onScheduleWhenOnline: (String) -> Unit = {},
     onToggleStickers: () -> Unit = {},
     onSendPoll: (String, List<String>, Boolean, Int?) -> Unit = { _, _, _, _ -> },
     onSendLocation: (Double, Double) -> Unit = { _, _ -> },
@@ -1495,6 +1525,13 @@ private fun Composer(
                                 text = { Text("In 1 week") },
                                 enabled = false,
                                 onClick = { scheduleMenu = false },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("When online") },
+                                onClick = {
+                                    scheduleMenu = false
+                                    if (draft.isNotBlank()) onScheduleWhenOnline(draft)
+                                },
                             )
                         }
                     }

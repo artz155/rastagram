@@ -140,6 +140,8 @@ pub struct FfiParticipant {
     pub name: String,
     pub username: Option<String>,
     pub bot: bool,
+    /// Creator or administrator of the chat.
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -209,6 +211,8 @@ pub struct FfiUserProfile {
     pub premium: bool,
     /// The signed-in account has blocked this user.
     pub blocked: bool,
+    /// The user is in the contact list.
+    pub is_contact: bool,
     pub presence: FfiPresence,
 }
 
@@ -2037,6 +2041,7 @@ impl AyuCore {
                 name: participant.name,
                 username: participant.username,
                 bot: participant.bot,
+                admin: participant.admin,
             })
             .collect())
     }
@@ -2059,6 +2064,7 @@ impl AyuCore {
             name: participant.name,
             username: participant.username,
             bot: participant.bot,
+            admin: participant.admin,
         })
     }
 
@@ -2242,6 +2248,106 @@ impl AyuCore {
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
         session.terminate_session(hash)?;
         Ok(())
+    }
+
+    /// Reports a user or chat for spam.
+    pub fn telegram_report_spam(&self, chat_id: i64) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.report_spam(chat_id)?;
+        Ok(())
+    }
+
+    /// Queues a text message for the moment the peer comes online.
+    pub fn telegram_send_text_when_online(
+        &self,
+        chat_id: i64,
+        text: String,
+        reply_to: Option<i64>,
+    ) -> AyuResult<FfiMessage> {
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_text_when_online(chat_id, &text, reply_to)?
+        };
+        Ok(remote_to_ffi(sent, MessageStatus::Sent))
+    }
+
+    /// Clears a chat on the server and drops its cached history.
+    pub fn telegram_clear_history(&self, chat_id: i64) -> AyuResult<()> {
+        {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.clear_history(chat_id)?;
+        }
+        let mut state = self.lock();
+        state.store.clear_chat_messages(chat_id)?;
+        Ok(())
+    }
+
+    /// Adds a user to the contact list.
+    pub fn telegram_add_contact(
+        &self,
+        chat_id: i64,
+        first_name: String,
+        last_name: String,
+        phone: String,
+    ) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.add_contact(chat_id, &first_name, &last_name, &phone)?;
+        Ok(())
+    }
+
+    /// Removes a user from the contact list.
+    pub fn telegram_delete_contact(&self, chat_id: i64) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.delete_contact(chat_id)?;
+        Ok(())
+    }
+
+    /// Loads one message by id, including media metadata and markup.
+    pub fn telegram_fetch_message(&self, chat_id: i64, message_id: i64) -> AyuResult<FfiMessage> {
+        let message = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.fetch_message(chat_id, message_id)?
+        };
+        Ok(remote_to_ffi(message, MessageStatus::Sent))
+    }
+
+    /// Searches one media kind inside a chat.
+    pub fn telegram_search_media(
+        &self,
+        chat_id: i64,
+        kind: String,
+        query: String,
+        limit: u32,
+    ) -> AyuResult<Vec<FfiMessage>> {
+        let messages = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.search_media(chat_id, &kind, &query, limit as usize)?
+        };
+        Ok(messages
+            .into_iter()
+            .map(|message| remote_to_ffi(message, MessageStatus::Sent))
+            .collect())
     }
 
     /// Server-side speech-to-text of a voice message.
@@ -2439,6 +2545,7 @@ impl AyuCore {
             bio: profile.bio,
             premium: profile.premium,
             blocked: profile.blocked,
+            is_contact: profile.is_contact,
             presence: match profile.presence {
                 RemotePresence::Online => FfiPresence::Online,
                 RemotePresence::Offline(was_online) => FfiPresence::Offline { was_online },
