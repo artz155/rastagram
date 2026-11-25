@@ -31,3 +31,6 @@ Thumbs.db
 
 # Rust/UniFFI generated intermediate files are committed intentionally:
 # android/core/data/src/main/java/uniffi/ayu_ffi/ayu_ffi.kt
+
+emu*.out
+emu*.err
