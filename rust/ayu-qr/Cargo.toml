@@ -1,0 +1,15 @@
+[package]
+name = "ayu-qr"
+description = "Terminal QR login for Telegram, used to link a test session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ayu-qr"
+path = "src/main.rs"
+
+[dependencies]
+ayu-mtproto.workspace = true
+qrcode = "0.15"

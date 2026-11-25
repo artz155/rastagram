@@ -1,6 +1,9 @@
 package com.ayurust.app.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -10,8 +13,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,6 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -35,6 +44,9 @@ import com.ayurust.app.ui.components.TelegramPlaneLogo
 import com.ayurust.app.ui.components.TelegramPrimaryButton
 import com.ayurust.data.model.TelegramLoginStep
 import com.ayurust.ui.strings.LocalUiStrings
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
 
 /**
  * Login gate. The developer API credentials are entered once and encrypted by
@@ -51,6 +63,8 @@ fun LoginScreen(
     onResendCode: () -> Unit,
     onRetry: () -> Unit,
     onResetCredentials: () -> Unit,
+    onStartQr: () -> Unit = {},
+    onStopQr: () -> Unit = {},
 ) {
     val strings = LocalUiStrings.current
     Scaffold(containerColor = MaterialTheme.colorScheme.surface) { padding ->
@@ -126,8 +140,26 @@ fun LoginScreen(
                         }
 
                         else -> {
-                            LoginStepTitle(strings.signIn)
-                            PhoneForm(busy = state.busy || state.floodWaitSeconds > 0, onSubmit = onSendCode)
+                            if (state.qr != null || state.qrLoading) {
+                                QrLoginPanel(
+                                    url = state.qr?.url,
+                                    loading = state.qrLoading,
+                                    onUsePhone = onStopQr,
+                                )
+                            } else {
+                                LoginStepTitle(strings.signIn)
+                                PhoneForm(
+                                    busy = state.busy || state.floodWaitSeconds > 0,
+                                    onSubmit = onSendCode,
+                                )
+                                TextButton(
+                                    onClick = onStartQr,
+                                    enabled = !state.busy && state.floodWaitSeconds == 0,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(strings.qrLoginAction)
+                                }
+                            }
                         }
                     }
 
@@ -310,3 +342,68 @@ private fun PasswordForm(busy: Boolean, onSubmit: (String) -> Unit) {
         Text(strings.signIn)
     }
 }
+
+/**
+ * "Link desktop device" panel: the QR image comes from the same token Telegram
+ * hands to the terminal tool, so the phone scans it exactly like Telegram Web.
+ */
+@Composable
+private fun QrLoginPanel(
+    url: String?,
+    loading: Boolean,
+    onUsePhone: () -> Unit,
+) {
+    val strings = LocalUiStrings.current
+    LoginStepTitle(strings.qrLoginTitle)
+    val image = remember(url) { url?.let { qrBitmap(it, QR_SIZE_PX) } }
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(260.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White)
+                .padding(10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (image != null) {
+                Image(
+                    bitmap = image,
+                    contentDescription = strings.qrLoginTitle,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                CircularProgressIndicator()
+            }
+        }
+    }
+    LoginStepCaption(
+        if (url == null && !loading) strings.qrLoginExpired else strings.qrLoginHint,
+    )
+    TextButton(onClick = onUsePhone, modifier = Modifier.fillMaxWidth()) {
+        Text(strings.qrLoginUsePhone)
+    }
+}
+
+private const val QR_SIZE_PX = 720
+
+/** QR matrix to bitmap; null only when the encoder rejects the payload. */
+private fun qrBitmap(text: String, sizePx: Int): ImageBitmap? = runCatching {
+    val hints = mapOf(
+        EncodeHintType.MARGIN to 1,
+        EncodeHintType.CHARACTER_SET to "UTF-8",
+    )
+    val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+    val pixels = IntArray(sizePx * sizePx)
+    for (y in 0 until sizePx) {
+        for (x in 0 until sizePx) {
+            pixels[y * sizePx + x] =
+                if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        }
+    }
+    android.graphics.Bitmap
+        .createBitmap(pixels, sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
+        .asImageBitmap()
+}.getOrNull()

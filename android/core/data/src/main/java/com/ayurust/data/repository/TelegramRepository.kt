@@ -2,6 +2,7 @@ package com.ayurust.data.repository
 
 import com.ayurust.data.bridge.AyuBridgeProvider
 import com.ayurust.data.model.Message
+import com.ayurust.data.model.QrLoginState
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
 import kotlinx.coroutines.CancellationException
@@ -68,6 +69,13 @@ class TelegramRepository(
         it.telegramSubmitPassword(password)
     }
 
+    /**
+     * One poll of the QR login. The screen calls it every ~2 seconds while the
+     * code is visible; the result becomes authorized after the phone confirms.
+     */
+    suspend fun qrLogin(exceptIds: List<Long> = emptyList()): Result<QrLoginState> = callResult {
+        it.telegramQrLogin(exceptIds)
+    }
     suspend fun logout(): Result<TelegramAuthState> = call { it.telegramLogout() }
 
     /** Pulls dialogs into SQLite. Returns how many were applied. */

@@ -176,6 +176,8 @@ fun AyuApp(
             onResendCode = loginViewModel::resendCode,
             onRetry = loginViewModel::retry,
             onResetCredentials = loginViewModel::resetCredentials,
+            onStartQr = loginViewModel::startQrLogin,
+            onStopQr = loginViewModel::stopQrLogin,
         )
         return
     }
@@ -244,8 +246,8 @@ fun AyuApp(
         showGroupCreate -> Screen.GroupCreate
         showChannelCreate -> Screen.ChannelCreate
         showContacts -> Screen.Contacts
-        infoChatId != 0L -> Screen.ChatInfo(infoChatId, infoChatTitle)
         profileChatId != 0L -> Screen.UserProfile(profileChatId)
+        infoChatId != 0L -> Screen.ChatInfo(infoChatId, infoChatTitle)
         storiesPeerId != 0L -> Screen.Stories
         showSearch -> Screen.Search
         showPlugins -> Screen.Plugins
@@ -406,6 +408,7 @@ fun AyuApp(
                 onBack = { infoChatId = 0L },
                 onOpenChat = { infoChatId = 0L },
                 onOpenSearch = { infoChatId = 0L },
+                onOpenUser = { userId -> profileChatId = userId },
             )
 
             is Screen.UserProfile -> UserProfileScreen(

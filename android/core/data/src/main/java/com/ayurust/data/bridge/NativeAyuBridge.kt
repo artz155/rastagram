@@ -1,4 +1,4 @@
-package com.ayurust.data.bridge
+﻿package com.ayurust.data.bridge
 
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.ChatKind
@@ -22,6 +22,7 @@ import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.PluginPermission
 import com.ayurust.data.model.Poll
 import com.ayurust.data.model.PollOption
+import com.ayurust.data.model.QrLoginState
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
 import kotlinx.coroutines.CoroutineDispatcher
@@ -35,6 +36,7 @@ import uniffi.ayu_ffi.FfiGhostDecision
 import uniffi.ayu_ffi.FfiGhostSettings
 import uniffi.ayu_ffi.FfiGhostSettingsPatch
 import uniffi.ayu_ffi.FfiLifecycleEffect
+import uniffi.ayu_ffi.FfiQrLogin
 import uniffi.ayu_ffi.FfiLoginStep
 import uniffi.ayu_ffi.FfiMessageSearchHit
 import uniffi.ayu_ffi.FfiPlugin
@@ -54,7 +56,7 @@ import uniffi.ayu_ffi.FfiReaction
  * Production bridge over UniFFI-generated bindings.
  *
  * Every method hops to [dispatcher]; no native call can run on the main thread.
- * Mapping allocates only small Kotlin objects вЂ” no message bodies are copied
+ * Mapping allocates only small Kotlin objects РІР‚вЂќ no message bodies are copied
  * twice because the generated layer already hands us Kotlin strings.
  *
  * `System.loadLibrary` is invoked once before the generated library object is
@@ -295,6 +297,10 @@ class NativeAyuBridge private constructor(
 
     override suspend fun telegramSubmitPassword(password: String): TelegramAuthState = call {
         core.telegramSubmitPassword(password).toDomain()
+    }
+
+    override suspend fun telegramQrLogin(exceptIds: List<Long>): QrLoginState = call {
+        core.telegramQrLogin(exceptIds).toDomain()
     }
 
     override suspend fun telegramLogout(): TelegramAuthState = call {
@@ -1009,9 +1015,14 @@ private fun FfiTelegramState.toDomain(): TelegramAuthState = TelegramAuthState(
     passwordHint = passwordHint,
 )
 
+private fun FfiQrLogin.toDomain(): QrLoginState = QrLoginState(
+    url = url,
+    expiresAt = expiresAt,
+    auth = state.toDomain(),
+)
+
 private fun FfiPluginPermission.toDomain(): PluginPermission =
     PluginPermission(name = name, risk = risk)
-
 private fun FfiPlugin.toDomain(): PluginInfo = PluginInfo(
     id = id,
     name = name,

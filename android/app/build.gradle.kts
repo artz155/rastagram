@@ -115,6 +115,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.biometric)
+    implementation(libs.zxing.core)
     implementation(libs.androidx.profileinstaller)
 
     val compose = platform(libs.androidx.compose.bom)

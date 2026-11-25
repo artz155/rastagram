@@ -809,6 +809,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_qr_login(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_react_story(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_stories(
@@ -1053,6 +1055,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_poll_updates(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_qr_login(`ptr`: Long,`exceptIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_react_story(`ptr`: Long,`peerId`: Long,`storyId`: Long,`emoticon`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_read_stories(`ptr`: Long,`peerId`: Long,`maxId`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1453,6 +1457,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_poll_updates() and 0xFFFF) != 30590) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_qr_login() and 0xFFFF) != 58167) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_react_story() and 0xFFFF) != 57882) {
@@ -2300,6 +2307,14 @@ public interface AyuCoreInterface {
      * foreground loop; updates are bounded in Rust and never block the network.
      */
     fun `telegramPollUpdates`(): kotlin.UInt
+    
+    /**
+     * One poll of the QR ("link desktop device") login. The UI renders `url`
+     * as a QR image and calls this again every couple of seconds; the returned
+     * state turns `authorized` once the phone confirms, or awaits the 2FA
+     * password, which is submitted through [`Self::telegram_submit_password`].
+     */
+    fun `telegramQrLogin`(`exceptIds`: List<kotlin.Long>): FfiQrLogin
     
     /**
      * Sets or clears the account's reaction to a story.
@@ -3711,6 +3726,27 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_poll_updates(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * One poll of the QR ("link desktop device") login. The UI renders `url`
+     * as a QR image and calls this again every couple of seconds; the returned
+     * state turns `authorized` once the phone confirms, or awaits the 2FA
+     * password, which is submitted through [`Self::telegram_submit_password`].
+     */
+    @Throws(AyuException::class)override fun `telegramQrLogin`(`exceptIds`: List<kotlin.Long>): FfiQrLogin {
+            return FfiConverterTypeFfiQrLogin.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_qr_login(
+        it,
+        
+        FfiConverterSequenceLong.lower(`exceptIds`),_status)
 }
     }
     )
@@ -5644,6 +5680,53 @@ public object FfiConverterTypeFfiPollOption: FfiConverterRustBuffer<FfiPollOptio
     override fun write(value: FfiPollOption, buf: ByteBuffer) {
             FfiConverterString.write(value.`text`, buf)
             FfiConverterLong.write(value.`voters`, buf)
+    }
+}
+
+
+
+data class FfiQrLogin (
+    /**
+     * `tg://login?token=...` to encode into a QR image, when a fresh token is
+     * available. `None` after the login was confirmed or a password is needed.
+     */
+    var `url`: kotlin.String?
+    , 
+    var `expiresAt`: kotlin.Long
+    , 
+    var `state`: FfiTelegramState
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiQrLogin: FfiConverterRustBuffer<FfiQrLogin> {
+    override fun read(buf: ByteBuffer): FfiQrLogin {
+        return FfiQrLogin(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterTypeFfiTelegramState.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiQrLogin) = (
+            FfiConverterOptionalString.allocationSize(value.`url`) +
+            FfiConverterLong.allocationSize(value.`expiresAt`) +
+            FfiConverterTypeFfiTelegramState.allocationSize(value.`state`)
+    )
+
+    override fun write(value: FfiQrLogin, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`url`, buf)
+            FfiConverterLong.write(value.`expiresAt`, buf)
+            FfiConverterTypeFfiTelegramState.write(value.`state`, buf)
     }
 }
 

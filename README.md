@@ -82,6 +82,8 @@ powershell -File scripts/generate-uniffi.ps1     # Windows
 ```
 
 For the full toolchain matrix, NDK discovery and CI notes see [docs/BUILD.md](docs/BUILD.md).
+To run builds on a headless emulator when no phone is attached see
+[docs/TESTING.md](docs/TESTING.md) (`scripts/emulator.ps1`).
 
 ## Architecture at a glance
 
@@ -121,8 +123,11 @@ Feature parity with AyuGram/exteraGram (source-backed checklist):
 * JVM tests: 11 passed, including 4 that open a real SQLite database (and run WASM) through the
   generated Kotlin bindings and the Rust core.
 
-Not yet verified: execution on a physical Android device/emulator, Macrobenchmark
-numbers, Python plugin execution, and any Telegram network operation (login, sync, send).
+Not yet verified: live Telegram network operations (login, sync, send) and anything
+behind a signed-in session, because neither the PC emulator nor CI has an account.
+The release APK does install and start on the headless emulator
+(`scripts/emulator.ps1 start|install|run`), and the login screen renders there.
+Macrobenchmark numbers and Python plugin execution are still unverified.
 
 ## Known limitations (honest list)
 

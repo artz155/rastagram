@@ -198,6 +198,17 @@ data class StartupState(
 
 enum class TelegramLoginStep { IDLE, AWAITING_CODE, AWAITING_PASSWORD, AUTHORIZED }
 
+/**
+ * One poll of the QR login: [url] is the `tg://login?token=...` payload to draw
+ * as a QR image, [expiresAt] its Unix expiry, and [auth] the resulting login
+ * state (it becomes authorized once the phone confirms).
+ */
+data class QrLoginState(
+    val url: String? = null,
+    val expiresAt: Long = 0,
+    val auth: TelegramAuthState = TelegramAuthState(),
+)
+
 /** One story item shown in the viewer. */
 data class Story(
     val id: Long,

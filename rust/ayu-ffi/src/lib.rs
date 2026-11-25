@@ -316,6 +316,15 @@ pub struct FfiTelegramState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiQrLogin {
+    /// `tg://login?token=...` to encode into a QR image, when a fresh token is
+    /// available. `None` after the login was confirmed or a password is needed.
+    pub url: Option<String>,
+    pub expires_at: i64,
+    pub state: FfiTelegramState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPluginPermission {
     pub name: String,
     pub risk: String,
@@ -997,6 +1006,23 @@ impl AyuCore {
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
         session.submit_code(code.trim())?;
         Ok(ffi_telegram_state(Some(session)))
+    }
+
+    /// One poll of the QR ("link desktop device") login. The UI renders `url`
+    /// as a QR image and calls this again every couple of seconds; the returned
+    /// state turns `authorized` once the phone confirms, or awaits the 2FA
+    /// password, which is submitted through [`Self::telegram_submit_password`].
+    pub fn telegram_qr_login(&self, except_ids: Vec<i64>) -> AyuResult<FfiQrLogin> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        let qr = session.qr_login(except_ids)?;
+        Ok(FfiQrLogin {
+            url: qr.url,
+            expires_at: qr.expires_at,
+            state: ffi_telegram_state(Some(session)),
+        })
     }
 
     pub fn telegram_submit_password(&self, password: String) -> AyuResult<FfiTelegramState> {

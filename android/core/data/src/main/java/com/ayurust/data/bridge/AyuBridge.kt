@@ -1,4 +1,4 @@
-package com.ayurust.data.bridge
+﻿package com.ayurust.data.bridge
 
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.CoreLifecycleState
@@ -14,6 +14,7 @@ import com.ayurust.data.model.MessagePage
 import com.ayurust.data.model.MessageSearchHit
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
+import com.ayurust.data.model.QrLoginState
 import com.ayurust.data.model.TelegramAuthState
 
 /**
@@ -84,6 +85,7 @@ interface AyuBridge {
     suspend fun telegramRequestCode(phone: String): TelegramAuthState
     suspend fun telegramSubmitCode(code: String): TelegramAuthState
     suspend fun telegramSubmitPassword(password: String): TelegramAuthState
+    suspend fun telegramQrLogin(exceptIds: List<Long>): QrLoginState
     suspend fun telegramLogout(): TelegramAuthState
     suspend fun telegramSyncDialogs(limit: Int = 200): Int
     suspend fun telegramSyncWarnings(): List<String>

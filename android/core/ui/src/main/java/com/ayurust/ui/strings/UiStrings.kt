@@ -15,808 +15,829 @@ import java.util.Locale
  * modules render it through [LocalUiStrings]; the app module re-exports it from
  * `com.ayurust.app.ui` for source compatibility.
  */
-data class UiStrings(
-    // Common actions
-    val back: String,
-    val cancel: String,
-    val save: String,
-    val delete: String,
-    val clear: String,
-    val retry: String,
-    val install: String,
-    val test: String,
-    val uninstall: String,
-    val ok: String,
 
-    // Shared nouns
-    val telegramAccount: String,
-    val chat: String,
-    val plugins: String,
+/**
+ * Flat string table. Backed by a map so the generated
+ * initialiser stays small: a 250-argument constructor call overflowed the
+ * dex `invoke-direct/range` argument counter and crashed the debug build.
+ */
+class UiStrings(private val values: Map<String, String>) {
+    val back: String get() = values.getValue("back")
+    val cancel: String get() = values.getValue("cancel")
+    val save: String get() = values.getValue("save")
+    val delete: String get() = values.getValue("delete")
+    val clear: String get() = values.getValue("clear")
+    val retry: String get() = values.getValue("retry")
+    val install: String get() = values.getValue("install")
+    val test: String get() = values.getValue("test")
+    val uninstall: String get() = values.getValue("uninstall")
+    val ok: String get() = values.getValue("ok")
+    val telegramAccount: String get() = values.getValue("telegramAccount")
+    val chat: String get() = values.getValue("chat")
+    val plugins: String get() = values.getValue("plugins")
+    val settingsTitle: String get() = values.getValue("settingsTitle")
+    val settingsConnected: String get() = values.getValue("settingsConnected")
+    val notSignedIn: String get() = values.getValue("notSignedIn")
+    val signOut: String get() = values.getValue("signOut")
+    val managePlugins: String get() = values.getValue("managePlugins")
+    val settingsPluginsDescription: String get() = values.getValue("settingsPluginsDescription")
+    val noBackgroundService: String get() = values.getValue("noBackgroundService")
+    val noBackgroundServiceDescription: String get() = values.getValue("noBackgroundServiceDescription")
+    val hideOnlineStatus: String get() = values.getValue("hideOnlineStatus")
+    val hideOnlineStatusDescription: String get() = values.getValue("hideOnlineStatusDescription")
+    val hideTyping: String get() = values.getValue("hideTyping")
+    val hideTypingDescription: String get() = values.getValue("hideTypingDescription")
+    val hideReadReceipts: String get() = values.getValue("hideReadReceipts")
+    val hideReadReceiptsDescription: String get() = values.getValue("hideReadReceiptsDescription")
+    val hideStoryViews: String get() = values.getValue("hideStoryViews")
+    val hideStoryViewsDescription: String get() = values.getValue("hideStoryViewsDescription")
+    val protocolLimits: String get() = values.getValue("protocolLimits")
+    val ayugram: String get() = values.getValue("ayugram")
+    val keepDeletedMessages: String get() = values.getValue("keepDeletedMessages")
+    val keepDeletedMessagesDescription: String get() = values.getValue("keepDeletedMessagesDescription")
+    val deletedMessages: String get() = values.getValue("deletedMessages")
+    val deletedMessagesDescription: String get() = values.getValue("deletedMessagesDescription")
+    val appLock: String get() = values.getValue("appLock")
+    val appLockEnabledDescription: String get() = values.getValue("appLockEnabledDescription")
+    val appLockDisabledDescription: String get() = values.getValue("appLockDisabledDescription")
+    val messageFilters: String get() = values.getValue("messageFilters")
+    val messageFiltersDescription: String get() = values.getValue("messageFiltersDescription")
+    val appearance: String get() = values.getValue("appearance")
+    val appearanceDescription: String get() = values.getValue("appearanceDescription")
+    val themeSystem: String get() = values.getValue("themeSystem")
+    val themeLight: String get() = values.getValue("themeLight")
+    val themeDark: String get() = values.getValue("themeDark")
+    val mediaCache: String get() = values.getValue("mediaCache")
+    val mediaCacheDescription: String get() = values.getValue("mediaCacheDescription")
+    val cacheCleared: String get() = values.getValue("cacheCleared")
+    val diagnostics: String get() = values.getValue("diagnostics")
+    val core: String get() = values.getValue("core")
+    val startupPhase: String get() = values.getValue("startupPhase")
+    val lifecycle: String get() = values.getValue("lifecycle")
+    val schemaVersion: String get() = values.getValue("schemaVersion")
+    val chats: String get() = values.getValue("chats")
+    val messages: String get() = values.getValue("messages")
+    val databaseSize: String get() = values.getValue("databaseSize")
+    val quickCheck: String get() = values.getValue("quickCheck")
+    val rustCoreUnavailable: String get() = values.getValue("rustCoreUnavailable")
+    val integrityCheckFailed: String get() = values.getValue("integrityCheckFailed")
+    val errorWithMessage: String get() = values.getValue("errorWithMessage")
+    val sqliteCheck: String get() = values.getValue("sqliteCheck")
+    val maintenance: String get() = values.getValue("maintenance")
+    val pragmaOptimizeDone: String get() = values.getValue("pragmaOptimizeDone")
+    val ghostActivityLog: String get() = values.getValue("ghostActivityLog")
+    val auditEmpty: String get() = values.getValue("auditEmpty")
+    val suppressed: String get() = values.getValue("suppressed")
+    val allowed: String get() = values.getValue("allowed")
+    val turnOffAppLock: String get() = values.getValue("turnOffAppLock")
+    val setAppLockPin: String get() = values.getValue("setAppLockPin")
+    val enterCurrentPin: String get() = values.getValue("enterCurrentPin")
+    val choosePinDescription: String get() = values.getValue("choosePinDescription")
+    val pinCode: String get() = values.getValue("pinCode")
+    val repeatPin: String get() = values.getValue("repeatPin")
+    val wrongPin: String get() = values.getValue("wrongPin")
+    val pinTooShort: String get() = values.getValue("pinTooShort")
+    val pinsDoNotMatch: String get() = values.getValue("pinsDoNotMatch")
+    val turnOff: String get() = values.getValue("turnOff")
+    val filtersDialogDescription: String get() = values.getValue("filtersDialogDescription")
+    val filtersPlaceholder: String get() = values.getValue("filtersPlaceholder")
+    val bridgeIdle: String get() = values.getValue("bridgeIdle")
+    val bridgeLoading: String get() = values.getValue("bridgeLoading")
+    val bridgeReady: String get() = values.getValue("bridgeReady")
+    val bridgeUnavailable: String get() = values.getValue("bridgeUnavailable")
+    val profile: String get() = values.getValue("profile")
+    val premium: String get() = values.getValue("premium")
+    val ayuRustCore: String get() = values.getValue("ayuRustCore")
+    val editProfile: String get() = values.getValue("editProfile")
+    val editProfileSubtitle: String get() = values.getValue("editProfileSubtitle")
+    val settings: String get() = values.getValue("settings")
+    val settingsSubtitle: String get() = values.getValue("settingsSubtitle")
+    val pluginsSubtitle: String get() = values.getValue("pluginsSubtitle")
+    val logout: String get() = values.getValue("logout")
+    val logoutSubtitle: String get() = values.getValue("logoutSubtitle")
+    val name: String get() = values.getValue("name")
+    val bio: String get() = values.getValue("bio")
+    val couldNotSave: String get() = values.getValue("couldNotSave")
+    val logoutConfirmTitle: String get() = values.getValue("logoutConfirmTitle")
+    val logoutConfirmText: String get() = values.getValue("logoutConfirmText")
+    val loginSubtitle: String get() = values.getValue("loginSubtitle")
+    val restoringSession: String get() = values.getValue("restoringSession")
+    val signedIn: String get() = values.getValue("signedIn")
+    val twoStepVerification: String get() = values.getValue("twoStepVerification")
+    val hint: String get() = values.getValue("hint")
+    val enterCode: String get() = values.getValue("enterCode")
+    val sentByTelegram: String get() = values.getValue("sentByTelegram")
+    val signIn: String get() = values.getValue("signIn")
+    val rateLimit: String get() = values.getValue("rateLimit")
+    val changeApiCredentials: String get() = values.getValue("changeApiCredentials")
+    val credentialsHint: String get() = values.getValue("credentialsHint")
+    val apiId: String get() = values.getValue("apiId")
+    val apiHash: String get() = values.getValue("apiHash")
+    val continueAction: String get() = values.getValue("continueAction")
+    val phoneNumber: String get() = values.getValue("phoneNumber")
+    val phonePlaceholder: String get() = values.getValue("phonePlaceholder")
+    val sendCode: String get() = values.getValue("sendCode")
+    val loginDisclaimer: String get() = values.getValue("loginDisclaimer")
+    val qrLoginAction: String get() = values.getValue("qrLoginAction")
+    val qrLoginTitle: String get() = values.getValue("qrLoginTitle")
+    val qrLoginHint: String get() = values.getValue("qrLoginHint")
+    val qrLoginExpired: String get() = values.getValue("qrLoginExpired")
+    val qrLoginUsePhone: String get() = values.getValue("qrLoginUsePhone")
+    val loginCode: String get() = values.getValue("loginCode")
+    val resendCode: String get() = values.getValue("resendCode")
+    val password: String get() = values.getValue("password")
+    val installPlugin: String get() = values.getValue("installPlugin")
+    val pluginsIntro: String get() = values.getValue("pluginsIntro")
+    val noPluginsInstalled: String get() = values.getValue("noPluginsInstalled")
+    val lastFailure: String get() = values.getValue("lastFailure")
+    val installPluginTitle: String get() = values.getValue("installPluginTitle")
+    val byAuthor: String get() = values.getValue("byAuthor")
+    val filesCount: String get() = values.getValue("filesCount")
+    val unsigned: String get() = values.getValue("unsigned")
+    val signatureInvalid: String get() = values.getValue("signatureInvalid")
+    val signedTrusted: String get() = values.getValue("signedTrusted")
+    val signedNotTrusted: String get() = values.getValue("signedNotTrusted")
+    val signerPrefix: String get() = values.getValue("signerPrefix")
+    val trustThisSigner: String get() = values.getValue("trustThisSigner")
+    val permissions: String get() = values.getValue("permissions")
+    val reviewedApprove: String get() = values.getValue("reviewedApprove")
+    val highRiskDisabled: String get() = values.getValue("highRiskDisabled")
+    val riskHigh: String get() = values.getValue("riskHigh")
+    val riskMedium: String get() = values.getValue("riskMedium")
+    val riskLow: String get() = values.getValue("riskLow")
+    val chatInfo: String get() = values.getValue("chatInfo")
+    val privateChat: String get() = values.getValue("privateChat")
+    val group: String get() = values.getValue("group")
+    val channel: String get() = values.getValue("channel")
+    val savedMessages: String get() = values.getValue("savedMessages")
+    val secretChat: String get() = values.getValue("secretChat")
+    val searchInChat: String get() = values.getValue("searchInChat")
+    val searchInChatSubtitle: String get() = values.getValue("searchInChatSubtitle")
+    val unmute: String get() = values.getValue("unmute")
+    val mute: String get() = values.getValue("mute")
+    val muteSubtitle: String get() = values.getValue("muteSubtitle")
+    val unpin: String get() = values.getValue("unpin")
+    val pin: String get() = values.getValue("pin")
+    val pinSubtitle: String get() = values.getValue("pinSubtitle")
+    val deleteChat: String get() = values.getValue("deleteChat")
+    val deleteChatSubtitle: String get() = values.getValue("deleteChatSubtitle")
+    val deleteChatQuestion: String get() = values.getValue("deleteChatQuestion")
+    val deleteChatText: String get() = values.getValue("deleteChatText")
+    val contacts: String get() = values.getValue("contacts")
+    val filterContacts: String get() = values.getValue("filterContacts")
+    val noSavedContacts: String get() = values.getValue("noSavedContacts")
+    val couldNotLoadContacts: String get() = values.getValue("couldNotLoadContacts")
+    val couldNotOpenChat: String get() = values.getValue("couldNotOpenChat")
+    val wrongPinTryAgain: String get() = values.getValue("wrongPinTryAgain")
+    val enterYourPin: String get() = values.getValue("enterYourPin")
+    val searchMessages: String get() = values.getValue("searchMessages")
+    val searchPlaceholder: String get() = values.getValue("searchPlaceholder")
+    val noLocalMatches: String get() = values.getValue("noLocalMatches")
+    val youPrefix: String get() = values.getValue("youPrefix")
+    val loading: String get() = values.getValue("loading")
+    val couldNotReadDeleted: String get() = values.getValue("couldNotReadDeleted")
+    val nothingDeletedYet: String get() = values.getValue("nothingDeletedYet")
+    val deletedHint: String get() = values.getValue("deletedHint")
+    val mediaMessage: String get() = values.getValue("mediaMessage")
+    val couldNotReadCache: String get() = values.getValue("couldNotReadCache")
+    val newMessage: String get() = values.getValue("newMessage")
+    val newMessageHint: String get() = values.getValue("newMessageHint")
+    val username: String get() = values.getValue("username")
+    val openChat: String get() = values.getValue("openChat")
+    val searchLocalChats: String get() = values.getValue("searchLocalChats")
+    val searchMessagesFor: String get() = values.getValue("searchMessagesFor")
+    val archived: String get() = values.getValue("archived")
+    val archiveAction: String get() = values.getValue("archiveAction")
+    val leaveArchive: String get() = values.getValue("leaveArchive")
+    val syncError: String get() = values.getValue("syncError")
+    val rustCoreUnavailableReason: String get() = values.getValue("rustCoreUnavailableReason")
+    val noMessagesYet: String get() = values.getValue("noMessagesYet")
+    val allChats: String get() = values.getValue("allChats")
+    val noMatches: String get() = values.getValue("noMatches")
+    val noLocalChatMatches: String get() = values.getValue("noLocalChatMatches")
+    val archiveEmpty: String get() = values.getValue("archiveEmpty")
+    val noLocalChatsYet: String get() = values.getValue("noLocalChatsYet")
+    val historyUnavailableNote: String get() = values.getValue("historyUnavailableNote")
+    val syncNotImplemented: String get() = values.getValue("syncNotImplemented")
+    val waitingForDatabase: String get() = values.getValue("waitingForDatabase")
+    val couldNotReadLocalChats: String get() = values.getValue("couldNotReadLocalChats")
+    val muteChat: String get() = values.getValue("muteChat")
+    val unmuteChat: String get() = values.getValue("unmuteChat")
+    val muteForHour: String get() = values.getValue("muteForHour")
+    val muteForEightHours: String get() = values.getValue("muteForEightHours")
+    val muteForTwoDays: String get() = values.getValue("muteForTwoDays")
+    val muteForever: String get() = values.getValue("muteForever")
+    val markAsRead: String get() = values.getValue("markAsRead")
+    val closeSearch: String get() = values.getValue("closeSearch")
+    val clearSearch: String get() = values.getValue("clearSearch")
+    val searchChats: String get() = values.getValue("searchChats")
+    val moreOptions: String get() = values.getValue("moreOptions")
+    val pinned: String get() = values.getValue("pinned")
+    val muted: String get() = values.getValue("muted")
+    val yourStory: String get() = values.getValue("yourStory")
+    val uploading: String get() = values.getValue("uploading")
+    val storyNotPublished: String get() = values.getValue("storyNotPublished")
+    val dismiss: String get() = values.getValue("dismiss")
+    val photoStory: String get() = values.getValue("photoStory")
+    val videoStory: String get() = values.getValue("videoStory")
+    val addStory: String get() = values.getValue("addStory")
+    val meLabel: String get() = values.getValue("meLabel")
+    val stories: String get() = values.getValue("stories")
+    val ghostViewNotSent: String get() = values.getValue("ghostViewNotSent")
+    val couldNotLoadStory: String get() = values.getValue("couldNotLoadStory")
+    val closeStories: String get() = values.getValue("closeStories")
+    val storyPhoto: String get() = values.getValue("storyPhoto")
+    val couldNotPlayVideo: String get() = values.getValue("couldNotPlayVideo")
+    val justNow: String get() = values.getValue("justNow")
+    val minutesAgo: String get() = values.getValue("minutesAgo")
+    val hoursAgo: String get() = values.getValue("hoursAgo")
+    val daysAgo: String get() = values.getValue("daysAgo")
+    val newGroup: String get() = values.getValue("newGroup")
+    val groupName: String get() = values.getValue("groupName")
+    val groupNamePlaceholder: String get() = values.getValue("groupNamePlaceholder")
+    val members: String get() = values.getValue("members")
+    val addMember: String get() = values.getValue("addMember")
+    val leaveChat: String get() = values.getValue("leaveChat")
+    val leaveChatQuestion: String get() = values.getValue("leaveChatQuestion")
+    val leaveChatText: String get() = values.getValue("leaveChatText")
+    val inviteUsernameHint: String get() = values.getValue("inviteUsernameHint")
+    val membersEmpty: String get() = values.getValue("membersEmpty")
+    val membersUnavailable: String get() = values.getValue("membersUnavailable")
+    val add: String get() = values.getValue("add")
+    val actionFailed: String get() = values.getValue("actionFailed")
+    val selectedCount: String get() = values.getValue("selectedCount")
+    val noContactsToAdd: String get() = values.getValue("noContactsToAdd")
+    val noContactsMatchFilter: String get() = values.getValue("noContactsMatchFilter")
+    val createGroup: String get() = values.getValue("createGroup")
+    val couldNotLoadContactList: String get() = values.getValue("couldNotLoadContactList")
+    val newChannel: String get() = values.getValue("newChannel")
+    val newChannelTitle: String get() = values.getValue("newChannelTitle")
+    val channelName: String get() = values.getValue("channelName")
+    val channelDescription: String get() = values.getValue("channelDescription")
+    val createChannel: String get() = values.getValue("createChannel")
+    val creating: String get() = values.getValue("creating")
+    val channelCreateFailed: String get() = values.getValue("channelCreateFailed")
+}
 
-    // Settings
-    val settingsTitle: String,
-    val settingsConnected: String,
-    val notSignedIn: String,
-    val signOut: String,
-    val managePlugins: String,
-    val settingsPluginsDescription: String,
-    val noBackgroundService: String,
-    val noBackgroundServiceDescription: String,
-    val hideOnlineStatus: String,
-    val hideOnlineStatusDescription: String,
-    val hideTyping: String,
-    val hideTypingDescription: String,
-    val hideReadReceipts: String,
-    val hideReadReceiptsDescription: String,
-    val hideStoryViews: String,
-    val hideStoryViewsDescription: String,
-    val protocolLimits: String,
-    val ayugram: String,
-    val keepDeletedMessages: String,
-    val keepDeletedMessagesDescription: String,
-    val deletedMessages: String,
-    val deletedMessagesDescription: String,
-    val appLock: String,
-    val appLockEnabledDescription: String,
-    val appLockDisabledDescription: String,
-    val messageFilters: String,
-    val messageFiltersDescription: String,
-    val appearance: String,
-    val appearanceDescription: String,
-    val themeSystem: String,
-    val themeLight: String,
-    val themeDark: String,
-    val mediaCache: String,
-    val mediaCacheDescription: String,
-    val cacheCleared: String,
-    val diagnostics: String,
-    val core: String,
-    val startupPhase: String,
-    val lifecycle: String,
-    val schemaVersion: String,
-    val chats: String,
-    val messages: String,
-    val databaseSize: String,
-    val quickCheck: String,
-    val rustCoreUnavailable: String,
-    val integrityCheckFailed: String,
-    val errorWithMessage: String,
-    val sqliteCheck: String,
-    val maintenance: String,
-    val pragmaOptimizeDone: String,
-    val ghostActivityLog: String,
-    val auditEmpty: String,
-    val suppressed: String,
-    val allowed: String,
-    val turnOffAppLock: String,
-    val setAppLockPin: String,
-    val enterCurrentPin: String,
-    val choosePinDescription: String,
-    val pinCode: String,
-    val repeatPin: String,
-    val wrongPin: String,
-    val pinTooShort: String,
-    val pinsDoNotMatch: String,
-    val turnOff: String,
-    val filtersDialogDescription: String,
-    val filtersPlaceholder: String,
-    val bridgeIdle: String,
-    val bridgeLoading: String,
-    val bridgeReady: String,
-    val bridgeUnavailable: String,
-
-    // Profile
-    val profile: String,
-    val premium: String,
-    val ayuRustCore: String,
-    val editProfile: String,
-    val editProfileSubtitle: String,
-    val settings: String,
-    val settingsSubtitle: String,
-    val pluginsSubtitle: String,
-    val logout: String,
-    val logoutSubtitle: String,
-    val name: String,
-    val bio: String,
-    val couldNotSave: String,
-    val logoutConfirmTitle: String,
-    val logoutConfirmText: String,
-
-    // Login
-    val loginSubtitle: String,
-    val restoringSession: String,
-    val signedIn: String,
-    val twoStepVerification: String,
-    val hint: String,
-    val enterCode: String,
-    val sentByTelegram: String,
-    val signIn: String,
-    val rateLimit: String,
-    val changeApiCredentials: String,
-    val credentialsHint: String,
-    val apiId: String,
-    val apiHash: String,
-    val continueAction: String,
-    val phoneNumber: String,
-    val phonePlaceholder: String,
-    val sendCode: String,
-    val loginDisclaimer: String,
-    val loginCode: String,
-    val resendCode: String,
-    val password: String,
-
-    // Plugins
-    val installPlugin: String,
-    val pluginsIntro: String,
-    val noPluginsInstalled: String,
-    val lastFailure: String,
-    val installPluginTitle: String,
-    val byAuthor: String,
-    val filesCount: String,
-    val unsigned: String,
-    val signatureInvalid: String,
-    val signedTrusted: String,
-    val signedNotTrusted: String,
-    val signerPrefix: String,
-    val trustThisSigner: String,
-    val permissions: String,
-    val reviewedApprove: String,
-    val highRiskDisabled: String,
-    val riskHigh: String,
-    val riskMedium: String,
-    val riskLow: String,
-
-    // Chat info
-    val chatInfo: String,
-    val privateChat: String,
-    val group: String,
-    val channel: String,
-    val savedMessages: String,
-    val secretChat: String,
-    val searchInChat: String,
-    val searchInChatSubtitle: String,
-    val unmute: String,
-    val mute: String,
-    val muteSubtitle: String,
-    val unpin: String,
-    val pin: String,
-    val pinSubtitle: String,
-    val deleteChat: String,
-    val deleteChatSubtitle: String,
-    val deleteChatQuestion: String,
-    val deleteChatText: String,
-
-    // Contacts
-    val contacts: String,
-    val filterContacts: String,
-    val noSavedContacts: String,
-    val couldNotLoadContacts: String,
-    val couldNotOpenChat: String,
-
-    // Lock screen
-    val wrongPinTryAgain: String,
-    val enterYourPin: String,
-
-    // Search
-    val searchMessages: String,
-    val searchPlaceholder: String,
-    val noLocalMatches: String,
-    val youPrefix: String,
-
-    // Deleted messages
-    val loading: String,
-    val couldNotReadDeleted: String,
-    val nothingDeletedYet: String,
-    val deletedHint: String,
-    val mediaMessage: String,
-    val couldNotReadCache: String,
-
-    // Chat list
-    val newMessage: String,
-    val newMessageHint: String,
-    val username: String,
-    val openChat: String,
-    val searchLocalChats: String,
-    val searchMessagesFor: String,
-    val archived: String,
-    val archiveAction: String,
-    val leaveArchive: String,
-    val syncError: String,
-    val rustCoreUnavailableReason: String,
-    val noMessagesYet: String,
-    val allChats: String,
-    val noMatches: String,
-    val noLocalChatMatches: String,
-    val archiveEmpty: String,
-    val noLocalChatsYet: String,
-    val historyUnavailableNote: String,
-    val syncNotImplemented: String,
-    val waitingForDatabase: String,
-    val couldNotReadLocalChats: String,
-    val muteChat: String,
-    val unmuteChat: String,
-    val muteForHour: String,
-    val muteForEightHours: String,
-    val muteForTwoDays: String,
-    val muteForever: String,
-    val markAsRead: String,
-    val closeSearch: String,
-    val clearSearch: String,
-    val searchChats: String,
-    val moreOptions: String,
-    val pinned: String,
-    val muted: String,
-
-    // Stories
-    val yourStory: String,
-    val uploading: String,
-    val storyNotPublished: String,
-    val dismiss: String,
-    val photoStory: String,
-    val videoStory: String,
-    val addStory: String,
-    val meLabel: String,
-    val stories: String,
-    val ghostViewNotSent: String,
-    val couldNotLoadStory: String,
-    val closeStories: String,
-    val storyPhoto: String,
-    val couldNotPlayVideo: String,
-    val justNow: String,
-    val minutesAgo: String,
-    val hoursAgo: String,
-    val daysAgo: String,
-
-    // Group creation
-    val newGroup: String,
-    val groupName: String,
-    val groupNamePlaceholder: String,
-    val members: String,
-    val selectedCount: String,
-    val noContactsToAdd: String,
-    val noContactsMatchFilter: String,
-    val createGroup: String,
-    val couldNotLoadContactList: String,
-
-    // Channel creation
-    val newChannel: String,
-    val newChannelTitle: String,
-    val channelName: String,
-    val channelDescription: String,
-    val createChannel: String,
-    val creating: String,
-    val channelCreateFailed: String,
-)
-
-val EnglishStrings = UiStrings(
-    back = "Back",
-    cancel = "Cancel",
-    save = "Save",
-    delete = "Delete",
-    clear = "Clear",
-    retry = "Retry",
-    install = "Install",
-    test = "Test",
-    uninstall = "Uninstall",
-    ok = "OK",
-    telegramAccount = "Telegram account",
-    chat = "Chat",
-    plugins = "Plugins",
-    settingsTitle = "Ghost Mode & diagnostics",
-    settingsConnected = "Connected through the Rust MTProto core",
-    notSignedIn = "Not signed in",
-    signOut = "Sign out",
-    managePlugins = "Manage plugins",
-    settingsPluginsDescription = "Install .ayup or legacy .py plugins, review permissions " +
-        "and control grants. Code is not executed until enabled.",
-    noBackgroundService = "No background service",
-    noBackgroundServiceDescription = "Every option below is a policy checked at the exact call " +
+val EnglishStrings = UiStrings(buildMap {
+    put("back", "Back")
+    put("cancel", "Cancel")
+    put("save", "Save")
+    put("delete", "Delete")
+    put("clear", "Clear")
+    put("retry", "Retry")
+    put("install", "Install")
+    put("test", "Test")
+    put("uninstall", "Uninstall")
+    put("ok", "OK")
+    put("telegramAccount", "Telegram account")
+    put("chat", "Chat")
+    put("plugins", "Plugins")
+    put("settingsTitle", "Ghost Mode & diagnostics")
+    put("settingsConnected", "Connected through the Rust MTProto core")
+    put("notSignedIn", "Not signed in")
+    put("signOut", "Sign out")
+    put("managePlugins", "Manage plugins")
+    put("settingsPluginsDescription", "Install .ayup or legacy .py plugins, review permissions " +
+        "and control grants. Code is not executed until enabled.")
+    put("noBackgroundService", "No background service")
+    put("noBackgroundServiceDescription", "Every option below is a policy checked at the exact call " +
         "site that would report your state. There is no polling loop, timer or foreground " +
-        "service for Ghost Mode; a disabled option costs nothing at runtime.",
-    hideOnlineStatus = "Hide online status",
-    hideOnlineStatusDescription = "Skips account.updateStatus(online) while the app is hidden. " +
-        "While you are actively using the app, Telegram still considers you online.",
-    hideTyping = "Hide typing",
-    hideTypingDescription = "Never sends messages.setTyping. A typing notification already " +
-        "delivered cannot be retracted.",
-    hideReadReceipts = "Hide read receipts",
-    hideReadReceiptsDescription = "Skips messages.readHistory. The dialog also stays unread on " +
-        "the server, including on your other devices; local unread state is cleared independently.",
-    hideStoryViews = "Hide story views",
-    hideStoryViewsDescription = "Skips stories.readStories, so viewing a story is not reported " +
-        "by this client.",
-    protocolLimits = "Protocol limits: secret chats generate read receipts inside the protocol, " +
-        "and other sessions of the same account are not affected by these switches.",
-    ayugram = "AyuGram",
-    keepDeletedMessages = "Keep deleted messages",
-    keepDeletedMessagesDescription = "Anti-recall: when someone deletes a message, the text stays " +
-        "in this device's cache with a trash marker instead of disappearing. Media metadata is cleared.",
-    deletedMessages = "Deleted messages",
-    deletedMessagesDescription = "Browse everything kept by anti-recall, newest first.",
-    appLock = "App lock",
-    appLockEnabledDescription = "A PIN is required to open the app after it leaves the foreground.",
-    appLockDisabledDescription = "Protect the app with a 4-8 digit PIN. Stored as a PBKDF2 hash.",
-    messageFilters = "Message filters",
-    messageFiltersDescription = "One regular expression per line. Matching messages are collapsed " +
-        "in the chat and can be revealed with a tap.",
-    appearance = "Appearance",
-    appearanceDescription = "Tap to cycle between system, light and dark themes.",
-    themeSystem = "System",
-    themeLight = "Light",
-    themeDark = "Dark",
-    mediaCache = "Media cache",
-    mediaCacheDescription = "Thumbnails, playback files and the outbox live in the app cache. " +
-        "Clearing is safe; media re-downloads on demand.",
-    cacheCleared = "Cleared %s",
-    diagnostics = "Diagnostics",
-    core = "Core",
-    startupPhase = "Startup phase",
-    lifecycle = "Lifecycle",
-    schemaVersion = "Schema version",
-    chats = "Chats",
-    messages = "Messages",
-    databaseSize = "Database size",
-    quickCheck = "Quick check",
-    rustCoreUnavailable = "Rust core unavailable",
-    integrityCheckFailed = "Integrity check failed",
-    errorWithMessage = "Error: %s",
-    sqliteCheck = "SQLite check",
-    maintenance = "Maintenance",
-    pragmaOptimizeDone = "PRAGMA optimize done",
-    ghostActivityLog = "Ghost activity log",
-    auditEmpty = "No decisions recorded yet. The log fills when the network layer asks the policy " +
-        "before a status-bearing request.",
-    suppressed = "SUPPRESSED",
-    allowed = "allowed",
-    turnOffAppLock = "Turn off app lock",
-    setAppLockPin = "Set app lock PIN",
-    enterCurrentPin = "Enter the current PIN to remove the lock.",
-    choosePinDescription = "Choose a 4-8 digit PIN. It is stored as a PBKDF2 hash, not as plain text.",
-    pinCode = "PIN",
-    repeatPin = "Repeat PIN",
-    wrongPin = "Wrong PIN",
-    pinTooShort = "PIN must have at least 4 digits",
-    pinsDoNotMatch = "PINs do not match",
-    turnOff = "Turn off",
-    filtersDialogDescription = "One regular expression per line. Lines starting with # are ignored.",
-    filtersPlaceholder = "(?i)giveaway\n# comments are ignored",
-    bridgeIdle = "idle",
-    bridgeLoading = "loading",
-    bridgeReady = "ready (%s)",
-    bridgeUnavailable = "unavailable",
-    profile = "Profile",
-    premium = "Premium",
-    ayuRustCore = "AyuRust · Rust core",
-    editProfile = "Edit profile",
-    editProfileSubtitle = "Change your name and bio",
-    settings = "Settings",
-    settingsSubtitle = "Ghost Mode, notifications, diagnostics",
-    pluginsSubtitle = "Install, permissions, signatures",
-    logout = "Log out",
-    logoutSubtitle = "The local session and cache stay on this device",
-    name = "Name",
-    bio = "Bio",
-    couldNotSave = "could not save",
-    logoutConfirmTitle = "Log out of your account?",
-    logoutConfirmText = "The MTProto session will be deleted; you will need to sign in again with a code.",
-    loginSubtitle = "Telegram client with a Rust core",
-    restoringSession = "Restoring session…",
-    signedIn = "Signed in",
-    twoStepVerification = "Two-step verification",
-    hint = "Hint: %s",
-    enterCode = "Enter the code",
-    sentByTelegram = "Sent by Telegram",
-    signIn = "Sign in",
-    rateLimit = "Telegram rate limit: %ss remaining",
-    changeApiCredentials = "Change API credentials",
-    credentialsHint = "Enter the api_id and api_hash from my.telegram.org. They are encrypted " +
-        "with Android Keystore.",
-    apiId = "API ID",
-    apiHash = "API hash",
-    continueAction = "Continue",
-    phoneNumber = "Phone number",
-    phonePlaceholder = "+15551234567",
-    sendCode = "Send code",
-    loginDisclaimer = "AyuRust is an unofficial client. Your phone number, login code and " +
-        "messages go directly to Telegram; nothing is sent to the developer.",
-    loginCode = "Login code",
-    resendCode = "Resend code",
-    password = "Password",
-    installPlugin = "Install plugin",
-    pluginsIntro = "Install .ayup, .elyx/.eaf or legacy .py/.plugin files. Nothing runs on " +
-        "import: inspection is static and grants are explicit.",
-    noPluginsInstalled = "No plugins installed.",
-    lastFailure = "Last failure: %s",
-    installPluginTitle = "Install %s?",
-    byAuthor = "by %s",
-    filesCount = "%d files",
-    unsigned = "unsigned",
-    signatureInvalid = "signature invalid",
-    signedTrusted = "signed (trusted)",
-    signedNotTrusted = "signed, signer not trusted",
-    signerPrefix = "Signer: %s…",
-    trustThisSigner = "Trust this signer",
-    permissions = "Permissions",
-    reviewedApprove = "I reviewed and approve this plugin",
-    highRiskDisabled = "High-risk grants are disabled for unapproved plugins.",
-    riskHigh = "high",
-    riskMedium = "medium",
-    riskLow = "low",
-    chatInfo = "Chat info",
-    privateChat = "Private chat",
-    group = "Group",
-    channel = "Channel",
-    savedMessages = "Saved messages",
-    secretChat = "Secret chat",
-    searchInChat = "Search in chat",
-    searchInChatSubtitle = "Find messages by text",
-    unmute = "Unmute",
-    mute = "Mute",
-    muteSubtitle = "Stop notifications for this chat",
-    unpin = "Unpin",
-    pin = "Pin",
-    pinSubtitle = "Keep this chat above the others",
-    deleteChat = "Delete chat",
-    deleteChatSubtitle = "Remove it from this device",
-    deleteChatQuestion = "Delete chat?",
-    deleteChatText = "The chat is removed from this device. Messages are not deleted on Telegram.",
-    contacts = "Contacts",
-    filterContacts = "Filter contacts",
-    noSavedContacts = "No saved contacts on this account.",
-    couldNotLoadContacts = "could not load contacts",
-    couldNotOpenChat = "could not open chat",
-    wrongPinTryAgain = "Wrong PIN, try again",
-    enterYourPin = "Enter your PIN",
-    searchMessages = "Search messages",
-    searchPlaceholder = "Text in cached messages",
-    noLocalMatches = "No local messages match. Only synced history is searched.",
-    youPrefix = "You: ",
-    loading = "Loading…",
-    couldNotReadDeleted = "Could not read deleted messages",
-    nothingDeletedYet = "Nothing deleted yet",
-    deletedHint = "Messages deleted by other people appear here while anti-recall is on.",
-    mediaMessage = "(media message)",
-    couldNotReadCache = "could not read the local cache",
-    newMessage = "New message",
-    newMessageHint = "Enter a public username or a t.me link. Telegram resolves it and opens the chat.",
-    username = "Username",
-    openChat = "Open",
-    searchLocalChats = "Search local chats",
-    searchMessagesFor = "Search messages for \u201c%s\u201d",
-    archived = "Archived",
-    archiveAction = "Archive",
-    leaveArchive = "Leave archive",
-    syncError = "Sync error: %s",
-    rustCoreUnavailableReason = "Rust core unavailable: %s",
-    noMessagesYet = "No messages yet",
-    allChats = "All chats",
-    noMatches = "No matches",
-    noLocalChatMatches = "No local chat matches \"%s\".",
-    archiveEmpty = "Archive is empty",
-    noLocalChatsYet = "No local chats yet",
-    historyUnavailableNote = "The UI stays usable, but local history cannot be read.",
-    syncNotImplemented = "The Rust core and local database are ready. Dialog sync is not " +
-        "implemented yet: MTProto integration is the next milestone.",
-    waitingForDatabase = "Waiting for the local database…",
-    couldNotReadLocalChats = "Could not read local chats",
-    muteChat = "Mute",
-    unmuteChat = "Unmute",
-    muteForHour = "Mute for 1 hour",
-    muteForEightHours = "Mute for 8 hours",
-    muteForTwoDays = "Mute for 2 days",
-    muteForever = "Mute forever",
-    markAsRead = "Mark as read",
-    closeSearch = "Close search",
-    clearSearch = "Clear search",
-    searchChats = "Search chats",
-    moreOptions = "More options",
-    pinned = "Pinned",
-    muted = "Muted",
-    yourStory = "Your story",
-    uploading = "Uploading",
-    storyNotPublished = "Story was not published: %s",
-    dismiss = "Dismiss",
-    photoStory = "Photo story",
-    videoStory = "Video story",
-    addStory = "Add story",
-    meLabel = "Me",
-    stories = "Stories",
-    ghostViewNotSent = "Ghost Mode: view not sent",
-    couldNotLoadStory = "Could not load this story",
-    closeStories = "Close stories",
-    storyPhoto = "Story photo",
-    couldNotPlayVideo = "could not play this video",
-    justNow = "just now",
-    minutesAgo = "%dm ago",
-    hoursAgo = "%dh ago",
-    daysAgo = "%dd ago",
-    newGroup = "New group",
-    groupName = "Group name",
-    groupNamePlaceholder = "Weekend plans",
-    members = "Members",
-    selectedCount = "%d selected",
-    noContactsToAdd = "No saved contacts on this account. Add contacts in Telegram first.",
-    noContactsMatchFilter = "No contacts match the filter.",
-    createGroup = "Create",
-    couldNotLoadContactList = "Could not load contacts",
-    newChannel = "New channel",
-    newChannelTitle = "New channel",
-    channelName = "Channel name",
-    channelDescription = "Description (optional)",
-    createChannel = "Create channel",
-    creating = "Creating…",
-    channelCreateFailed = "Could not create the channel",
-)
+        "service for Ghost Mode; a disabled option costs nothing at runtime.")
+    put("hideOnlineStatus", "Hide online status")
+    put("hideOnlineStatusDescription", "Skips account.updateStatus(online) while the app is hidden. " +
+        "While you are actively using the app, Telegram still considers you online.")
+    put("hideTyping", "Hide typing")
+    put("hideTypingDescription", "Never sends messages.setTyping. A typing notification already " +
+        "delivered cannot be retracted.")
+    put("hideReadReceipts", "Hide read receipts")
+    put("hideReadReceiptsDescription", "Skips messages.readHistory. The dialog also stays unread on " +
+        "the server, including on your other devices; local unread state is cleared independently.")
+    put("hideStoryViews", "Hide story views")
+    put("hideStoryViewsDescription", "Skips stories.readStories, so viewing a story is not reported " +
+        "by this client.")
+    put("protocolLimits", "Protocol limits: secret chats generate read receipts inside the protocol, " +
+        "and other sessions of the same account are not affected by these switches.")
+    put("ayugram", "AyuGram")
+    put("keepDeletedMessages", "Keep deleted messages")
+    put("keepDeletedMessagesDescription", "Anti-recall: when someone deletes a message, the text stays " +
+        "in this device's cache with a trash marker instead of disappearing. Media metadata is cleared.")
+    put("deletedMessages", "Deleted messages")
+    put("deletedMessagesDescription", "Browse everything kept by anti-recall, newest first.")
+    put("appLock", "App lock")
+    put("appLockEnabledDescription", "A PIN is required to open the app after it leaves the foreground.")
+    put("appLockDisabledDescription", "Protect the app with a 4-8 digit PIN. Stored as a PBKDF2 hash.")
+    put("messageFilters", "Message filters")
+    put("messageFiltersDescription", "One regular expression per line. Matching messages are collapsed " +
+        "in the chat and can be revealed with a tap.")
+    put("appearance", "Appearance")
+    put("appearanceDescription", "Tap to cycle between system, light and dark themes.")
+    put("themeSystem", "System")
+    put("themeLight", "Light")
+    put("themeDark", "Dark")
+    put("mediaCache", "Media cache")
+    put("mediaCacheDescription", "Thumbnails, playback files and the outbox live in the app cache. " +
+        "Clearing is safe; media re-downloads on demand.")
+    put("cacheCleared", "Cleared %s")
+    put("diagnostics", "Diagnostics")
+    put("core", "Core")
+    put("startupPhase", "Startup phase")
+    put("lifecycle", "Lifecycle")
+    put("schemaVersion", "Schema version")
+    put("chats", "Chats")
+    put("messages", "Messages")
+    put("databaseSize", "Database size")
+    put("quickCheck", "Quick check")
+    put("rustCoreUnavailable", "Rust core unavailable")
+    put("integrityCheckFailed", "Integrity check failed")
+    put("errorWithMessage", "Error: %s")
+    put("sqliteCheck", "SQLite check")
+    put("maintenance", "Maintenance")
+    put("pragmaOptimizeDone", "PRAGMA optimize done")
+    put("ghostActivityLog", "Ghost activity log")
+    put("auditEmpty", "No decisions recorded yet. The log fills when the network layer asks the policy " +
+        "before a status-bearing request.")
+    put("suppressed", "SUPPRESSED")
+    put("allowed", "allowed")
+    put("turnOffAppLock", "Turn off app lock")
+    put("setAppLockPin", "Set app lock PIN")
+    put("enterCurrentPin", "Enter the current PIN to remove the lock.")
+    put("choosePinDescription", "Choose a 4-8 digit PIN. It is stored as a PBKDF2 hash, not as plain text.")
+    put("pinCode", "PIN")
+    put("repeatPin", "Repeat PIN")
+    put("wrongPin", "Wrong PIN")
+    put("pinTooShort", "PIN must have at least 4 digits")
+    put("pinsDoNotMatch", "PINs do not match")
+    put("turnOff", "Turn off")
+    put("filtersDialogDescription", "One regular expression per line. Lines starting with # are ignored.")
+    put("filtersPlaceholder", "(?i)giveaway\n# comments are ignored")
+    put("bridgeIdle", "idle")
+    put("bridgeLoading", "loading")
+    put("bridgeReady", "ready (%s)")
+    put("bridgeUnavailable", "unavailable")
+    put("profile", "Profile")
+    put("premium", "Premium")
+    put("ayuRustCore", "AyuRust · Rust core")
+    put("editProfile", "Edit profile")
+    put("editProfileSubtitle", "Change your name and bio")
+    put("settings", "Settings")
+    put("settingsSubtitle", "Ghost Mode, notifications, diagnostics")
+    put("pluginsSubtitle", "Install, permissions, signatures")
+    put("logout", "Log out")
+    put("logoutSubtitle", "The local session and cache stay on this device")
+    put("name", "Name")
+    put("bio", "Bio")
+    put("couldNotSave", "could not save")
+    put("logoutConfirmTitle", "Log out of your account?")
+    put("logoutConfirmText", "The MTProto session will be deleted; you will need to sign in again with a code.")
+    put("loginSubtitle", "Telegram client with a Rust core")
+    put("restoringSession", "Restoring session…")
+    put("signedIn", "Signed in")
+    put("twoStepVerification", "Two-step verification")
+    put("hint", "Hint: %s")
+    put("enterCode", "Enter the code")
+    put("sentByTelegram", "Sent by Telegram")
+    put("signIn", "Sign in")
+    put("rateLimit", "Telegram rate limit: %ss remaining")
+    put("changeApiCredentials", "Change API credentials")
+    put("credentialsHint", "Enter the api_id and api_hash from my.telegram.org. They are encrypted " +
+        "with Android Keystore.")
+    put("apiId", "API ID")
+    put("apiHash", "API hash")
+    put("continueAction", "Continue")
+    put("phoneNumber", "Phone number")
+    put("phonePlaceholder", "+15551234567")
+    put("sendCode", "Send code")
+    put("loginDisclaimer", "AyuRust is an unofficial client. Your phone number, login code and " +
+        "messages go directly to Telegram; nothing is sent to the developer.")
+    put("qrLoginAction", "Log in by QR code")
+    put("qrLoginTitle", "Scan the code")
+    put("qrLoginHint", "Open Telegram on your phone, go to Settings > Devices > Link Desktop Device " +
+        "and point the camera at this code.")
+    put("qrLoginExpired", "The code expired, refreshing…")
+    put("qrLoginUsePhone", "Sign in with a phone number")
+    put("loginCode", "Login code")
+    put("resendCode", "Resend code")
+    put("password", "Password")
+    put("installPlugin", "Install plugin")
+    put("pluginsIntro", "Install .ayup, .elyx/.eaf or legacy .py/.plugin files. Nothing runs on " +
+        "import: inspection is static and grants are explicit.")
+    put("noPluginsInstalled", "No plugins installed.")
+    put("lastFailure", "Last failure: %s")
+    put("installPluginTitle", "Install %s?")
+    put("byAuthor", "by %s")
+    put("filesCount", "%d files")
+    put("unsigned", "unsigned")
+    put("signatureInvalid", "signature invalid")
+    put("signedTrusted", "signed (trusted)")
+    put("signedNotTrusted", "signed, signer not trusted")
+    put("signerPrefix", "Signer: %s…")
+    put("trustThisSigner", "Trust this signer")
+    put("permissions", "Permissions")
+    put("reviewedApprove", "I reviewed and approve this plugin")
+    put("highRiskDisabled", "High-risk grants are disabled for unapproved plugins.")
+    put("riskHigh", "high")
+    put("riskMedium", "medium")
+    put("riskLow", "low")
+    put("chatInfo", "Chat info")
+    put("privateChat", "Private chat")
+    put("group", "Group")
+    put("channel", "Channel")
+    put("savedMessages", "Saved messages")
+    put("secretChat", "Secret chat")
+    put("searchInChat", "Search in chat")
+    put("searchInChatSubtitle", "Find messages by text")
+    put("unmute", "Unmute")
+    put("mute", "Mute")
+    put("muteSubtitle", "Stop notifications for this chat")
+    put("unpin", "Unpin")
+    put("pin", "Pin")
+    put("pinSubtitle", "Keep this chat above the others")
+    put("deleteChat", "Delete chat")
+    put("deleteChatSubtitle", "Remove it from this device")
+    put("deleteChatQuestion", "Delete chat?")
+    put("deleteChatText", "The chat is removed from this device. Messages are not deleted on Telegram.")
+    put("contacts", "Contacts")
+    put("filterContacts", "Filter contacts")
+    put("noSavedContacts", "No saved contacts on this account.")
+    put("couldNotLoadContacts", "could not load contacts")
+    put("couldNotOpenChat", "could not open chat")
+    put("wrongPinTryAgain", "Wrong PIN, try again")
+    put("enterYourPin", "Enter your PIN")
+    put("searchMessages", "Search messages")
+    put("searchPlaceholder", "Text in cached messages")
+    put("noLocalMatches", "No local messages match. Only synced history is searched.")
+    put("youPrefix", "You: ")
+    put("loading", "Loading…")
+    put("couldNotReadDeleted", "Could not read deleted messages")
+    put("nothingDeletedYet", "Nothing deleted yet")
+    put("deletedHint", "Messages deleted by other people appear here while anti-recall is on.")
+    put("mediaMessage", "(media message)")
+    put("couldNotReadCache", "could not read the local cache")
+    put("newMessage", "New message")
+    put("newMessageHint", "Enter a public username or a t.me link. Telegram resolves it and opens the chat.")
+    put("username", "Username")
+    put("openChat", "Open")
+    put("searchLocalChats", "Search local chats")
+    put("searchMessagesFor", "Search messages for \u201c%s\u201d")
+    put("archived", "Archived")
+    put("archiveAction", "Archive")
+    put("leaveArchive", "Leave archive")
+    put("syncError", "Sync error: %s")
+    put("rustCoreUnavailableReason", "Rust core unavailable: %s")
+    put("noMessagesYet", "No messages yet")
+    put("allChats", "All chats")
+    put("noMatches", "No matches")
+    put("noLocalChatMatches", "No local chat matches \"%s\".")
+    put("archiveEmpty", "Archive is empty")
+    put("noLocalChatsYet", "No local chats yet")
+    put("historyUnavailableNote", "The UI stays usable, but local history cannot be read.")
+    put("syncNotImplemented", "The Rust core and local database are ready. Dialog sync is not " +
+        "implemented yet: MTProto integration is the next milestone.")
+    put("waitingForDatabase", "Waiting for the local database…")
+    put("couldNotReadLocalChats", "Could not read local chats")
+    put("muteChat", "Mute")
+    put("unmuteChat", "Unmute")
+    put("muteForHour", "Mute for 1 hour")
+    put("muteForEightHours", "Mute for 8 hours")
+    put("muteForTwoDays", "Mute for 2 days")
+    put("muteForever", "Mute forever")
+    put("markAsRead", "Mark as read")
+    put("closeSearch", "Close search")
+    put("clearSearch", "Clear search")
+    put("searchChats", "Search chats")
+    put("moreOptions", "More options")
+    put("pinned", "Pinned")
+    put("muted", "Muted")
+    put("yourStory", "Your story")
+    put("uploading", "Uploading")
+    put("storyNotPublished", "Story was not published: %s")
+    put("dismiss", "Dismiss")
+    put("photoStory", "Photo story")
+    put("videoStory", "Video story")
+    put("addStory", "Add story")
+    put("meLabel", "Me")
+    put("stories", "Stories")
+    put("ghostViewNotSent", "Ghost Mode: view not sent")
+    put("couldNotLoadStory", "Could not load this story")
+    put("closeStories", "Close stories")
+    put("storyPhoto", "Story photo")
+    put("couldNotPlayVideo", "could not play this video")
+    put("justNow", "just now")
+    put("minutesAgo", "%dm ago")
+    put("hoursAgo", "%dh ago")
+    put("daysAgo", "%dd ago")
+    put("newGroup", "New group")
+    put("groupName", "Group name")
+    put("groupNamePlaceholder", "Weekend plans")
+    put("members", "Members")
+    put("addMember", "Add member")
+    put("leaveChat", "Leave chat")
+    put("leaveChatQuestion", "Leave this chat?")
+    put("leaveChatText", "You will stop receiving messages from this chat. Its history is removed for you only.")
+    put("inviteUsernameHint", "Username, e.g. @durov")
+    put("membersEmpty", "No members to show")
+    put("membersUnavailable", "Could not load members")
+    put("add", "Add")
+    put("actionFailed", "Action failed. Check your connection.")
+    put("selectedCount", "%d selected")
+    put("noContactsToAdd", "No saved contacts on this account. Add contacts in Telegram first.")
+    put("noContactsMatchFilter", "No contacts match the filter.")
+    put("createGroup", "Create")
+    put("couldNotLoadContactList", "Could not load contacts")
+    put("newChannel", "New channel")
+    put("newChannelTitle", "New channel")
+    put("channelName", "Channel name")
+    put("channelDescription", "Description (optional)")
+    put("createChannel", "Create channel")
+    put("creating", "Creating…")
+    put("channelCreateFailed", "Could not create the channel")
+})
 
-val RussianStrings = UiStrings(
-    back = "Назад",
-    cancel = "Отмена",
-    save = "Сохранить",
-    delete = "Удалить",
-    clear = "Очистить",
-    retry = "Повторить",
-    install = "Установить",
-    test = "Проверить",
-    uninstall = "Удалить",
-    ok = "OK",
-    telegramAccount = "Аккаунт Telegram",
-    chat = "Чат",
-    plugins = "Плагины",
-    settingsTitle = "Ghost Mode и диагностика",
-    settingsConnected = "Подключено через MTProto-ядро на Rust",
-    notSignedIn = "Вход не выполнен",
-    signOut = "Выйти",
-    managePlugins = "Управление плагинами",
-    settingsPluginsDescription = "Устанавливайте плагины .ayup или старые .py, проверяйте " +
-        "разрешения и управляйте доступом. Код не выполняется до включения.",
-    noBackgroundService = "Без фоновой службы",
-    noBackgroundServiceDescription = "Каждый параметр ниже — это правило, которое проверяется " +
+val RussianStrings = UiStrings(buildMap {
+    put("back", "Назад")
+    put("cancel", "Отмена")
+    put("save", "Сохранить")
+    put("delete", "Удалить")
+    put("clear", "Очистить")
+    put("retry", "Повторить")
+    put("install", "Установить")
+    put("test", "Проверить")
+    put("uninstall", "Удалить")
+    put("ok", "OK")
+    put("telegramAccount", "Аккаунт Telegram")
+    put("chat", "Чат")
+    put("plugins", "Плагины")
+    put("settingsTitle", "Ghost Mode и диагностика")
+    put("settingsConnected", "Подключено через MTProto-ядро на Rust")
+    put("notSignedIn", "Вход не выполнен")
+    put("signOut", "Выйти")
+    put("managePlugins", "Управление плагинами")
+    put("settingsPluginsDescription", "Устанавливайте плагины .ayup или старые .py, проверяйте " +
+        "разрешения и управляйте доступом. Код не выполняется до включения.")
+    put("noBackgroundService", "Без фоновой службы")
+    put("noBackgroundServiceDescription", "Каждый параметр ниже — это правило, которое проверяется " +
         "прямо в том месте, где иначе был бы раскрыт ваш статус. У Ghost Mode нет циклов опроса, " +
-        "таймеров и foreground-служб; отключённый параметр ничего не стоит во время работы.",
-    hideOnlineStatus = "Скрывать статус «в сети»",
-    hideOnlineStatusDescription = "Пропускает account.updateStatus(online), пока приложение " +
-        "скрыто. Пока вы активно пользуетесь приложением, Telegram по-прежнему считает вас в сети.",
-    hideTyping = "Скрывать набор текста",
-    hideTypingDescription = "Никогда не отправляет messages.setTyping. Уже доставленное " +
-        "уведомление о наборе текста отозвать нельзя.",
-    hideReadReceipts = "Скрывать уведомления о прочтении",
-    hideReadReceiptsDescription = "Пропускает messages.readHistory. Диалог также остаётся " +
+        "таймеров и foreground-служб; отключённый параметр ничего не стоит во время работы.")
+    put("hideOnlineStatus", "Скрывать статус «в сети»")
+    put("hideOnlineStatusDescription", "Пропускает account.updateStatus(online), пока приложение " +
+        "скрыто. Пока вы активно пользуетесь приложением, Telegram по-прежнему считает вас в сети.")
+    put("hideTyping", "Скрывать набор текста")
+    put("hideTypingDescription", "Никогда не отправляет messages.setTyping. Уже доставленное " +
+        "уведомление о наборе текста отозвать нельзя.")
+    put("hideReadReceipts", "Скрывать уведомления о прочтении")
+    put("hideReadReceiptsDescription", "Пропускает messages.readHistory. Диалог также остаётся " +
         "непрочитанным на сервере, в том числе на других ваших устройствах; локальный статус " +
-        "непрочитанного очищается отдельно.",
-    hideStoryViews = "Скрывать просмотры историй",
-    hideStoryViewsDescription = "Пропускает stories.readStories, поэтому просмотр истории " +
-        "не будет отмечен этим клиентом.",
-    protocolLimits = "Ограничения протокола: в секретных чатах уведомления о прочтении " +
+        "непрочитанного очищается отдельно.")
+    put("hideStoryViews", "Скрывать просмотры историй")
+    put("hideStoryViewsDescription", "Пропускает stories.readStories, поэтому просмотр истории " +
+        "не будет отмечен этим клиентом.")
+    put("protocolLimits", "Ограничения протокола: в секретных чатах уведомления о прочтении " +
         "формируются внутри протокола, а другие сеансы того же аккаунта не зависят от этих " +
-        "переключателей.",
-    ayugram = "AyuGram",
-    keepDeletedMessages = "Сохранять удалённые сообщения",
-    keepDeletedMessagesDescription = "Антиудаление: когда кто-то удаляет сообщение, текст " +
+        "переключателей.")
+    put("ayugram", "AyuGram")
+    put("keepDeletedMessages", "Сохранять удалённые сообщения")
+    put("keepDeletedMessagesDescription", "Антиудаление: когда кто-то удаляет сообщение, текст " +
         "остаётся в кэше этого устройства с пометкой об удалении, а не исчезает. Метаданные " +
-        "медиафайлов очищаются.",
-    deletedMessages = "Удалённые сообщения",
-    deletedMessagesDescription = "Здесь собрано всё, что сохранено благодаря антиудалению: " +
-        "сначала новые.",
-    appLock = "Блокировка приложения",
-    appLockEnabledDescription = "Для открытия приложения после сворачивания требуется PIN-код.",
-    appLockDisabledDescription = "Защитите приложение PIN-кодом из 4–8 цифр. Хранится в виде " +
-        "хеша PBKDF2.",
-    messageFilters = "Фильтры сообщений",
-    messageFiltersDescription = "Одно регулярное выражение в строке. Подходящие сообщения " +
-        "сворачиваются в чате и раскрываются по нажатию.",
-    appearance = "Оформление",
-    appearanceDescription = "Нажмите, чтобы переключать системную, светлую и тёмную темы.",
-    themeSystem = "Системная",
-    themeLight = "Светлая",
-    themeDark = "Тёмная",
-    mediaCache = "Кэш медиа",
-    mediaCacheDescription = "Миниатюры, файлы воспроизведения и исходящие сообщения хранятся " +
-        "в кэше приложения. Очистка безопасна: медиа загрузятся заново по мере необходимости.",
-    cacheCleared = "Очищено: %s",
-    diagnostics = "Диагностика",
-    core = "Ядро",
-    startupPhase = "Этап запуска",
-    lifecycle = "Состояние",
-    schemaVersion = "Версия схемы",
-    chats = "Чаты",
-    messages = "Сообщения",
-    databaseSize = "Размер базы данных",
-    quickCheck = "Быстрая проверка",
-    rustCoreUnavailable = "Ядро Rust недоступно",
-    integrityCheckFailed = "Проверка целостности не пройдена",
-    errorWithMessage = "Ошибка: %s",
-    sqliteCheck = "Проверка SQLite",
-    maintenance = "Обслуживание",
-    pragmaOptimizeDone = "PRAGMA optimize выполнена",
-    ghostActivityLog = "Журнал активности Ghost Mode",
-    auditEmpty = "Решений пока нет. Журнал заполняется, когда сетевой слой запрашивает " +
-        "правило перед запросом, передающим статус.",
-    suppressed = "ПОДАВЛЕНО",
-    allowed = "разрешено",
-    turnOffAppLock = "Отключить блокировку",
-    setAppLockPin = "Задать PIN-код",
-    enterCurrentPin = "Введите текущий PIN-код, чтобы снять блокировку.",
-    choosePinDescription = "Выберите PIN-код из 4–8 цифр. Он хранится в виде хеша PBKDF2, " +
-        "а не открытым текстом.",
-    pinCode = "PIN-код",
-    repeatPin = "Повторите PIN-код",
-    wrongPin = "Неверный PIN-код",
-    pinTooShort = "PIN-код должен содержать минимум 4 цифры",
-    pinsDoNotMatch = "PIN-коды не совпадают",
-    turnOff = "Отключить",
-    filtersDialogDescription = "Одно регулярное выражение в строке. Строки, начинающиеся с #, " +
-        "игнорируются.",
-    filtersPlaceholder = "(?i)giveaway\n# комментарии игнорируются",
-    bridgeIdle = "ожидание",
-    bridgeLoading = "загрузка",
-    bridgeReady = "готово (%s)",
-    bridgeUnavailable = "недоступно",
-    profile = "Профиль",
-    premium = "Премиум",
-    ayuRustCore = "AyuRust · ядро на Rust",
-    editProfile = "Изменить профиль",
-    editProfileSubtitle = "Имя и описание",
-    settings = "Настройки",
-    settingsSubtitle = "Ghost Mode, уведомления, диагностика",
-    pluginsSubtitle = "Установка, права, подписи",
-    logout = "Выйти из аккаунта",
-    logoutSubtitle = "Локальная сессия и кэш останутся на устройстве",
-    name = "Имя",
-    bio = "О себе",
-    couldNotSave = "не удалось сохранить",
-    logoutConfirmTitle = "Выйти из аккаунта?",
-    logoutConfirmText = "Сеанс MTProto будет удалён, потребуется новый вход по коду.",
-    loginSubtitle = "Клиент Telegram с ядром на Rust",
-    restoringSession = "Восстановление сеанса…",
-    signedIn = "Вход выполнен",
-    twoStepVerification = "Двухэтапная проверка",
-    hint = "Подсказка: %s",
-    enterCode = "Введите код",
-    sentByTelegram = "Отправлен в Telegram",
-    signIn = "Войти",
-    rateLimit = "Ограничение Telegram: осталось %s с",
-    changeApiCredentials = "Изменить API-данные",
-    credentialsHint = "Введите api_id и api_hash, полученные на my.telegram.org. Они шифруются " +
-        "с помощью Android Keystore.",
-    apiId = "API ID",
-    apiHash = "API hash",
-    continueAction = "Продолжить",
-    phoneNumber = "Номер телефона",
-    phonePlaceholder = "+15551234567",
-    sendCode = "Отправить код",
-    loginDisclaimer = "AyuRust — неофициальный клиент. Ваш номер телефона, код входа и " +
-        "сообщения передаются напрямую в Telegram; разработчику ничего не отправляется.",
-    loginCode = "Код входа",
-    resendCode = "Отправить код повторно",
-    password = "Пароль",
-    installPlugin = "Установить плагин",
-    pluginsIntro = "Устанавливайте файлы .ayup, .elyx/.eaf или старые .py/.plugin. При импорте " +
-        "ничего не запускается: проверка выполняется статически, а разрешения выдаются явно.",
-    noPluginsInstalled = "Плагины не установлены.",
-    lastFailure = "Последняя ошибка: %s",
-    installPluginTitle = "Установить «%s»?",
-    byAuthor = "Автор: %s",
-    filesCount = "Файлов: %d",
-    unsigned = "без подписи",
-    signatureInvalid = "подпись недействительна",
-    signedTrusted = "подписано (доверенный ключ)",
-    signedNotTrusted = "подписано, ключ не является доверенным",
-    signerPrefix = "Подписавший: %s…",
-    trustThisSigner = "Доверять этому ключу",
-    permissions = "Разрешения",
-    reviewedApprove = "Я проверил плагин и одобряю его установку",
-    highRiskDisabled = "Опасные разрешения недоступны, пока плагин не одобрен.",
-    riskHigh = "высокий",
-    riskMedium = "средний",
-    riskLow = "низкий",
-    chatInfo = "Информация о чате",
-    privateChat = "Личный чат",
-    group = "Группа",
-    channel = "Канал",
-    savedMessages = "Избранное",
-    secretChat = "Секретный чат",
-    searchInChat = "Поиск в чате",
-    searchInChatSubtitle = "Поиск сообщений по тексту",
-    unmute = "Включить уведомления",
-    mute = "Отключить уведомления",
-    muteSubtitle = "Остановить уведомления для этого чата",
-    unpin = "Открепить",
-    pin = "Закрепить",
-    pinSubtitle = "Закрепить чат вверху списка",
-    deleteChat = "Удалить чат",
-    deleteChatSubtitle = "Удалить с этого устройства",
-    deleteChatQuestion = "Удалить чат?",
-    deleteChatText = "Чат будет удалён с этого устройства. Сообщения не удаляются в Telegram.",
-    contacts = "Контакты",
-    filterContacts = "Поиск контактов",
-    noSavedContacts = "В аккаунте нет сохранённых контактов.",
-    couldNotLoadContacts = "не удалось загрузить контакты",
-    couldNotOpenChat = "не удалось открыть чат",
-    wrongPinTryAgain = "Неверный PIN-код, попробуйте ещё раз",
-    enterYourPin = "Введите PIN-код",
-    searchMessages = "Поиск сообщений",
-    searchPlaceholder = "Текст в кэшированных сообщениях",
-    noLocalMatches = "Среди локальных сообщений ничего не найдено. Поиск идёт только по " +
-        "синхронизированной истории.",
-    youPrefix = "Вы: ",
-    loading = "Загрузка…",
-    couldNotReadDeleted = "Не удалось прочитать удалённые сообщения",
-    nothingDeletedYet = "Пока ничего не удалено",
-    deletedHint = "Здесь появляются сообщения, удалённые другими людьми, пока включено " +
-        "антиудаление.",
-    mediaMessage = "(медиасообщение)",
-    couldNotReadCache = "не удалось прочитать локальный кэш",
-    newMessage = "Новое сообщение",
-    newMessageHint = "Введите публичное имя пользователя или ссылку t.me. Telegram найдёт чат " +
-        "и откроет его.",
-    username = "Имя пользователя",
-    openChat = "Открыть",
-    searchLocalChats = "Поиск по локальным чатам",
-    searchMessagesFor = "Искать сообщения: «%s»",
-    archived = "Архив",
-    archiveAction = "Архив",
-    leaveArchive = "Покинуть архив",
-    syncError = "Ошибка синхронизации: %s",
-    rustCoreUnavailableReason = "Ядро Rust недоступно: %s",
-    noMessagesYet = "Нет сообщений",
-    allChats = "Все чаты",
-    noMatches = "Нет совпадений",
-    noLocalChatMatches = "Среди локальных чатов нет совпадений с «%s».",
-    archiveEmpty = "Архив пуст",
-    noLocalChatsYet = "Локальных чатов пока нет",
-    historyUnavailableNote = "Интерфейс остаётся доступным, но локальную историю прочитать нельзя.",
-    syncNotImplemented = "Ядро Rust и локальная база готовы. Синхронизация диалогов ещё не " +
-        "реализована: интеграция MTProto — следующий этап.",
-    waitingForDatabase = "Ожидание локальной базы данных…",
-    couldNotReadLocalChats = "Не удалось прочитать локальные чаты",
-    muteChat = "Без звука",
-    unmuteChat = "Включить звук",
-    muteForHour = "Без звука на 1 час",
-    muteForEightHours = "Без звука на 8 часов",
-    muteForTwoDays = "Без звука на 2 дня",
-    muteForever = "Без звука навсегда",
-    markAsRead = "Отметить прочитанным",
-    closeSearch = "Закрыть поиск",
-    clearSearch = "Очистить поиск",
-    searchChats = "Поиск по чатам",
-    moreOptions = "Ещё",
-    pinned = "Закреплён",
-    muted = "Без звука",
-    yourStory = "Ваша история",
-    uploading = "Загрузка",
-    storyNotPublished = "История не опубликована: %s",
-    dismiss = "Скрыть",
-    photoStory = "Фото",
-    videoStory = "Видео",
-    addStory = "Добавить историю",
-    meLabel = "Я",
-    stories = "Истории",
-    ghostViewNotSent = "Ghost Mode: просмотр не отправлен",
-    couldNotLoadStory = "Не удалось загрузить историю",
-    closeStories = "Закрыть истории",
-    storyPhoto = "Фото истории",
-    couldNotPlayVideo = "не удалось воспроизвести видео",
-    justNow = "только что",
-    minutesAgo = "%d мин назад",
-    hoursAgo = "%d ч назад",
-    daysAgo = "%d дн назад",
-    newGroup = "Новая группа",
-    groupName = "Название группы",
-    groupNamePlaceholder = "Планы на выходные",
-    members = "Участники",
-    selectedCount = "Выбрано: %d",
-    noContactsToAdd = "В аккаунте нет сохранённых контактов. Сначала добавьте их в Telegram.",
-    noContactsMatchFilter = "Нет контактов по этому фильтру.",
-    createGroup = "Создать",
-    couldNotLoadContactList = "Не удалось загрузить контакты",
-    newChannel = "Новый канал",
-    newChannelTitle = "Новый канал",
-    channelName = "Название канала",
-    channelDescription = "Описание (необязательно)",
-    createChannel = "Создать канал",
-    creating = "Создание…",
-    channelCreateFailed = "Не удалось создать канал",
-)
+        "медиафайлов очищаются.")
+    put("deletedMessages", "Удалённые сообщения")
+    put("deletedMessagesDescription", "Здесь собрано всё, что сохранено благодаря антиудалению: " +
+        "сначала новые.")
+    put("appLock", "Блокировка приложения")
+    put("appLockEnabledDescription", "Для открытия приложения после сворачивания требуется PIN-код.")
+    put("appLockDisabledDescription", "Защитите приложение PIN-кодом из 4–8 цифр. Хранится в виде " +
+        "хеша PBKDF2.")
+    put("messageFilters", "Фильтры сообщений")
+    put("messageFiltersDescription", "Одно регулярное выражение в строке. Подходящие сообщения " +
+        "сворачиваются в чате и раскрываются по нажатию.")
+    put("appearance", "Оформление")
+    put("appearanceDescription", "Нажмите, чтобы переключать системную, светлую и тёмную темы.")
+    put("themeSystem", "Системная")
+    put("themeLight", "Светлая")
+    put("themeDark", "Тёмная")
+    put("mediaCache", "Кэш медиа")
+    put("mediaCacheDescription", "Миниатюры, файлы воспроизведения и исходящие сообщения хранятся " +
+        "в кэше приложения. Очистка безопасна: медиа загрузятся заново по мере необходимости.")
+    put("cacheCleared", "Очищено: %s")
+    put("diagnostics", "Диагностика")
+    put("core", "Ядро")
+    put("startupPhase", "Этап запуска")
+    put("lifecycle", "Состояние")
+    put("schemaVersion", "Версия схемы")
+    put("chats", "Чаты")
+    put("messages", "Сообщения")
+    put("databaseSize", "Размер базы данных")
+    put("quickCheck", "Быстрая проверка")
+    put("rustCoreUnavailable", "Ядро Rust недоступно")
+    put("integrityCheckFailed", "Проверка целостности не пройдена")
+    put("errorWithMessage", "Ошибка: %s")
+    put("sqliteCheck", "Проверка SQLite")
+    put("maintenance", "Обслуживание")
+    put("pragmaOptimizeDone", "PRAGMA optimize выполнена")
+    put("ghostActivityLog", "Журнал активности Ghost Mode")
+    put("auditEmpty", "Решений пока нет. Журнал заполняется, когда сетевой слой запрашивает " +
+        "правило перед запросом, передающим статус.")
+    put("suppressed", "ПОДАВЛЕНО")
+    put("allowed", "разрешено")
+    put("turnOffAppLock", "Отключить блокировку")
+    put("setAppLockPin", "Задать PIN-код")
+    put("enterCurrentPin", "Введите текущий PIN-код, чтобы снять блокировку.")
+    put("choosePinDescription", "Выберите PIN-код из 4–8 цифр. Он хранится в виде хеша PBKDF2, " +
+        "а не открытым текстом.")
+    put("pinCode", "PIN-код")
+    put("repeatPin", "Повторите PIN-код")
+    put("wrongPin", "Неверный PIN-код")
+    put("pinTooShort", "PIN-код должен содержать минимум 4 цифры")
+    put("pinsDoNotMatch", "PIN-коды не совпадают")
+    put("turnOff", "Отключить")
+    put("filtersDialogDescription", "Одно регулярное выражение в строке. Строки, начинающиеся с #, " +
+        "игнорируются.")
+    put("filtersPlaceholder", "(?i)giveaway\n# комментарии игнорируются")
+    put("bridgeIdle", "ожидание")
+    put("bridgeLoading", "загрузка")
+    put("bridgeReady", "готово (%s)")
+    put("bridgeUnavailable", "недоступно")
+    put("profile", "Профиль")
+    put("premium", "Премиум")
+    put("ayuRustCore", "AyuRust · ядро на Rust")
+    put("editProfile", "Изменить профиль")
+    put("editProfileSubtitle", "Имя и описание")
+    put("settings", "Настройки")
+    put("settingsSubtitle", "Ghost Mode, уведомления, диагностика")
+    put("pluginsSubtitle", "Установка, права, подписи")
+    put("logout", "Выйти из аккаунта")
+    put("logoutSubtitle", "Локальная сессия и кэш останутся на устройстве")
+    put("name", "Имя")
+    put("bio", "О себе")
+    put("couldNotSave", "не удалось сохранить")
+    put("logoutConfirmTitle", "Выйти из аккаунта?")
+    put("logoutConfirmText", "Сеанс MTProto будет удалён, потребуется новый вход по коду.")
+    put("loginSubtitle", "Клиент Telegram с ядром на Rust")
+    put("restoringSession", "Восстановление сеанса…")
+    put("signedIn", "Вход выполнен")
+    put("twoStepVerification", "Двухэтапная проверка")
+    put("hint", "Подсказка: %s")
+    put("enterCode", "Введите код")
+    put("sentByTelegram", "Отправлен в Telegram")
+    put("signIn", "Войти")
+    put("rateLimit", "Ограничение Telegram: осталось %s с")
+    put("changeApiCredentials", "Изменить API-данные")
+    put("credentialsHint", "Введите api_id и api_hash, полученные на my.telegram.org. Они шифруются " +
+        "с помощью Android Keystore.")
+    put("apiId", "API ID")
+    put("apiHash", "API hash")
+    put("continueAction", "Продолжить")
+    put("phoneNumber", "Номер телефона")
+    put("phonePlaceholder", "+15551234567")
+    put("sendCode", "Отправить код")
+    put("loginDisclaimer", "AyuRust — неофициальный клиент. Ваш номер телефона, код входа и " +
+        "сообщения передаются напрямую в Telegram; разработчику ничего не отправляется.")
+    put("qrLoginAction", "Войти по QR-коду")
+    put("qrLoginTitle", "Наведите камеру")
+    put("qrLoginHint", "Откройте Telegram на телефоне, перейдите в Настройки → Устройства → " +
+        "Подключить устройство и наведите камеру на этот код.")
+    put("qrLoginExpired", "Код истёк, обновляю…")
+    put("qrLoginUsePhone", "Войти по номеру телефона")
+    put("loginCode", "Код входа")
+    put("resendCode", "Отправить код повторно")
+    put("password", "Пароль")
+    put("installPlugin", "Установить плагин")
+    put("pluginsIntro", "Устанавливайте файлы .ayup, .elyx/.eaf или старые .py/.plugin. При импорте " +
+        "ничего не запускается: проверка выполняется статически, а разрешения выдаются явно.")
+    put("noPluginsInstalled", "Плагины не установлены.")
+    put("lastFailure", "Последняя ошибка: %s")
+    put("installPluginTitle", "Установить «%s»?")
+    put("byAuthor", "Автор: %s")
+    put("filesCount", "Файлов: %d")
+    put("unsigned", "без подписи")
+    put("signatureInvalid", "подпись недействительна")
+    put("signedTrusted", "подписано (доверенный ключ)")
+    put("signedNotTrusted", "подписано, ключ не является доверенным")
+    put("signerPrefix", "Подписавший: %s…")
+    put("trustThisSigner", "Доверять этому ключу")
+    put("permissions", "Разрешения")
+    put("reviewedApprove", "Я проверил плагин и одобряю его установку")
+    put("highRiskDisabled", "Опасные разрешения недоступны, пока плагин не одобрен.")
+    put("riskHigh", "высокий")
+    put("riskMedium", "средний")
+    put("riskLow", "низкий")
+    put("chatInfo", "Информация о чате")
+    put("privateChat", "Личный чат")
+    put("group", "Группа")
+    put("channel", "Канал")
+    put("savedMessages", "Избранное")
+    put("secretChat", "Секретный чат")
+    put("searchInChat", "Поиск в чате")
+    put("searchInChatSubtitle", "Поиск сообщений по тексту")
+    put("unmute", "Включить уведомления")
+    put("mute", "Отключить уведомления")
+    put("muteSubtitle", "Остановить уведомления для этого чата")
+    put("unpin", "Открепить")
+    put("pin", "Закрепить")
+    put("pinSubtitle", "Закрепить чат вверху списка")
+    put("deleteChat", "Удалить чат")
+    put("deleteChatSubtitle", "Удалить с этого устройства")
+    put("deleteChatQuestion", "Удалить чат?")
+    put("deleteChatText", "Чат будет удалён с этого устройства. Сообщения не удаляются в Telegram.")
+    put("contacts", "Контакты")
+    put("filterContacts", "Поиск контактов")
+    put("noSavedContacts", "В аккаунте нет сохранённых контактов.")
+    put("couldNotLoadContacts", "не удалось загрузить контакты")
+    put("couldNotOpenChat", "не удалось открыть чат")
+    put("wrongPinTryAgain", "Неверный PIN-код, попробуйте ещё раз")
+    put("enterYourPin", "Введите PIN-код")
+    put("searchMessages", "Поиск сообщений")
+    put("searchPlaceholder", "Текст в кэшированных сообщениях")
+    put("noLocalMatches", "Среди локальных сообщений ничего не найдено. Поиск идёт только по " +
+        "синхронизированной истории.")
+    put("youPrefix", "Вы: ")
+    put("loading", "Загрузка…")
+    put("couldNotReadDeleted", "Не удалось прочитать удалённые сообщения")
+    put("nothingDeletedYet", "Пока ничего не удалено")
+    put("deletedHint", "Здесь появляются сообщения, удалённые другими людьми, пока включено " +
+        "антиудаление.")
+    put("mediaMessage", "(медиасообщение)")
+    put("couldNotReadCache", "не удалось прочитать локальный кэш")
+    put("newMessage", "Новое сообщение")
+    put("newMessageHint", "Введите публичное имя пользователя или ссылку t.me. Telegram найдёт чат " +
+        "и откроет его.")
+    put("username", "Имя пользователя")
+    put("openChat", "Открыть")
+    put("searchLocalChats", "Поиск по локальным чатам")
+    put("searchMessagesFor", "Искать сообщения: «%s»")
+    put("archived", "Архив")
+    put("archiveAction", "Архив")
+    put("leaveArchive", "Покинуть архив")
+    put("syncError", "Ошибка синхронизации: %s")
+    put("rustCoreUnavailableReason", "Ядро Rust недоступно: %s")
+    put("noMessagesYet", "Нет сообщений")
+    put("allChats", "Все чаты")
+    put("noMatches", "Нет совпадений")
+    put("noLocalChatMatches", "Среди локальных чатов нет совпадений с «%s».")
+    put("archiveEmpty", "Архив пуст")
+    put("noLocalChatsYet", "Локальных чатов пока нет")
+    put("historyUnavailableNote", "Интерфейс остаётся доступным, но локальную историю прочитать нельзя.")
+    put("syncNotImplemented", "Ядро Rust и локальная база готовы. Синхронизация диалогов ещё не " +
+        "реализована: интеграция MTProto — следующий этап.")
+    put("waitingForDatabase", "Ожидание локальной базы данных…")
+    put("couldNotReadLocalChats", "Не удалось прочитать локальные чаты")
+    put("muteChat", "Без звука")
+    put("unmuteChat", "Включить звук")
+    put("muteForHour", "Без звука на 1 час")
+    put("muteForEightHours", "Без звука на 8 часов")
+    put("muteForTwoDays", "Без звука на 2 дня")
+    put("muteForever", "Без звука навсегда")
+    put("markAsRead", "Отметить прочитанным")
+    put("closeSearch", "Закрыть поиск")
+    put("clearSearch", "Очистить поиск")
+    put("searchChats", "Поиск по чатам")
+    put("moreOptions", "Ещё")
+    put("pinned", "Закреплён")
+    put("muted", "Без звука")
+    put("yourStory", "Ваша история")
+    put("uploading", "Загрузка")
+    put("storyNotPublished", "История не опубликована: %s")
+    put("dismiss", "Скрыть")
+    put("photoStory", "Фото")
+    put("videoStory", "Видео")
+    put("addStory", "Добавить историю")
+    put("meLabel", "Я")
+    put("stories", "Истории")
+    put("ghostViewNotSent", "Ghost Mode: просмотр не отправлен")
+    put("couldNotLoadStory", "Не удалось загрузить историю")
+    put("closeStories", "Закрыть истории")
+    put("storyPhoto", "Фото истории")
+    put("couldNotPlayVideo", "не удалось воспроизвести видео")
+    put("justNow", "только что")
+    put("minutesAgo", "%d мин назад")
+    put("hoursAgo", "%d ч назад")
+    put("daysAgo", "%d дн назад")
+    put("newGroup", "Новая группа")
+    put("groupName", "Название группы")
+    put("groupNamePlaceholder", "Планы на выходные")
+    put("members", "Участники")
+    put("addMember", "Добавить участника")
+    put("leaveChat", "Покинуть чат")
+    put("leaveChatQuestion", "Покинуть этот чат?")
+    put("leaveChatText", "Вы перестанете получать сообщения из этого чата. История удалится только у вас.")
+    put("inviteUsernameHint", "Имя пользователя, напр. @durov")
+    put("membersEmpty", "Нет участников")
+    put("membersUnavailable", "Не удалось загрузить участников")
+    put("add", "Добавить")
+    put("actionFailed", "Не удалось выполнить действие. Проверьте соединение.")
+    put("selectedCount", "Выбрано: %d")
+    put("noContactsToAdd", "В аккаунте нет сохранённых контактов. Сначала добавьте их в Telegram.")
+    put("noContactsMatchFilter", "Нет контактов по этому фильтру.")
+    put("createGroup", "Создать")
+    put("couldNotLoadContactList", "Не удалось загрузить контакты")
+    put("newChannel", "Новый канал")
+    put("newChannelTitle", "Новый канал")
+    put("channelName", "Название канала")
+    put("channelDescription", "Описание (необязательно)")
+    put("createChannel", "Создать канал")
+    put("creating", "Создание…")
+    put("channelCreateFailed", "Не удалось создать канал")
+})
 
 val LocalUiStrings = staticCompositionLocalOf { EnglishStrings }
 

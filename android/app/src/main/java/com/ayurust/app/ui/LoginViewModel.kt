@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class LoginUiState(
@@ -22,6 +23,9 @@ data class LoginUiState(
     val needsCredentials: Boolean = false,
     val restoring: Boolean = false,
     val floodWaitSeconds: Int = 0,
+    /** Non-null while the QR login panel is open. */
+    val qr: com.ayurust.data.model.QrLoginState? = null,
+    val qrLoading: Boolean = false,
 )
 
 class LoginViewModel(
@@ -40,6 +44,7 @@ class LoginViewModel(
     )
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
     private var cooldownJob: Job? = null
+    private var qrJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -88,6 +93,67 @@ class LoginViewModel(
         sendCode(phone)
     }
 
+    /**
+     * Opens the QR panel and polls Telegram until the phone confirms the login
+     * or the account needs its 2FA password (then the normal password form is
+     * used and polling pauses).
+     */
+    fun startQrLogin() {
+        qrJob?.cancel()
+        _state.update {
+            it.copy(
+                qr = com.ayurust.data.model.QrLoginState(),
+                qrLoading = true,
+                error = null,
+            )
+        }
+        qrJob = viewModelScope.launch {
+            while (isActive) {
+                val awaitingPassword = _state.value.qr?.auth?.step ==
+                    com.ayurust.data.model.TelegramLoginStep.AWAITING_PASSWORD
+                if (awaitingPassword) {
+                    // The password form drives the rest; polling would only
+                    // repeat SESSION_PASSWORD_NEEDED.
+                    delay(1_000)
+                    continue
+                }
+                val result = repository.qrLogin(emptyList())
+                result.onSuccess { qr ->
+                    _state.update {
+                        it.copy(qr = qr, qrLoading = false, error = null)
+                    }
+                    if (qr.auth.authorized) {
+                        qrJob = null
+                        return@launch
+                    }
+                }.onFailure { error ->
+                    val seconds = floodWaitSeconds(error.message)
+                    if (seconds != null) {
+                        startCooldown(seconds)
+                        _state.update { it.copy(qrLoading = false) }
+                        return@launch
+                    }
+                    _state.update { current ->
+                        val keepUrl = current.qr?.auth?.step !=
+                            com.ayurust.data.model.TelegramLoginStep.AWAITING_PASSWORD
+                        current.copy(
+                            qr = current.qr?.copy(url = if (keepUrl) current.qr?.url else null),
+                            qrLoading = false,
+                            error = error.message ?: "QR login failed",
+                        )
+                    }
+                }
+                delay(2_000)
+            }
+        }
+    }
+
+    fun stopQrLogin() {
+        qrJob?.cancel()
+        qrJob = null
+        _state.update { it.copy(qr = null, qrLoading = false) }
+    }
+
     fun retry() {
         val apiId = bundledApiId.takeIf { it != 0 } ?: secrets.apiId ?: return
         val apiHash = bundledApiHash.takeIf { it.isNotBlank() } ?: secrets.apiHash ?: return
@@ -110,6 +176,8 @@ class LoginViewModel(
     }
 
     fun resetCredentials() {
+        qrJob?.cancel()
+        qrJob = null
         secrets.clear()
         _state.value = LoginUiState(needsCredentials = true)
     }

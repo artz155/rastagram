@@ -108,6 +108,8 @@ class ChatRepositoryTest {
         override suspend fun telegramSubmitCode(code: String): TelegramAuthState = TelegramAuthState()
         override suspend fun telegramSubmitPassword(password: String): TelegramAuthState =
             TelegramAuthState()
+        override suspend fun telegramQrLogin(exceptIds: List<Long>): com.ayurust.data.model.QrLoginState =
+            com.ayurust.data.model.QrLoginState()
         override suspend fun telegramLogout(): TelegramAuthState = TelegramAuthState()
         override suspend fun telegramSyncDialogs(limit: Int): Int = 0
         override suspend fun telegramSyncWarnings(): List<String> = emptyList()

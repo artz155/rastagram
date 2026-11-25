@@ -67,6 +67,13 @@ impl LoginFlow {
         }
     }
 
+    /// QR login can ask for a 2FA password before any phone step ran.
+    pub fn qr_password(&mut self, hint: Option<&str>) {
+        self.step = LoginStep::AwaitingPassword {
+            hint: hint.map(str::to_string),
+        };
+    }
+
     pub fn mark_authorized(&mut self) {
         self.step = LoginStep::Authorized;
     }
@@ -115,5 +122,19 @@ mod tests {
     fn password_requires_a_code_step() {
         let mut flow = LoginFlow::new();
         assert!(flow.request_password(None).is_err());
+    }
+
+    #[test]
+    fn qr_login_can_request_a_password_without_a_phone_step() {
+        let mut flow = LoginFlow::new();
+        flow.qr_password(Some("hint"));
+        assert_eq!(
+            flow.step(),
+            &LoginStep::AwaitingPassword {
+                hint: Some("hint".into())
+            }
+        );
+        flow.mark_authorized();
+        assert_eq!(flow.step(), &LoginStep::Authorized);
     }
 }

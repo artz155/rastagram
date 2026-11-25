@@ -19,11 +19,14 @@ use std::sync::{Arc, Mutex};
 
 use crate::session::FileSession;
 use ayu_core::model::{MediaKind, MediaRef, Reaction};
+use grammers_client::client::PasswordToken;
 use grammers_client::media::Media;
 use grammers_client::message::InputMessage;
 use grammers_client::peer::Peer;
-use grammers_client::{Client, SignInError};
+use grammers_client::tl;
+use grammers_client::{Client, InvocationError, SignInError};
 use grammers_session::types::{PeerAuth, PeerId, PeerRef};
+use grammers_session::Session as SessionStorage;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::runtime::Runtime;
@@ -256,6 +259,21 @@ pub enum RemoteUpdate {
     MessageDeleted { chat_id: Option<i64>, ids: Vec<i64> },
 }
 
+/// One poll of Telegram's QR login, see [`TelegramSession::qr_login`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QrLogin {
+    pub url: Option<String>,
+    pub expires_at: i64,
+    pub step: LoginStep,
+}
+
+/// Payload encoded into the QR code: `tg://login?token=<base64url>`.
+pub fn qr_login_url(token: &[u8]) -> String {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(token);
+    format!("tg://login?token={encoded}")
+}
+
 /// A connected Telegram session. Not `Sync` by itself because grammers owns
 /// non-Sync internals, so the FFI wraps it in a mutex and calls it from one IO
 /// thread at a time.
@@ -263,7 +281,9 @@ pub struct TelegramSession {
     runtime: Runtime,
     client: Client,
     flow: LoginFlow,
+    api_id: i32,
     api_hash: String,
+    session: Arc<FileSession>,
     login_token: Option<grammers_client::client::LoginToken>,
     password_token: Option<grammers_client::client::PasswordToken>,
     peers: BTreeMap<i64, PeerRef>,
@@ -344,7 +364,9 @@ impl TelegramSession {
             runtime,
             client,
             flow: LoginFlow::new(),
+            api_id: config.api_id,
             api_hash: config.api_hash,
+            session,
             login_token: None,
             password_token: None,
             peers: BTreeMap::new(),
@@ -473,6 +495,98 @@ impl TelegramSession {
             }
             Err(error) => Err(MtError::Login(error.to_string())),
         }
+    }
+
+    /// One poll of Telegram's QR ("link a desktop device") login.
+    ///
+    /// `url` is the `tg://login?token=...` payload to encode into a QR image; it
+    /// is only present while Telegram hands out a fresh token. `expires_at` is a
+    /// Unix timestamp. When the account has 2FA the step becomes
+    /// [`LoginStep::AwaitingPassword`] and [`Self::submit_password`] finishes it.
+    pub fn qr_login(&mut self, except_ids: Vec<i64>) -> Result<QrLogin, MtError> {
+        if self.is_authorized()? {
+            return Ok(self.qr_result(None));
+        }
+        let request = tl::functions::auth::ExportLoginToken {
+            api_id: self.api_id,
+            api_hash: self.api_hash.clone(),
+            except_ids,
+        };
+        match self.runtime.block_on(self.client.invoke(&request)) {
+            Ok(tl::enums::auth::LoginToken::Token(token)) => Ok(QrLogin {
+                url: Some(qr_login_url(&token.token)),
+                expires_at: i64::from(token.expires),
+                step: self.flow.step().clone(),
+            }),
+            Ok(tl::enums::auth::LoginToken::Success(_)) => {
+                self.finish_qr_login()?;
+                Ok(self.qr_result(None))
+            }
+            Ok(tl::enums::auth::LoginToken::MigrateTo(migrate)) => {
+                self.import_qr_token(migrate.dc_id, migrate.token)?;
+                Ok(self.qr_result(None))
+            }
+            Err(InvocationError::Rpc(error)) if error.name == "SESSION_PASSWORD_NEEDED" => {
+                self.request_qr_password()?;
+                Ok(self.qr_result(None))
+            }
+            Err(error) => Err(MtError::Network(error.to_string())),
+        }
+    }
+
+    fn qr_result(&self, url: Option<String>) -> QrLogin {
+        QrLogin {
+            url,
+            expires_at: 0,
+            step: self.flow.step().clone(),
+        }
+    }
+
+    fn finish_qr_login(&mut self) -> Result<(), MtError> {
+        if let Ok(user) = self.runtime.block_on(self.client.get_me()) {
+            self.me = Some(user.full_name());
+        }
+        self.flow.mark_authorized();
+        self.updates_start.notify_one();
+        Ok(())
+    }
+
+    /// Telegram answered `loginTokenMigrateTo`: the account lives on another DC,
+    /// so the token has to be imported there and that DC becomes the home one.
+    fn import_qr_token(&mut self, dc_id: i32, token: Vec<u8>) -> Result<(), MtError> {
+        let request = tl::functions::auth::ImportLoginToken { token };
+        let imported = self
+            .runtime
+            .block_on(self.client.invoke_in_dc(dc_id, &request));
+        match imported {
+            Ok(tl::enums::auth::LoginToken::Success(_)) => {
+                self.runtime
+                    .block_on(self.session.set_home_dc_id(dc_id))
+                    .map_err(|error| MtError::Session(error.to_string()))?;
+                self.finish_qr_login()
+            }
+            Ok(_) => Err(MtError::Login("unexpected QR login token state".into())),
+            Err(InvocationError::Rpc(error)) if error.name == "SESSION_PASSWORD_NEEDED" => {
+                self.runtime
+                    .block_on(self.session.set_home_dc_id(dc_id))
+                    .map_err(|error| MtError::Session(error.to_string()))?;
+                self.request_qr_password()
+            }
+            Err(error) => Err(MtError::Network(error.to_string())),
+        }
+    }
+
+    fn request_qr_password(&mut self) -> Result<(), MtError> {
+        let password = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::account::GetPassword {}))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::account::Password::Password(password) = password;
+        let token = PasswordToken::new(password);
+        let hint = token.hint().map(str::to_string);
+        self.password_token = Some(token);
+        self.flow.qr_password(hint.as_deref());
+        Ok(())
     }
 
     pub fn logout(&mut self) -> Result<(), MtError> {
@@ -3533,5 +3647,12 @@ mod tests {
             text: value.to_string(),
             entities: Vec::new(),
         })
+    }
+
+    #[test]
+    fn qr_payload_is_url_safe_base64_without_padding() {
+        assert_eq!(qr_login_url(&[0x01, 0x02, 0x03]), "tg://login?token=AQID");
+        // 0xfb 0xff maps to '-' and '_' in the URL-safe alphabet, never '+' '/'.
+        assert_eq!(qr_login_url(&[0xfb, 0xff]), "tg://login?token=-_8");
     }
 }
