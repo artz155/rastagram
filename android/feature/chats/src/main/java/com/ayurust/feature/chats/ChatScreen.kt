@@ -1,9 +1,16 @@
-package com.ayurust.feature.chats
+﻿package com.ayurust.feature.chats
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -307,7 +314,7 @@ fun ChatScreen(
                                 )
                                 if (!selecting) {
                                     Text(
-                                        "Local history · ${state.messages.size} loaded",
+                                        "Local history В· ${state.messages.size} loaded",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = colors.onSurfaceVariant,
                                         maxLines = 1,
@@ -584,29 +591,36 @@ fun ChatScreen(
                                                     onReveal = { onRevealFiltered(message) },
                                                 )
                                             } else {
-                                                MessageBubble(
-                                                    message = message,
-                                                    repliedTo = message.replyTo?.let { id ->
-                                                        state.messages.firstOrNull { it.id == id }
-                                                    },
-                                                    thumbnailPath = state.thumbnails[message.id],
-                                                    onTap = { openMedia(message) },
-                                                    onLongPress = { longPress(message) },
-                                                    selected = message.id in state.selectedIds,
-                                                    onReaction = onReaction,
-                                                    onVote = onVotePoll,
-                                                    voicePlayback = state.voicePlayback,
-                                                    onVoiceToggle = onToggleVoice,
-                                                    joinsPrevious = previous != null &&
-                                                        !state.isFiltered(previous) &&
-                                                        message.canGroupWith(previous),
-                                                    joinsNext = newer != null &&
-                                                        dayKey(newer.sentAt, zone) == day &&
-                                                        !state.isFiltered(newer) &&
-                                                        message.canGroupWith(newer),
-                                                    translatedText = state.translations[message.id],
-                                                    highlighted = state.highlightedId == message.id,
-                                                )
+                                                SwipeToReply(
+                                                    key = message.id,
+                                                    enabled = state.selectedIds.isEmpty() &&
+                                                        state.editing == null,
+                                                    onReply = { onReply(message) },
+                                                ) {
+                                                    MessageBubble(
+                                                        message = message,
+                                                        repliedTo = message.replyTo?.let { id ->
+                                                            state.messages.firstOrNull { it.id == id }
+                                                        },
+                                                        thumbnailPath = state.thumbnails[message.id],
+                                                        onTap = { openMedia(message) },
+                                                        onLongPress = { longPress(message) },
+                                                        selected = message.id in state.selectedIds,
+                                                        onReaction = onReaction,
+                                                        onVote = onVotePoll,
+                                                        voicePlayback = state.voicePlayback,
+                                                        onVoiceToggle = onToggleVoice,
+                                                        joinsPrevious = previous != null &&
+                                                            !state.isFiltered(previous) &&
+                                                            message.canGroupWith(previous),
+                                                        joinsNext = newer != null &&
+                                                            dayKey(newer.sentAt, zone) == day &&
+                                                            !state.isFiltered(newer) &&
+                                                            message.canGroupWith(newer),
+                                                        translatedText = state.translations[message.id],
+                                                        highlighted = state.highlightedId == message.id,
+                                                    )
+                                                }
                                             }
                                         }
                                         is AlbumMessageRow -> AlbumBubble(
@@ -730,7 +744,7 @@ fun ChatScreen(
                             .horizontalScroll(rememberScrollState())
                             .padding(vertical = 6.dp),
                     ) {
-                        listOf("👍", "❤️", "🔥", "😂", "😢", "🎉").forEach { emoticon ->
+                        listOf("рџ‘Ќ", "вќ¤пёЏ", "рџ”Ґ", "рџ‚", "рџў", "рџЋ‰").forEach { emoticon ->
                             val chosen = target.reactions.any {
                                 it.chosen && it.emoticon == emoticon
                             }
@@ -879,7 +893,7 @@ fun ChatScreen(
             text = {
                 val history = state.editHistory
                 if (history == null) {
-                    Text("Loading…", style = MaterialTheme.typography.bodySmall)
+                    Text("LoadingвЂ¦", style = MaterialTheme.typography.bodySmall)
                 } else if (history.isEmpty()) {
                     Text("No earlier revisions stored.", style = MaterialTheme.typography.bodySmall)
                 } else {
@@ -1009,12 +1023,12 @@ fun ChatScreen(
                     DetailRow("Date", formatMessageTime(target.sentAt))
                     DetailRow("Direction", if (target.outgoing) "Outgoing" else "Incoming")
                     DetailRow("Status", target.status.name.lowercase())
-                    DetailRow("Reply to", target.replyTo?.toString() ?: "—")
+                    DetailRow("Reply to", target.replyTo?.toString() ?: "вЂ”")
                     DetailRow("Edited", if (target.edited) "yes" else "no")
                     DetailRow("Deleted", if (target.deleted) "yes (kept locally)" else "no")
                     target.media?.let { media ->
                         DetailRow("Media", media.kind.name.lowercase().replace('_', ' '))
-                        DetailRow("MIME", media.mimeType.ifBlank { "—" })
+                        DetailRow("MIME", media.mimeType.ifBlank { "вЂ”" })
                         DetailRow("Size", formatByteSize(media.sizeBytes))
                     }
                 }
@@ -1084,7 +1098,7 @@ private fun FilteredMessageRow(message: Message, onReveal: () -> Unit) {
                 .combinedClickable(onClick = onReveal, onLongClick = onReveal),
         ) {
             Text(
-                text = "Filtered message · tap to show",
+                text = "Filtered message В· tap to show",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1883,3 +1897,58 @@ private fun buildChatRows(
 }
 
 private fun Message.isAlbumPhoto(): Boolean = media?.kind == MediaKind.PHOTO
+
+/**
+ * Telegram's swipe-to-reply: dragging a message to the right reveals the reply
+ * arrow and arms the reply when released past a short threshold. Only the
+ * horizontal axis is consumed, so the list still scrolls vertically and taps
+ * pass through to the bubble.
+ */
+@Composable
+private fun SwipeToReply(
+    key: Long,
+    enabled: Boolean,
+    onReply: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    val threshold = with(density) { 56.dp.toPx() }
+    val maxDrag = with(density) { 88.dp.toPx() }
+    var drag by remember(key, enabled) { mutableFloatStateOf(0f) }
+    val smoothed by animateFloatAsState(drag, animationSpec = tween(120), label = "reply-swipe")
+    Box(Modifier.fillMaxWidth()) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.Reply,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary.copy(
+                alpha = (smoothed / threshold).coerceIn(0f, 1f),
+            ),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 16.dp)
+                .size(20.dp),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(smoothed.roundToInt(), 0) }
+                .pointerInput(key, enabled) {
+                    if (!enabled) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onHorizontalDrag = { change, amount ->
+                            change.consume()
+                            drag = (drag + amount).coerceIn(0f, maxDrag)
+                        },
+                        onDragEnd = {
+                            if (drag >= threshold) onReply()
+                            drag = 0f
+                        },
+                        onDragCancel = { drag = 0f },
+                    )
+                },
+        ) {
+            content()
+        }
+    }
+}
