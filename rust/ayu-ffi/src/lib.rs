@@ -259,6 +259,8 @@ pub struct FfiMessage {
     pub reactions: Vec<FfiReaction>,
     /// Poll or quiz carried by the message, when it has one.
     pub poll: Option<FfiPoll>,
+    /// Album this message belongs to; photos sharing it render as one grid.
+    pub grouped_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -586,6 +588,7 @@ impl From<Message> for FfiMessage {
             edited: value.edited,
             reactions: value.reactions.into_iter().map(Into::into).collect(),
             poll: None,
+            grouped_id: None,
         }
     }
 }
@@ -1928,6 +1931,7 @@ impl AyuCore {
             edited: false,
             reactions: Vec::new(),
             poll: None,
+            grouped_id: None,
         };
         let now = now_unix_ms();
         let mut state = self.lock();
@@ -2095,6 +2099,53 @@ impl AyuCore {
             state.store.upsert_chat(&chat.into(), now)?;
         }
         Ok(ffi)
+    }
+
+    /// Uploads 2..10 local images and sends them as one Telegram album. The
+    /// returned rows are in display order and share one `grouped_id`; the
+    /// caption, when present, is carried by the first row.
+    pub fn telegram_send_album(
+        &self,
+        chat_id: i64,
+        paths: Vec<String>,
+        caption: Option<String>,
+    ) -> AyuResult<Vec<FfiMessage>> {
+        if !(2..=10).contains(&paths.len()) {
+            return Err(AyuError::InvalidArgument(
+                "an album needs between 2 and 10 photos".into(),
+            ));
+        }
+        let files: Vec<std::path::PathBuf> = paths.iter().map(std::path::PathBuf::from).collect();
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_album(chat_id, files, caption)?
+        };
+        let rows: Vec<FfiMessage> = sent
+            .into_iter()
+            .map(|message| remote_to_ffi(message, MessageStatus::Sent))
+            .collect();
+        let now = now_unix_ms();
+        let mut state = self.lock();
+        for row in &rows {
+            state.store.insert_message(&row.clone().into())?;
+        }
+        if let Some(last) = rows.last() {
+            if let Some(chat) = state.store.chat(chat_id)? {
+                let mut chat: FfiChat = chat.into();
+                chat.last_message_preview = rows
+                    .iter()
+                    .find(|row| !row.text.is_empty())
+                    .map(|row| row.text.clone())
+                    .unwrap_or_else(|| "Photo".to_string());
+                chat.last_message_ts = last.sent_at;
+                chat.last_message_id = last.id;
+                state.store.upsert_chat(&chat.into(), now)?;
+            }
+        }
+        Ok(rows)
     }
 
     /// Uploads a local square video and sends it as a round video message.
@@ -2653,6 +2704,7 @@ fn remote_to_ffi(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) -> F
         edited: false,
         reactions: remote.reactions.into_iter().map(Into::into).collect(),
         poll: remote.poll.map(Into::into),
+        grouped_id: remote.grouped_id,
     }
 }
 
@@ -2957,6 +3009,7 @@ mod tests {
             edited: false,
             reactions: Vec::new(),
             poll: None,
+            grouped_id: None,
         };
         assert!(core.record_incoming(message.clone(), true).unwrap());
         let page = core.load_messages(1, None, 10).unwrap();

@@ -821,6 +821,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_self_profile(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_album(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_file(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_location(
@@ -1056,6 +1058,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_search_messages(`ptr`: Long,`chatId`: Long,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_self_profile(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_album(`ptr`: Long,`chatId`: Long,`paths`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_file(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,`isVideo`: Byte,`durationSecs`: Int,`width`: Int,`height`: Int,`mimeType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1455,6 +1459,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_self_profile() and 0xFFFF) != 16607) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_album() and 0xFFFF) != 23988) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_file() and 0xFFFF) != 9058) {
@@ -2298,6 +2305,13 @@ public interface AyuCoreInterface {
      * Name, username and phone of the signed-in account.
      */
     fun `telegramSelfProfile`(): FfiSelfProfile
+    
+    /**
+     * Uploads 2..10 local images and sends them as one Telegram album. The
+     * returned rows are in display order and share one `grouped_id`; the
+     * caption, when present, is carried by the first row.
+     */
+    fun `telegramSendAlbum`(`chatId`: kotlin.Long, `paths`: List<kotlin.String>, `caption`: kotlin.String?): List<FfiMessage>
     
     /**
      * Uploads any local file; `is_video` adds streaming video attributes.
@@ -3777,6 +3791,28 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * Uploads 2..10 local images and sends them as one Telegram album. The
+     * returned rows are in display order and share one `grouped_id`; the
+     * caption, when present, is carried by the first row.
+     */
+    @Throws(AyuException::class)override fun `telegramSendAlbum`(`chatId`: kotlin.Long, `paths`: List<kotlin.String>, `caption`: kotlin.String?): List<FfiMessage> {
+            return FfiConverterSequenceTypeFfiMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_send_album(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterSequenceString.lower(`paths`),
+        FfiConverterOptionalString.lower(`caption`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Uploads any local file; `is_video` adds streaming video attributes.
      */
     @Throws(AyuException::class)override fun `telegramSendFile`(`chatId`: kotlin.Long, `path`: kotlin.String, `caption`: kotlin.String, `isVideo`: kotlin.Boolean, `durationSecs`: kotlin.UInt, `width`: kotlin.UInt, `height`: kotlin.UInt, `mimeType`: kotlin.String): FfiMessage {
@@ -4871,6 +4907,11 @@ data class FfiMessage (
      * Poll or quiz carried by the message, when it has one.
      */
     var `poll`: FfiPoll?
+    , 
+    /**
+     * Album this message belongs to; photos sharing it render as one grid.
+     */
+    var `groupedId`: kotlin.Long?
     
 ){
     
@@ -4900,6 +4941,7 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeFfiReaction.read(buf),
             FfiConverterOptionalTypeFfiPoll.read(buf),
+            FfiConverterOptionalLong.read(buf),
         )
     }
 
@@ -4916,7 +4958,8 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterBoolean.allocationSize(value.`deleted`) +
             FfiConverterBoolean.allocationSize(value.`edited`) +
             FfiConverterSequenceTypeFfiReaction.allocationSize(value.`reactions`) +
-            FfiConverterOptionalTypeFfiPoll.allocationSize(value.`poll`)
+            FfiConverterOptionalTypeFfiPoll.allocationSize(value.`poll`) +
+            FfiConverterOptionalLong.allocationSize(value.`groupedId`)
     )
 
     override fun write(value: FfiMessage, buf: ByteBuffer) {
@@ -4933,6 +4976,7 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterBoolean.write(value.`edited`, buf)
             FfiConverterSequenceTypeFfiReaction.write(value.`reactions`, buf)
             FfiConverterOptionalTypeFfiPoll.write(value.`poll`, buf)
+            FfiConverterOptionalLong.write(value.`groupedId`, buf)
     }
 }
 

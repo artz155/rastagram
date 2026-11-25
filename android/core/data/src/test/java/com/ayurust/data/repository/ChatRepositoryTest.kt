@@ -227,6 +227,12 @@ class ChatRepositoryTest {
             caption: String,
         ): Message = error("not used")
 
+        override suspend fun telegramSendAlbum(
+            chatId: Long,
+            paths: List<String>,
+            caption: String,
+        ): List<Message> = error("not used")
+
         override suspend fun telegramSendFile(
             chatId: Long,
             path: String,

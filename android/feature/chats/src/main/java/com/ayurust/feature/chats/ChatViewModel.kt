@@ -176,6 +176,13 @@ class ChatViewModel(
      */
     private val serverPolls = mutableMapOf<Long, Poll>()
 
+    /**
+     * Album ids learned from the server, keyed by message id. SQLite has no
+     * `grouped_id` column, so cached rows lose album membership; the window
+     * re-joins it from rows fetched during this session.
+     */
+    private val serverGroupedIds = mutableMapOf<Long, Long>()
+
     /** Empty rows already refreshed once to discover an incoming poll. */
     private val probedBlankMessages = mutableSetOf<Long>()
 
@@ -211,6 +218,7 @@ class ChatViewModel(
             telegram.markRead(chatId)
             val fetched = telegram.fetchHistory(chatId, pageSize).getOrDefault(emptyList())
             rememberPolls(fetched)
+            rememberGroups(fetched)
             loadInitial(remoteExhausted = fetched.size < pageSize)
         }
     }
@@ -240,7 +248,7 @@ class ChatViewModel(
                 val page = repository.loadPage(chatId, null, pageSize)
                 nextBeforeId = page.messages.lastOrNull()?.id
                 initialLoaded = true
-                val messages = withCachedPolls(page.messages)
+                val messages = withServerMetadata(page.messages)
                 _state.value = ChatUiState(
                     messages = messages,
                     loading = false,
@@ -277,6 +285,13 @@ class ChatViewModel(
         }
     }
 
+    /** Keeps album ids received from Telegram so cached rows can rejoin them. */
+    private fun rememberGroups(messages: List<Message>) {
+        messages.forEach { message ->
+            message.groupedId?.let { groupedId -> serverGroupedIds[message.id] = groupedId }
+        }
+    }
+
     /** Restores poll metadata that SQLite does not persist. */
     private fun withCachedPolls(messages: List<Message>): List<Message> =
         messages.map { message ->
@@ -286,6 +301,22 @@ class ChatViewModel(
                 serverPolls[message.id]?.let { poll -> message.copy(poll = poll) } ?: message
             }
         }
+
+    /** Restores album membership that SQLite does not persist. */
+    private fun withCachedGroups(messages: List<Message>): List<Message> =
+        messages.map { message ->
+            if (message.groupedId != null) {
+                message
+            } else {
+                serverGroupedIds[message.id]
+                    ?.let { groupedId -> message.copy(groupedId = groupedId) }
+                    ?: message
+            }
+        }
+
+    /** Poll and album metadata the store cannot keep. */
+    private fun withServerMetadata(messages: List<Message>): List<Message> =
+        withCachedGroups(withCachedPolls(messages))
 
     fun retry() {
         if (_state.value.messages.isEmpty()) {
@@ -1270,9 +1301,11 @@ class ChatViewModel(
                 val before = nextBeforeId ?: break
                 val fetched = telegram.fetchHistory(chatId, pageSize, before)
                     .getOrDefault(emptyList())
+                rememberPolls(fetched)
+                rememberGroups(fetched)
                 val page = repository.loadPage(chatId, before, pageSize)
                 nextBeforeId = page.messages.lastOrNull()?.id ?: before
-                val merged = (_state.value.messages + page.messages)
+                val merged = withServerMetadata(_state.value.messages + page.messages)
                     .distinctBy { it.id }
                     .sortedByDescending { it.id }
                 _state.update {
@@ -1438,6 +1471,66 @@ class ChatViewModel(
                 }
             } finally {
                 target.delete()
+            }
+        }
+    }
+
+    /**
+     * Copies 2..10 picked photos into the chat cache on IO, sends them as one
+     * album and reloads the page. The caller supplies the resolver because the
+     * ViewModel has no `Context`; temporary copies never leave app storage and
+     * are deleted when the upload finishes.
+     */
+    fun sendAlbum(uris: List<Uri>, resolver: ContentResolver, caption: String) {
+        if (_state.value.sending) return
+        if (uris.size !in 2..10) {
+            _state.update { it.copy(sendError = "an album needs between 2 and 10 photos") }
+            return
+        }
+        val trimmedCaption = caption.trim()
+        _state.update { it.copy(sending = true, sendError = null) }
+        viewModelScope.launch {
+            val directory = File(cacheDir, "outbox").apply { mkdirs() }
+            val stamp = System.currentTimeMillis()
+            val targets = mutableListOf<File>()
+            try {
+                val copied = withContext(Dispatchers.IO) {
+                    uris.mapIndexed { index, uri ->
+                        val mime = runCatching { resolver.getType(uri) }.getOrNull()
+                            ?: "image/jpeg"
+                        val target = File(
+                            directory,
+                            "album-$stamp-$index.${extensionForMime(mime)}",
+                        )
+                        resolver.openInputStream(uri)?.use { input ->
+                            target.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        targets += target
+                        target
+                    }
+                }
+                check(copied.all { it.length() > 0L }) { "could not read the selected images" }
+                val sent = telegram.sendAlbum(
+                    chatId,
+                    copied.map { it.absolutePath },
+                    trimmedCaption,
+                ).getOrThrow()
+                rememberGroups(sent)
+                if (trimmedCaption.isNotEmpty()) {
+                    draftJob?.cancel()
+                    _state.update { it.copy(draft = "") }
+                    repository.setDraft(chatId, "")
+                }
+                loadInitial()
+                _state.update { it.copy(sending = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(sending = false, sendError = error.message ?: "album was not sent")
+                }
+            } finally {
+                targets.forEach { it.delete() }
             }
         }
     }
@@ -1741,18 +1834,28 @@ class ChatViewModel(
             try {
                 val page = repository.loadPage(chatId, null, pageSize)
                 // A live poll arrives as an empty local row; fetch the server
-                // copy once so its question and counts can be joined in.
+                // copy once so its question and counts can be joined in. New
+                // photos need the same refresh to recover their album id,
+                // which SQLite does not persist.
                 val blank = page.messages.filter { message ->
                     message.id > 0 && message.poll == null &&
                         message.text.isBlank() && message.media == null &&
                         probedBlankMessages.add(message.id)
                 }
-                if (blank.isNotEmpty()) {
-                    telegram.fetchHistory(chatId, pageSize).getOrNull()?.let(::rememberPolls)
+                val newestKnown = _state.value.messages.firstOrNull()?.id ?: 0
+                val newPhotos = page.messages.any { message ->
+                    message.id > newestKnown && message.groupedId == null &&
+                        message.media?.kind == MediaKind.PHOTO
+                }
+                if (blank.isNotEmpty() || newPhotos) {
+                    telegram.fetchHistory(chatId, pageSize).getOrNull()?.let { fetched ->
+                        rememberPolls(fetched)
+                        rememberGroups(fetched)
+                    }
                 }
                 _state.update { current ->
                     val existing = current.messages.associateBy { it.id }
-                    val merged = (withCachedPolls(page.messages) + current.messages)
+                    val merged = withServerMetadata(page.messages + current.messages)
                         .distinctBy { it.id }
                         .sortedByDescending { it.id }
                         .take(maxInMemory)
@@ -1791,11 +1894,12 @@ class ChatViewModel(
                 val fetched = telegram.fetchHistory(chatId, pageSize, before)
                     .getOrDefault(emptyList())
                 rememberPolls(fetched)
+                rememberGroups(fetched)
                 val remoteEmpty = fetched.isEmpty()
                 val page = repository.loadPage(chatId, before, pageSize)
                 nextBeforeId = page.messages.lastOrNull()?.id ?: before
                 _state.update { current ->
-                    val merged = (current.messages + withCachedPolls(page.messages))
+                    val merged = (current.messages + withServerMetadata(page.messages))
                         .distinctBy { it.id }
                         .sortedByDescending { it.id }
                     current.copy(

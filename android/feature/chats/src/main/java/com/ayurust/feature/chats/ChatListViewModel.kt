@@ -171,8 +171,13 @@ class ChatListViewModel(
     }
 
     fun toggleMute(chat: Chat) {
+        val target = !chat.muted
+        repository.setMutedLocally(chat.id, target)
         viewModelScope.launch {
-            telegram.setMuted(chat.id, !chat.muted)
+            val result = telegram.setMuted(chat.id, target)
+            if (result.isFailure) {
+                repository.setMutedLocally(chat.id, chat.muted)
+            }
             repository.refresh()
         }
     }

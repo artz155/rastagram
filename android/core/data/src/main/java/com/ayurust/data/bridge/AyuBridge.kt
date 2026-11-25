@@ -154,6 +154,12 @@ interface AyuBridge {
         maxWidth: Int = 800,
     ): Long
     suspend fun telegramSendPhoto(chatId: Long, path: String, caption: String = ""): Message
+    /** Uploads 2..10 images and sends them as one album; returns the stored rows. */
+    suspend fun telegramSendAlbum(
+        chatId: Long,
+        paths: List<String>,
+        caption: String = "",
+    ): List<Message>
     suspend fun telegramSendFile(
         chatId: Long,
         path: String,

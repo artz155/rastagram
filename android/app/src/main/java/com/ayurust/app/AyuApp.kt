@@ -346,6 +346,7 @@ fun AyuApp(
                     onTogglePin = chatListViewModel::togglePin,
                     onMarkRead = chatListViewModel::markRead,
                     onDeleteChat = chatListViewModel::deleteChat,
+                    swipeActionsEnabled = container.appearance.chatSwipeActions,
                     onStartChat = chatListViewModel::startChat,
                     onOpenGroupCreate = { showGroupCreate = true },
                     onOpenChannelCreate = { showChannelCreate = true },
@@ -666,6 +667,9 @@ private fun ConversationRoute(
             onRecordVideoNote = { showRecorder = true },
             onSendPhoto = { uri ->
                 viewModel.sendPhoto(uri, container.appContext.contentResolver)
+            },
+            onSendAlbum = { uris, caption ->
+                viewModel.sendAlbum(uris, container.appContext.contentResolver, caption)
             },
             onVideoPicked = { uri ->
                 viewModel.sendFile(uri, container.appContext.contentResolver, isVideo = true)

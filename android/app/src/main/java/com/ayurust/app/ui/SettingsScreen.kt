@@ -335,6 +335,15 @@ fun SettingsScreen(
                     onClick = { textSizeOpen = true },
                 )
             }
+            item(key = "chat-swipe") {
+                SettingSwitch(
+                    title = "Swipe actions on chats",
+                    description = "Swipe right to pin and left to mute. Turn off to swipe " +
+                        "between folders again.",
+                    checked = container.appearance.chatSwipeActions,
+                    onCheckedChange = { container.appearance.updateChatSwipeActions(it) },
+                )
+            }
             item(key = "media-cache") {
                 SettingAction(
                     title = "${strings.mediaCache} · ${formatByteSize(mediaBytes)}",

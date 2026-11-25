@@ -13,6 +13,8 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.ayurust.data.model.Chat
@@ -183,10 +185,30 @@ class UpdateService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // Mutable because the system attaches the typed RemoteInput result to
+        // this broadcast on API 31+. The receiver itself stays unexported.
+        val reply = PendingIntent.getBroadcast(
+            this,
+            chat.id.hashCode(),
+            Intent(this, NotificationReplyReceiver::class.java)
+                .putExtra(EXTRA_CHAT_ID, chat.id),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        val remoteInput = RemoteInput.Builder(NotificationReplyReceiver.REPLY_KEY)
+            .setLabel("Reply")
+            .build()
+        val replyAction = NotificationCompat.Action.Builder(
+            R.drawable.ic_notification,
+            "Reply",
+            reply,
+        )
+            .addRemoteInput(remoteInput)
+            .setAllowGeneratedReplies(true)
+            .build()
         val preview = chat.lastMessagePreview.trim()
         val showPreview = notifications.previewText && preview.isNotEmpty()
         val text = if (showPreview) preview else "New message"
-        val builder = Notification.Builder(this, CHANNEL_MESSAGES)
+        val builder = NotificationCompat.Builder(this, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(chat.displayTitle)
             .setContentText(text)
@@ -195,8 +217,9 @@ class UpdateService : Service() {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(GROUP_MESSAGES)
+            .addAction(replyAction)
         if (showPreview) {
-            builder.setStyle(Notification.BigTextStyle().bigText(preview))
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(preview))
         }
         manager.notify(chat.id.hashCode(), builder.build())
     }
@@ -262,7 +285,7 @@ class UpdateService : Service() {
 
     companion object {
         private const val CHANNEL_SERVICE = "connection"
-        private const val CHANNEL_MESSAGES = "messages"
+        internal const val CHANNEL_MESSAGES = "messages"
         private const val GROUP_MESSAGES = "messages"
         private const val SERVICE_NOTIFICATION_ID = 1
         private const val POLL_MILLIS = 10_000L

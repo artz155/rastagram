@@ -177,6 +177,17 @@ class ChatRepository(
         }
     }
 
+    /** Flips the mute flag immediately so a second swipe sees the new state. */
+    fun setMutedLocally(chatId: Long, muted: Boolean) {
+        _state.update { state ->
+            state.copy(
+                chats = state.chats.map { chat ->
+                    if (chat.id == chatId) chat.copy(muted = muted) else chat
+                },
+            )
+        }
+    }
+
     suspend fun delete(chatId: Long): Boolean {
         val bridge = provider.bridge ?: return false
         return try {

@@ -89,6 +89,11 @@ data class Message(
     val reactions: List<Reaction> = emptyList(),
     /** Poll or quiz carried by the message, when it has one. */
     val poll: Poll? = null,
+    /**
+     * Telegram album id. Consecutive photo messages sharing it are rendered as
+     * one grid; `null` means the photo is standalone.
+     */
+    val groupedId: Long? = null,
 )
 
 /** A message kept locally after being deleted on the server (anti-recall). */

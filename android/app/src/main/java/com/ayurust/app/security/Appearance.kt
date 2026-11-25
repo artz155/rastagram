@@ -21,6 +21,15 @@ class Appearance(context: Context) {
     var textScale: Float by mutableStateOf(readTextScale())
         private set
 
+    /** Quick pin/mute swipes on chat rows. Off restores swiping between folders. */
+    var chatSwipeActions: Boolean by mutableStateOf(prefs.getBoolean(KEY_CHAT_SWIPE, true))
+        private set
+
+    fun updateChatSwipeActions(enabled: Boolean) {
+        chatSwipeActions = enabled
+        prefs.edit().putBoolean(KEY_CHAT_SWIPE, enabled).apply()
+    }
+
     fun cycle() {
         mode = when (mode) {
             Mode.SYSTEM -> Mode.LIGHT
@@ -55,6 +64,7 @@ class Appearance(context: Context) {
     private companion object {
         const val KEY_MODE = "theme_mode"
         const val KEY_TEXT_SCALE = "text_scale"
+        const val KEY_CHAT_SWIPE = "chat_swipe_actions"
         const val DEFAULT_TEXT_SCALE = 1f
         const val MIN_TEXT_SCALE = 0.8f
         const val MAX_TEXT_SCALE = 1.4f

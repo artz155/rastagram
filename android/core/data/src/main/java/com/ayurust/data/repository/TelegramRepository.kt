@@ -304,6 +304,18 @@ class TelegramRepository(
             it.telegramSendPhoto(chatId, path, caption)
         }
 
+    /**
+     * Uploads 2..10 photos and sends them as one Telegram album. The rows are
+     * returned in display order and share one grouped id.
+     */
+    suspend fun sendAlbum(
+        chatId: Long,
+        paths: List<String>,
+        caption: String = "",
+    ): Result<List<Message>> = callResult {
+        it.telegramSendAlbum(chatId, paths, caption)
+    }
+
     suspend fun sendFile(
         chatId: Long,
         path: String,

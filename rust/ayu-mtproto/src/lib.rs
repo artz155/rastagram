@@ -125,6 +125,9 @@ pub struct RemoteMessage {
     pub media: Option<MediaRef>,
     pub reactions: Vec<Reaction>,
     pub poll: Option<RemotePoll>,
+    /// Album this message belongs to. Telegram assigns one id to every photo
+    /// sent in a single `messages.sendMultiMedia` request.
+    pub grouped_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -563,6 +566,7 @@ impl TelegramSession {
                         media: None,
                         reactions: Vec::new(),
                         poll: None,
+                        grouped_id: message.grouped_id,
                     },
                 );
             }
@@ -761,6 +765,7 @@ impl TelegramSession {
                     media: media.as_ref().and_then(media_metadata),
                     reactions: remote_reactions(message),
                     poll: media.as_ref().and_then(media_poll),
+                    grouped_id: message.grouped_id(),
                 }
             });
             result.push(RemoteDialog {
@@ -816,6 +821,7 @@ impl TelegramSession {
                 media: media.as_ref().and_then(media_metadata),
                 reactions: remote_reactions(&message),
                 poll: media.as_ref().and_then(media_poll),
+                grouped_id: message.grouped_id(),
             });
         }
         Ok(result)
@@ -852,6 +858,7 @@ impl TelegramSession {
             media: None,
             reactions: Vec::new(),
             poll: None,
+            grouped_id: None,
         })
     }
 
@@ -998,6 +1005,89 @@ impl TelegramSession {
             .block_on(self.client.send_message(peer, input.photo(uploaded)))
             .map_err(|error| MtError::Network(error.to_string()))?;
         remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
+    }
+
+    /// Uploads 2..10 local images and sends them as one album.
+    ///
+    /// The caption, when non-empty, is attached to the first photo. The raw
+    /// `messages.sendMultiMedia` call is used instead of a helper because the
+    /// app needs the server rows (with their shared `grouped_id`) back.
+    pub fn send_album(
+        &mut self,
+        chat_id: i64,
+        paths: Vec<PathBuf>,
+        caption: Option<String>,
+    ) -> Result<Vec<RemoteMessage>, MtError> {
+        use grammers_client::tl;
+
+        validate_album(&paths)?;
+        let peer = self.peer_ref(chat_id)?;
+        let caption = caption.unwrap_or_default();
+        let caption = caption.trim();
+
+        let mut uploaded = Vec::with_capacity(paths.len());
+        for path in &paths {
+            uploaded.push(self.upload(path)?);
+        }
+
+        let mut multi_media = Vec::with_capacity(uploaded.len());
+        for (index, file) in uploaded.into_iter().enumerate() {
+            let media = tl::enums::InputMedia::UploadedPhoto(tl::types::InputMediaUploadedPhoto {
+                spoiler: false,
+                live_photo: false,
+                file: file.raw,
+                stickers: None,
+                ttl_seconds: None,
+                video: None,
+            });
+            multi_media.push(tl::enums::InputSingleMedia::Media(
+                tl::types::InputSingleMedia {
+                    media,
+                    random_id: rand::random(),
+                    // Telegram shows the caption under the album; the server
+                    // accepts it on any item and clients render it once.
+                    message: if index == 0 {
+                        caption.to_string()
+                    } else {
+                        String::new()
+                    },
+                    entities: None,
+                },
+            ));
+        }
+
+        let updates = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::SendMultiMedia {
+                        silent: false,
+                        background: false,
+                        clear_draft: false,
+                        peer: peer.into(),
+                        reply_to: None,
+                        schedule_date: None,
+                        multi_media,
+                        send_as: None,
+                        noforwards: false,
+                        update_stickersets_order: false,
+                        invert_media: false,
+                        quick_reply_shortcut: None,
+                        effect: None,
+                        allow_paid_floodskip: false,
+                        allow_paid_stars: None,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+
+        let mut result = album_messages(&updates, chat_id);
+        if result.is_empty() {
+            return Err(MtError::Session(
+                "album messages were not returned by Telegram".into(),
+            ));
+        }
+        result.sort_by_key(|message| message.id);
+        Ok(result)
     }
 
     /// Uploads a local square video as a round video message ("video note").
@@ -2387,6 +2477,45 @@ fn updates_payload(
     }
 }
 
+/// Validates album inputs before any upload starts, so a rejected request
+/// costs no bandwidth.
+fn validate_album(paths: &[PathBuf]) -> Result<(), MtError> {
+    if !(2..=10).contains(&paths.len()) {
+        return Err(MtError::Config(
+            "an album needs between 2 and 10 photos".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Maps the message updates returned by `messages.sendMultiMedia`.
+///
+/// Private chats and small groups answer with `updateNewMessage`; channels and
+/// megagroups use `updateNewChannelMessage`. Both carry the full message, so no
+/// follow-up `getMessages` round trip is needed.
+fn album_messages(
+    updates: &grammers_client::tl::enums::Updates,
+    chat_id: i64,
+) -> Vec<RemoteMessage> {
+    use grammers_client::tl;
+    let Some((updates, _)) = updates_payload(updates) else {
+        return Vec::new();
+    };
+    updates
+        .iter()
+        .filter_map(|update| match update {
+            tl::enums::Update::NewMessage(update) => Some(&update.message),
+            tl::enums::Update::NewChannelMessage(update) => Some(&update.message),
+            _ => None,
+        })
+        .filter(|message| match message {
+            tl::enums::Message::Message(message) => raw_peer_id(&message.peer_id) == Some(chat_id),
+            _ => false,
+        })
+        .filter_map(|message| raw_remote_message(message, chat_id))
+        .collect()
+}
+
 /// Telegram id of the small group referenced by a creation update.
 fn created_group_id(update: &grammers_client::tl::enums::Update) -> Option<i64> {
     use grammers_client::tl::enums::{Message, Peer, Update};
@@ -2837,6 +2966,7 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
         media: media.as_ref().and_then(media_metadata),
         reactions: remote_reactions(message),
         poll: media.as_ref().and_then(media_poll),
+        grouped_id: message.grouped_id(),
     })
 }
 
@@ -2889,6 +3019,7 @@ fn raw_remote_message(
         media: media.as_ref().and_then(media_metadata),
         reactions: raw_reactions(raw),
         poll: media.as_ref().and_then(media_poll),
+        grouped_id: raw.grouped_id,
     })
 }
 
@@ -3051,6 +3182,19 @@ mod tests {
         assert!(input_poll_media("q", &options(&["a", " "]), false, false, None).is_err());
         assert!(input_poll_media("q", &options(&["a", "b"]), true, true, None).is_err());
         assert!(input_poll_media("q", &options(&["a", "b"]), false, true, Some(2)).is_err());
+    }
+
+    #[test]
+    fn album_validation_accepts_two_to_ten_files() {
+        let paths = |count: usize| -> Vec<PathBuf> {
+            (0..count)
+                .map(|index| PathBuf::from(format!("photo-{index}.jpg")))
+                .collect()
+        };
+        assert!(validate_album(&paths(2)).is_ok());
+        assert!(validate_album(&paths(10)).is_ok());
+        assert!(validate_album(&paths(1)).is_err());
+        assert!(validate_album(&paths(11)).is_err());
     }
 
     fn tl_text(value: &str) -> grammers_client::tl::enums::TextWithEntities {

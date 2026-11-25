@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -239,6 +240,258 @@ internal fun MessageBubble(
             outgoing = outgoing,
             onReaction = onReaction,
         )
+    }
+}
+
+/** Grid width shared by every album layout; matches a single-photo bubble. */
+private val AlbumWidth = 264.dp
+private val AlbumGap = 2.dp
+private val AlbumTileShape = RoundedCornerShape(2.dp)
+
+/** Grid cells rendered before the "+N" overlay takes over. */
+private const val AlbumVisibleTiles = 4
+
+/**
+ * One album bubble: photos Telegram delivered in a single `messages.sendMultiMedia`
+ * request, rendered as a compact grid instead of one bubble per photo.
+ *
+ * [messages] may arrive in any order; the grid sorts them by message id so the
+ * first uploaded photo stays first. The caption of any member (Telegram stores
+ * it on the first item) is shown under the grid, while time, ticks and reactions
+ * come from the newest item, which is the row the server updates.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun AlbumBubble(
+    messages: List<Message>,
+    repliedTo: Message?,
+    thumbnails: Map<Long, String>,
+    onTap: (Message) -> Unit,
+    onLongPress: (Message) -> Unit,
+    onReaction: (Message, String) -> Unit = { _, _ -> },
+    selected: Boolean = false,
+    joinsPrevious: Boolean = false,
+    joinsNext: Boolean = false,
+    translatedText: String? = null,
+    highlighted: Boolean = false,
+) {
+    val ordered = remember(messages) { messages.sortedBy { it.id } }
+    if (ordered.isEmpty()) return
+
+    val newest = ordered.last()
+    val caption = ordered.firstOrNull { it.text.isNotBlank() }
+    val outgoing = newest.outgoing
+    val colors = MaterialTheme.colorScheme
+    val colorsForBubble = messageBubbleColors(outgoing)
+    val topEdge = if (joinsPrevious) 8.dp else 18.dp
+    val bottomEdge = if (joinsNext) 8.dp else 5.dp
+    val shape = RoundedCornerShape(
+        topStart = if (outgoing) 18.dp else topEdge,
+        topEnd = if (outgoing) topEdge else 18.dp,
+        bottomStart = if (outgoing) 18.dp else bottomEdge,
+        bottomEnd = if (outgoing) bottomEdge else 18.dp,
+    )
+    val selectionBorder = when {
+        selected -> BorderStroke(2.dp, colors.primary)
+        highlighted -> BorderStroke(2.dp, colors.primary.copy(alpha = 0.55f))
+        else -> null
+    }
+    Column(optimisticEntrance(newest)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = if (joinsPrevious) 2.dp else 6.dp),
+            horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
+        ) {
+            Surface(
+                shape = shape,
+                color = if (selected) lerp(colorsForBubble.fill, colors.primary, 0.10f) else colorsForBubble.fill,
+                contentColor = colorsForBubble.content,
+                border = selectionBorder,
+                modifier = Modifier
+                    .layout { measurable, constraints ->
+                        val maxWidth = if (constraints.hasBoundedWidth) {
+                            (constraints.maxWidth * 0.86f).toInt().coerceAtLeast(constraints.minWidth)
+                        } else {
+                            constraints.maxWidth
+                        }
+                        val bubble = measurable.measure(constraints.copy(maxWidth = maxWidth))
+                        layout(bubble.width, bubble.height) { bubble.placeRelative(0, 0) }
+                    }
+                    .widthIn(max = 340.dp)
+                    .clip(shape)
+                    .combinedClickable(
+                        onClick = { onTap(newest) },
+                        onLongClick = { onLongPress(newest) },
+                    ),
+            ) {
+                Column {
+                    val replyToId = ordered.firstNotNullOfOrNull { it.replyTo }
+                    if (replyToId != null) {
+                        ReplyPreview(
+                            repliedTo = repliedTo,
+                            replyToId = replyToId,
+                            modifier = Modifier.padding(start = 10.dp, top = 6.dp, end = 10.dp),
+                        )
+                    }
+                    AlbumGrid(ordered, thumbnails, onTap, onLongPress)
+                    if (caption != null) {
+                        TextContent(caption, metaMessage = newest)
+                    } else {
+                        MetaRow(
+                            message = newest,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(end = 10.dp, top = 3.dp, bottom = 5.dp),
+                        )
+                    }
+                    translatedText?.takeIf { it.isNotBlank() }?.let { text ->
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            thickness = 0.5.dp,
+                            color = colorsForBubble.meta.copy(alpha = 0.4f),
+                        )
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                            ),
+                            color = colorsForBubble.meta,
+                            modifier = Modifier.padding(
+                                start = 12.dp,
+                                end = 10.dp,
+                                bottom = 6.dp,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        ReactionRow(
+            message = newest,
+            outgoing = outgoing,
+            onReaction = onReaction,
+        )
+    }
+}
+
+/**
+ * Telegram album layouts: two halves for a pair, one large plus two small for
+ * three, and a 2x2 grid for four or more. Extra photos collapse into a "+N"
+ * overlay on the last visible tile.
+ */
+@Composable
+private fun AlbumGrid(
+    photos: List<Message>,
+    thumbnails: Map<Long, String>,
+    onTap: (Message) -> Unit,
+    onLongPress: (Message) -> Unit,
+) {
+    val extra = (photos.size - AlbumVisibleTiles).coerceAtLeast(0)
+    Box(Modifier.padding(3.dp).clip(RoundedCornerShape(12.dp))) {
+        when (photos.size) {
+            2 -> {
+                val cell = (AlbumWidth - AlbumGap) * 0.5f
+                Row(horizontalArrangement = Arrangement.spacedBy(AlbumGap)) {
+                    AlbumTile(photos[0], thumbnails, Modifier.size(cell), onTap, onLongPress)
+                    AlbumTile(photos[1], thumbnails, Modifier.size(cell), onTap, onLongPress)
+                }
+            }
+            3 -> {
+                val large = (AlbumWidth - AlbumGap) * (2f / 3f)
+                val height = 174.dp
+                Row(
+                    modifier = Modifier.width(AlbumWidth).height(height),
+                    horizontalArrangement = Arrangement.spacedBy(AlbumGap),
+                ) {
+                    AlbumTile(
+                        photos[0],
+                        thumbnails,
+                        Modifier.width(large).fillMaxHeight(),
+                        onTap,
+                        onLongPress,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(AlbumGap),
+                    ) {
+                        AlbumTile(
+                            photos[1],
+                            thumbnails,
+                            Modifier.weight(1f).fillMaxWidth(),
+                            onTap,
+                            onLongPress,
+                        )
+                        AlbumTile(
+                            photos[2],
+                            thumbnails,
+                            Modifier.weight(1f).fillMaxWidth(),
+                            onTap,
+                            onLongPress,
+                        )
+                    }
+                }
+            }
+            else -> {
+                val cell = (AlbumWidth - AlbumGap) * 0.5f
+                Column(verticalArrangement = Arrangement.spacedBy(AlbumGap)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(AlbumGap)) {
+                        AlbumTile(photos[0], thumbnails, Modifier.size(cell), onTap, onLongPress)
+                        AlbumTile(photos[1], thumbnails, Modifier.size(cell), onTap, onLongPress)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(AlbumGap)) {
+                        AlbumTile(photos[2], thumbnails, Modifier.size(cell), onTap, onLongPress)
+                        AlbumTile(
+                            photos[3],
+                            thumbnails,
+                            Modifier.size(cell),
+                            onTap,
+                            onLongPress,
+                            extraCount = extra,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun AlbumTile(
+    message: Message,
+    thumbnails: Map<Long, String>,
+    modifier: Modifier,
+    onTap: (Message) -> Unit,
+    onLongPress: (Message) -> Unit,
+    extraCount: Int = 0,
+) {
+    val media = message.media ?: return
+    Box(
+        modifier
+            .clip(AlbumTileShape)
+            .combinedClickable(
+                onClick = { onTap(message) },
+                onLongClick = { onLongPress(message) },
+            ),
+    ) {
+        MediaThumbnail(
+            media = media,
+            path = thumbnails[message.id],
+            modifier = Modifier.matchParentSize(),
+        )
+        if (extraCount > 0) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = 0.46f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+$extraCount",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+        }
     }
 }
 
@@ -476,11 +729,15 @@ private fun PollContent(
 }
 
 @Composable
-private fun TextContent(message: Message, modifier: Modifier = Modifier) {
+private fun TextContent(
+    message: Message,
+    modifier: Modifier = Modifier,
+    metaMessage: Message = message,
+) {
     val padding = Modifier.padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 6.dp)
     val metaColor = messageBubbleColors(message.outgoing).meta
     if (message.text.isEmpty()) {
-        MetaRow(message, modifier.then(padding))
+        MetaRow(metaMessage, modifier.then(padding))
         return
     }
     val uriHandler = LocalUriHandler.current
@@ -507,7 +764,7 @@ private fun TextContent(message: Message, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
                 color = if (message.deleted) metaColor else LocalContentColor.current,
             )
-            MetaRow(message)
+            MetaRow(metaMessage)
         },
     ) { measurables, constraints ->
         // A short message and its meta share a baseline; long messages keep the full text width.

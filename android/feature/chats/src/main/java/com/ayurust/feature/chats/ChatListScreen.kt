@@ -61,6 +61,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -135,6 +136,7 @@ fun ChatListScreen(
     onTogglePin: (Chat) -> Unit = {},
     onMarkRead: (Chat) -> Unit = {},
     onDeleteChat: (Chat) -> Unit = {},
+    swipeActionsEnabled: Boolean = true,
     onStartChat: (String) -> Unit = {},
     onOpenGroupCreate: () -> Unit = {},
     onOpenChannelCreate: () -> Unit = {},
@@ -281,6 +283,7 @@ fun ChatListScreen(
                     onNeedAvatar = onNeedAvatar,
                     onChatClick = onChatClick,
                     onChatLongClick = { chat -> actionChat = chat },
+                    swipeActionsEnabled = swipeActionsEnabled,
                     onLoadMore = onLoadMore,
                     startupPhase = startupPhase,
                     bridgeStatus = bridgeStatus,
@@ -443,6 +446,7 @@ private fun ChatPage(
     onNeedAvatar: (Long) -> Unit,
     onChatClick: (Chat) -> Unit,
     onChatLongClick: (Chat) -> Unit,
+    swipeActionsEnabled: Boolean = true,
     onLoadMore: () -> Unit,
     startupPhase: StartupPhase,
     bridgeStatus: BridgeStatus,
@@ -517,6 +521,7 @@ private fun ChatPage(
                             onLongClick = { onChatLongClick(chat) },
                             onSwipePin = { onTogglePin(chat) },
                             onSwipeMute = { onToggleMute(chat) },
+                            swipeEnabled = swipeActionsEnabled,
                             modifier = chatItemMotion(motionEnabled),
                         )
                     }
@@ -542,6 +547,7 @@ private fun ChatPage(
                         onLongClick = { onChatLongClick(chat) },
                         onSwipePin = { onTogglePin(chat) },
                         onSwipeMute = { onToggleMute(chat) },
+                            swipeEnabled = swipeActionsEnabled,
                         modifier = chatItemMotion(motionEnabled),
                     )
                 }
@@ -784,6 +790,7 @@ private fun ChatListItem(
     onLongClick: () -> Unit = {},
     onSwipePin: () -> Unit = {},
     onSwipeMute: () -> Unit = {},
+    swipeEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(chat.id, avatarPath) {
@@ -797,6 +804,7 @@ private fun ChatListItem(
             onLongClick = onLongClick,
             onSwipePin = onSwipePin,
             onSwipeMute = onSwipeMute,
+            swipeEnabled = swipeEnabled,
         )
         HorizontalDivider(
             modifier = Modifier.padding(start = 78.dp),
@@ -822,38 +830,50 @@ private fun ChatRow(
     onLongClick: () -> Unit = {},
     onSwipePin: () -> Unit = {},
     onSwipeMute: () -> Unit = {},
+    swipeEnabled: Boolean = true,
 ) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        positionalThreshold = { totalDistance -> totalDistance * SwipeActionThreshold },
-        confirmValueChange = { target ->
-            when (target) {
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    onSwipePin()
-                    false
-                }
-                SwipeToDismissBoxValue.EndToStart -> {
-                    onSwipeMute()
-                    false
-                }
-                SwipeToDismissBoxValue.Settled -> true
-            }
-        },
-    )
-    SwipeToDismissBox(
-        state = dismissState,
-        backgroundContent = {
-            ChatSwipeBackground(chat = chat, direction = dismissState.dismissDirection)
-        },
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = true,
-        gesturesEnabled = true,
-    ) {
+    if (!swipeEnabled) {
         ChatRowContent(
             chat = chat,
             avatarPath = avatarPath,
             onClick = onClick,
             onLongClick = onLongClick,
         )
+        return
+    }
+    key(chat.id, chat.muted) {
+        val dismissState = rememberSwipeToDismissBoxState(
+            positionalThreshold = { totalDistance -> totalDistance * SwipeActionThreshold },
+            confirmValueChange = { target ->
+                when (target) {
+                    SwipeToDismissBoxValue.StartToEnd -> {
+                        onSwipePin()
+                        false
+                    }
+                    SwipeToDismissBoxValue.EndToStart -> {
+                        onSwipeMute()
+                        false
+                    }
+                    SwipeToDismissBoxValue.Settled -> true
+                }
+            },
+        )
+        SwipeToDismissBox(
+            state = dismissState,
+            backgroundContent = {
+                ChatSwipeBackground(chat = chat, direction = dismissState.dismissDirection)
+            },
+            enableDismissFromStartToEnd = true,
+            enableDismissFromEndToStart = true,
+            gesturesEnabled = true,
+        ) {
+            ChatRowContent(
+                chat = chat,
+                avatarPath = avatarPath,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+        }
     }
 }
 

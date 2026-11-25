@@ -608,6 +608,15 @@ class NativeAyuBridge private constructor(
         core.telegramSendPhoto(chatId, path, caption).toDomain()
     }
 
+    override suspend fun telegramSendAlbum(
+        chatId: Long,
+        paths: List<String>,
+        caption: String,
+    ): List<Message> = call {
+        core.telegramSendAlbum(chatId, paths, caption.ifBlank { null })
+            .map(FfiMessage::toDomain)
+    }
+
     override suspend fun telegramSendFile(
         chatId: Long,
         path: String,
@@ -835,6 +844,7 @@ private fun FfiMessage.toDomain(): Message = Message(
         )
     },
     poll = poll?.toDomain(),
+    groupedId = groupedId,
 )
 
 private fun Message.toFfi(): FfiMessage = FfiMessage(
@@ -882,6 +892,7 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
         )
     },
     poll = poll?.toFfi(),
+    groupedId = groupedId,
 )
 
 private fun FfiPoll.toDomain(): Poll = Poll(

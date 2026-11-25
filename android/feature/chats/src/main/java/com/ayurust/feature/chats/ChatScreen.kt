@@ -108,6 +108,7 @@ import com.ayurust.data.model.Chat
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.Message
 import com.ayurust.feature.chats.media.MediaViewer
+import com.ayurust.feature.chats.media.AlbumBubble
 import com.ayurust.feature.chats.media.MessageBubble
 import com.ayurust.ui.animation.AyuMotion
 import com.ayurust.ui.animation.LocalAyuMotionEnabled
@@ -140,6 +141,7 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     onRecordVideoNote: () -> Unit = {},
     onSendPhoto: (Uri) -> Unit = {},
+    onSendAlbum: (List<Uri>, String) -> Unit = { _, _ -> },
     onStartVoice: () -> Unit = {},
     onCancelVoice: () -> Unit = {},
     onSendVoice: () -> Unit = {},
@@ -187,9 +189,12 @@ fun ChatScreen(
     active: Boolean = true,
 ) {
     val listState = rememberLazyListState()
+    val rows = remember(state.messages, state.filterRegexes, state.revealedFiltered) {
+        buildChatRows(state.messages) { state.isFiltered(it) }
+    }
     LaunchedEffect(state.jumpRequest) {
         val id = state.highlightedId ?: return@LaunchedEffect
-        val index = state.messages.indexOfFirst { it.id == id }
+        val index = rows.indexOfFirst { row -> row.messages.any { it.id == id } }
         if (index >= 0) {
             listState.animateScrollToItem(index)
         }
@@ -251,12 +256,12 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(listState, state.messages.size, state.remoteExhausted, active) {
-        if (!active || state.remoteExhausted || state.messages.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(listState, rows.size, state.remoteExhausted, active) {
+        if (!active || state.remoteExhausted || rows.isEmpty()) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .distinctUntilChanged()
             .collect { lastVisible ->
-                if (lastVisible >= state.messages.lastIndex - 8) onLoadOlder()
+                if (lastVisible >= rows.size - 8) onLoadOlder()
             }
     }
 
@@ -509,17 +514,23 @@ fun ChatScreen(
                             ),
                         ) {
                             itemsIndexed(
-                                items = state.messages,
-                                key = { _, message -> message.id },
-                                contentType = { _, message ->
-                                    if (message.outgoing) "out" else "in"
+                                items = rows,
+                                key = { _, row -> row.key },
+                                contentType = { _, row ->
+                                    when {
+                                        row is AlbumMessageRow -> "album"
+                                        row.newest.outgoing -> "out"
+                                        else -> "in"
+                                    }
                                 },
-                            ) { index, message ->
-                                val older = state.messages.getOrNull(index + 1)
-                                val newer = state.messages.getOrNull(index - 1)
-                                val day = dayKey(message.sentAt, zone)
+                            ) { index, row ->
+                                val older = rows.getOrNull(index + 1)?.newest
+                                val newer = rows.getOrNull(index - 1)?.oldest
+                                val day = dayKey(row.oldest.sentAt, zone)
                                 val showSeparator = older == null || dayKey(older.sentAt, zone) != day
-                                val filtered = state.isFiltered(message)
+                                // A separator also breaks bubble grouping, so the
+                                // "previous" neighbour only exists inside a day.
+                                val previous = if (showSeparator) null else older
                                 val itemMotion = if (motionEnabled) {
                                     Modifier.animateItem(
                                         fadeInSpec = AyuMotion.itemFadeIn,
@@ -528,6 +539,23 @@ fun ChatScreen(
                                     )
                                 } else {
                                     Modifier
+                                }
+                                val openMedia: (Message) -> Unit = { message ->
+                                    if (state.selectedIds.isNotEmpty()) {
+                                        onToggleSelected(message)
+                                    } else {
+                                        when (message.media?.kind) {
+                                            MediaKind.STICKER, null -> Unit
+                                            else -> onDownload(message)
+                                        }
+                                    }
+                                }
+                                val longPress: (Message) -> Unit = { message ->
+                                    if (state.selectedIds.isNotEmpty()) {
+                                        onToggleSelected(message)
+                                    } else {
+                                        actionTarget = message
+                                    }
                                 }
                                 Column(Modifier.fillMaxWidth().then(itemMotion)) {
                                     AnimatedVisibility(
@@ -540,48 +568,65 @@ fun ChatScreen(
                                         exit = ExitTransition.None,
                                         label = "Day separator",
                                     ) {
-                                        DaySeparator(formatDaySeparator(message.sentAt))
+                                        DaySeparator(formatDaySeparator(row.oldest.sentAt))
                                     }
-                                    if (filtered) {
-                                        FilteredMessageRow(
-                                            message = message,
-                                            onReveal = { onRevealFiltered(message) },
-                                        )
-                                    } else {
-                                        MessageBubble(
-                                            message = message,
-                                            repliedTo = message.replyTo?.let { id ->
-                                                state.messages.firstOrNull { it.id == id }
-                                            },
-                                            thumbnailPath = state.thumbnails[message.id],
-                                            onTap = {
-                                                if (state.selectedIds.isNotEmpty()) {
-                                                    onToggleSelected(message)
-                                                } else {
-                                                    when (message.media?.kind) {
-                                                        MediaKind.STICKER, null -> Unit
-                                                        else -> onDownload(message)
-                                                    }
-                                                }
-                                            },
-                                            onLongPress = {
-                                                if (state.selectedIds.isNotEmpty()) {
-                                                    onToggleSelected(message)
-                                                } else {
-                                                    actionTarget = message
-                                                }
-                                            },
-                                            selected = message.id in state.selectedIds,
+                                    when (row) {
+                                        is SingleMessageRow -> {
+                                            val message = row.message
+                                            if (state.isFiltered(message)) {
+                                                FilteredMessageRow(
+                                                    message = message,
+                                                    onReveal = { onRevealFiltered(message) },
+                                                )
+                                            } else {
+                                                MessageBubble(
+                                                    message = message,
+                                                    repliedTo = message.replyTo?.let { id ->
+                                                        state.messages.firstOrNull { it.id == id }
+                                                    },
+                                                    thumbnailPath = state.thumbnails[message.id],
+                                                    onTap = { openMedia(message) },
+                                                    onLongPress = { longPress(message) },
+                                                    selected = message.id in state.selectedIds,
+                                                    onReaction = onReaction,
+                                                    onVote = onVotePoll,
+                                                    voicePlayback = state.voicePlayback,
+                                                    onVoiceToggle = onToggleVoice,
+                                                    joinsPrevious = previous != null &&
+                                                        !state.isFiltered(previous) &&
+                                                        message.canGroupWith(previous),
+                                                    joinsNext = newer != null &&
+                                                        dayKey(newer.sentAt, zone) == day &&
+                                                        !state.isFiltered(newer) &&
+                                                        message.canGroupWith(newer),
+                                                    translatedText = state.translations[message.id],
+                                                    highlighted = state.highlightedId == message.id,
+                                                )
+                                            }
+                                        }
+                                        is AlbumMessageRow -> AlbumBubble(
+                                            messages = row.photos,
+                                            repliedTo = row.photos.firstNotNullOfOrNull { photo ->
+                                                photo.replyTo
+                                            }?.let { id -> state.messages.firstOrNull { it.id == id } },
+                                            thumbnails = state.thumbnails,
+                                            onTap = openMedia,
+                                            onLongPress = longPress,
                                             onReaction = onReaction,
-                                            onVote = onVotePoll,
-                                            voicePlayback = state.voicePlayback,
-                                            onVoiceToggle = onToggleVoice,
-                                            joinsPrevious = !showSeparator &&
-                                                message.canGroupWith(older) && !state.isFiltered(older),
-                                            joinsNext = newer != null && message.canGroupWith(newer) &&
-                                                dayKey(newer.sentAt, zone) == day && !state.isFiltered(newer),
-                                            translatedText = state.translations[message.id],
-                                            highlighted = state.highlightedId == message.id,
+                                            selected = row.messages.any { it.id in state.selectedIds },
+                                            joinsPrevious = previous != null &&
+                                                !state.isFiltered(previous) &&
+                                                row.oldest.canGroupWith(previous),
+                                            joinsNext = newer != null &&
+                                                dayKey(newer.sentAt, zone) == day &&
+                                                !state.isFiltered(newer) &&
+                                                row.newest.canGroupWith(newer),
+                                            translatedText = row.photos.firstNotNullOfOrNull { photo ->
+                                                state.translations[photo.id]
+                                            },
+                                            highlighted = row.messages.any {
+                                                it.id == state.highlightedId
+                                            },
                                         )
                                     }
                                 }
@@ -634,6 +679,7 @@ fun ChatScreen(
                         if (state.editing != null) onSaveEdit(text) else onSend(text)
                     },
                     onPhotoPicked = onSendPhoto,
+                    onAlbumPicked = { picked -> onSendAlbum(picked, state.draft) },
                     onVideoPicked = onVideoPicked,
                     onFilePicked = onFilePicked,
                     onRecordVideoNote = onRecordVideoNote,
@@ -1054,6 +1100,7 @@ private fun Composer(
     onCancelEdit: () -> Unit = {},
     onSend: (String) -> Unit,
     onPhotoPicked: (Uri) -> Unit,
+    onAlbumPicked: (List<Uri>) -> Unit = {},
     onVideoPicked: (Uri) -> Unit = {},
     onFilePicked: (Uri) -> Unit = {},
     onRecordVideoNote: () -> Unit,
@@ -1068,6 +1115,15 @@ private fun Composer(
 ) {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onPhotoPicked(uri)
+    }
+    val albumPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetMultipleContents(),
+    ) { uris ->
+        val selected = uris.take(MAX_ALBUM_PHOTOS)
+        when {
+            selected.size == 1 -> onPhotoPicked(selected.single())
+            selected.size >= 2 -> onAlbumPicked(selected)
+        }
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onVideoPicked(uri)
@@ -1153,6 +1209,13 @@ private fun Composer(
                                 onClick = {
                                     attachMenu = false
                                     photoPicker.launch("image/*")
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Album") },
+                                onClick = {
+                                    attachMenu = false
+                                    albumPicker.launch("image/*")
                                 },
                             )
                             DropdownMenuItem(
@@ -1747,3 +1810,72 @@ private fun Message.canGroupWith(other: Message): Boolean =
         (media?.kind != MediaKind.STICKER || text.isNotBlank()) &&
         (other.media?.kind != MediaKind.STICKER || other.text.isNotBlank()) &&
         kotlin.math.abs(sentAt - other.sentAt) <= 300L
+
+/** Telegram rejects albums longer than ten items. */
+private const val MAX_ALBUM_PHOTOS = 10
+
+/** One conversation row: a standalone message or a run of album photos. */
+private sealed interface MessageRow {
+    /** Stable list key; the newest member id is unique across rows. */
+    val key: Long
+    val newest: Message
+    val oldest: Message
+    val messages: List<Message>
+}
+
+private class SingleMessageRow(val message: Message) : MessageRow {
+    override val key: Long get() = message.id
+    override val newest: Message get() = message
+    override val oldest: Message get() = message
+    override val messages: List<Message> get() = listOf(message)
+}
+
+/** Photos of one album in window order (newest first). */
+private class AlbumMessageRow(val photos: List<Message>) : MessageRow {
+    override val key: Long get() = photos.first().id
+    override val newest: Message get() = photos.first()
+    override val oldest: Message get() = photos.last()
+    override val messages: List<Message> get() = photos
+}
+
+/**
+ * Collapses adjacent photos that share a non-null [Message.groupedId] into one
+ * album row. The window is newest-first, so the run keeps that order. Filtered
+ * messages break a run, and only photos are grouped: mixed albums keep videos
+ * and documents as their own rows. Albums that are only partly loaded (a page
+ * boundary or a deleted member) therefore render as standalone photos.
+ */
+private fun buildChatRows(
+    messages: List<Message>,
+    filtered: (Message) -> Boolean,
+): List<MessageRow> {
+    val rows = ArrayList<MessageRow>(messages.size)
+    var index = 0
+    while (index < messages.size) {
+        val first = messages[index]
+        val groupedId = first.groupedId
+        if (groupedId != null && first.isAlbumPhoto() && !filtered(first)) {
+            var end = index + 1
+            while (
+                end < messages.size &&
+                messages[end].groupedId == groupedId &&
+                messages[end].isAlbumPhoto() &&
+                messages[end].outgoing == first.outgoing &&
+                !filtered(messages[end])
+            ) {
+                end += 1
+            }
+            if (end - index >= 2) {
+                rows += AlbumMessageRow(messages.subList(index, end).toList())
+                index = end
+                continue
+            }
+        }
+        rows += SingleMessageRow(first)
+        index += 1
+    }
+    return rows
+}
+
+private fun Message.isAlbumPhoto(): Boolean = media?.kind == MediaKind.PHOTO
+
