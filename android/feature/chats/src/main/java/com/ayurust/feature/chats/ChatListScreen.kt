@@ -147,6 +147,8 @@ fun ChatListScreen(
     onOpenGroupCreate: () -> Unit = {},
     onOpenChannelCreate: () -> Unit = {},
     onOpenContacts: () -> Unit = {},
+    newChatError: String? = null,
+    onClearNewChatError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -323,7 +325,10 @@ fun ChatListScreen(
 
     if (newChatOpen) {
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { newChatOpen = false },
+            onDismissRequest = {
+                newChatOpen = false
+                onClearNewChatError()
+            },
             title = { Text(strings.newMessage) },
             text = {
                 Column {
@@ -340,16 +345,20 @@ fun ChatListScreen(
                         placeholder = { Text("@durov") },
                         singleLine = true,
                     )
+                    newChatError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
                 }
             },
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     enabled = newChatName.isNotBlank(),
-                    onClick = {
-                        onStartChat(newChatName.trim())
-                        newChatName = ""
-                        newChatOpen = false
-                    },
+                    onClick = { onStartChat(newChatName.trim()) },
                 ) { Text(strings.openChat) }
             },
             dismissButton = {

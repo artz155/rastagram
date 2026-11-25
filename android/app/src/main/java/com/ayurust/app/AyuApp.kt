@@ -223,6 +223,7 @@ fun AyuApp(
     val startedChat by chatListViewModel.startedChat.collectAsState()
     val groupCreation by chatListViewModel.groupCreation.collectAsState()
     val channelCreation by chatListViewModel.channelCreation.collectAsState()
+    val joinError by chatListViewModel.joinError.collectAsState()
 
     LaunchedEffect(startedChat?.id) {
         startedChat?.let { chat ->
@@ -353,6 +354,8 @@ fun AyuApp(
                     onOpenGroupCreate = { showGroupCreate = true },
                     onOpenChannelCreate = { showChannelCreate = true },
                     onOpenContacts = { showContacts = true },
+                    newChatError = joinError,
+                    onClearNewChatError = chatListViewModel::clearJoinError,
                 )
             }
 

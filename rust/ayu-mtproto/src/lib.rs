@@ -1422,6 +1422,91 @@ impl TelegramSession {
         Ok(result)
     }
 
+    /// Joins a public `t.me/name` chat or a private `t.me/+hash` invite and
+    /// returns the joined peer, ready to be opened in the conversation screen.
+    ///
+    /// Public chats are joined with `channels.joinChannel`; "already a
+    /// participant" is treated as success so pasting an old link still opens the
+    /// chat. Private links go through `messages.importChatInvite`.
+    pub fn join_chat(&mut self, link: &str) -> Result<ResolvedChat, MtError> {
+        let text = link.trim();
+        if text.is_empty() {
+            return Err(MtError::Config("invite link is empty".into()));
+        }
+        let lower = text.to_lowercase();
+        let private = lower.contains("t.me/+")
+            || lower.contains("t.me/joinchat/")
+            || lower.contains("telegram.me/+")
+            || lower.contains("telegram.dog/+")
+            || lower.contains("joinchat/");
+        if private {
+            let url = if lower.starts_with("http") {
+                text.to_string()
+            } else {
+                format!("https://{text}")
+            };
+            let peer = self
+                .runtime
+                .block_on(self.client.accept_invite_link(&url))
+                .map_err(|error| MtError::Network(error.to_string()))?
+                .ok_or_else(|| MtError::Login("invite accepted but no chat was returned".into()))?;
+            return self.resolved_chat_from_peer(peer);
+        }
+
+        let username = text
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_start_matches("t.me/")
+            .trim_start_matches("telegram.me/")
+            .trim_start_matches('@')
+            .trim_end_matches('/');
+        let resolved = self.resolve_username(username)?;
+        if matches!(
+            resolved.kind,
+            RemoteChatKind::Group | RemoteChatKind::Channel
+        ) {
+            if let Some(reference) = self.peers.get(&resolved.chat_id).copied() {
+                match self.runtime.block_on(self.client.join_chat(reference)) {
+                    Ok(_) => {}
+                    // Already a member: the link still has to open the chat.
+                    Err(error) if error.to_string().contains("USER_ALREADY_PARTICIPANT") => {}
+                    Err(error) if error.to_string().contains("CHANNELS_TOO_MUCH") => {}
+                    Err(error) => return Err(MtError::Network(error.to_string())),
+                }
+            }
+        }
+        Ok(resolved)
+    }
+
+    /// Caches a freshly joined peer and maps it to the UI model.
+    fn resolved_chat_from_peer(&mut self, peer: Peer) -> Result<ResolvedChat, MtError> {
+        let chat_id = peer
+            .id()
+            .bot_api_dialog_id()
+            .ok_or_else(|| MtError::Session("peer has no stable id".into()))?;
+        let reference = self
+            .runtime
+            .block_on(peer.to_ref())
+            .map_err(|error| MtError::Session(error.to_string()))?
+            .ok_or_else(|| MtError::Session("peer has no cached authority".into()))?;
+        self.peers.insert(chat_id, reference);
+        let kind = match &peer {
+            Peer::User(_) => RemoteChatKind::Private,
+            Peer::Group(_) | Peer::Community(_) => RemoteChatKind::Group,
+            Peer::Channel(_) => RemoteChatKind::Channel,
+        };
+        let title = peer
+            .name()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Chat {chat_id}"));
+        self.peer_objects.insert(chat_id, peer);
+        Ok(ResolvedChat {
+            chat_id,
+            title,
+            kind,
+        })
+    }
+
     /// Resolves `@username` to a peer that can be opened and written to.
     pub fn resolve_username(&mut self, username: &str) -> Result<ResolvedChat, MtError> {
         let username = username.trim().trim_start_matches('@');

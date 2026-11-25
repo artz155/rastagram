@@ -121,7 +121,7 @@ interface AyuBridge {
     suspend fun telegramPinMessage(chatId: Long, messageId: Long, pinned: Boolean): Message?
     suspend fun telegramTranslateMessage(chatId: Long, messageId: Long, toLang: String): String
     suspend fun telegramStartChat(username: String): Chat
-    suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat
+    suspend fun telegramJoinChat(link: String): Chat    suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat
     suspend fun telegramCreateChannel(title: String, about: String): Chat
     suspend fun telegramContacts(): List<com.ayurust.data.model.Contact>
     /** Recent members of a group, megagroup or channel. */

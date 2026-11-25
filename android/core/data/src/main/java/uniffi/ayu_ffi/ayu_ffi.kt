@@ -793,6 +793,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_is_authorized(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_join_chat(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_leave_chat(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_logout(
@@ -1038,6 +1040,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_invite_to_group(`ptr`: Long,`chatId`: Long,`username`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_is_authorized(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_join_chat(`ptr`: Long,`link`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_leave_chat(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1433,6 +1437,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_is_authorized() and 0xFFFF) != 27054) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_join_chat() and 0xFFFF) != 29240) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_leave_chat() and 0xFFFF) != 27402) {
@@ -2261,6 +2268,12 @@ public interface AyuCoreInterface {
      * request; call it from IO, never from composition.
      */
     fun `telegramIsAuthorized`(): FfiTelegramState
+    
+    /**
+     * Joins a chat from a `t.me/...` link or an `@username` and registers the
+     * dialog locally so it opens immediately.
+     */
+    fun `telegramJoinChat`(`link`: kotlin.String): FfiChat
     
     /**
      * Leaves a group or channel. The local chat row is removed on success so
@@ -3573,6 +3586,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_is_authorized(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Joins a chat from a `t.me/...` link or an `@username` and registers the
+     * dialog locally so it opens immediately.
+     */
+    @Throws(AyuException::class)override fun `telegramJoinChat`(`link`: kotlin.String): FfiChat {
+            return FfiConverterTypeFfiChat.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_join_chat(
+        it,
+        
+        FfiConverterString.lower(`link`),_status)
 }
     }
     )

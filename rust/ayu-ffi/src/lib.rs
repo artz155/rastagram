@@ -14,7 +14,8 @@ use ayu_core::model::{
     ChatKind, ChatSummary, FolderSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
 };
 use ayu_mtproto::{
-    folder_ids_for, LoginStep, MtError, RemoteChatKind, TelegramConfig, TelegramSession,
+    folder_ids_for, LoginStep, MtError, RemoteChatKind, ResolvedChat, TelegramConfig,
+    TelegramSession,
 };
 use ayu_plugins::elyx::inspect_elyx;
 use ayu_plugins::package::{inspect_ayup, read_package_entry};
@@ -1796,6 +1797,24 @@ impl AyuCore {
         Ok(chat)
     }
 
+    /// Joins a chat from a `t.me/...` link or an `@username` and registers the
+    /// dialog locally so it opens immediately.
+    pub fn telegram_join_chat(&self, link: String) -> AyuResult<FfiChat> {
+        let joined = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.join_chat(&link)?
+        };
+        let chat = ffi_resolved_chat(joined);
+        let mut state = self.lock();
+        state
+            .store
+            .upsert_chat(&chat.clone().into(), now_unix_ms())?;
+        Ok(chat)
+    }
+
     /// Creates a basic group with saved contacts and registers a local chat row.
     pub fn telegram_create_group(&self, title: String, member_ids: Vec<i64>) -> AyuResult<FfiChat> {
         let created = {
@@ -3013,6 +3032,30 @@ fn avatar_color(chat_id: i64) -> u32 {
         0xFF14B8A6,
     ];
     PALETTE[chat_id.unsigned_abs() as usize % PALETTE.len()]
+}
+
+/// Maps a resolved peer into the UI chat record used both by "start chat" and
+/// "join chat"; the caller persists it through `Store::upsert_chat`.
+fn ffi_resolved_chat(resolved: ResolvedChat) -> FfiChat {
+    FfiChat {
+        id: resolved.chat_id,
+        kind: match resolved.kind {
+            RemoteChatKind::Private => FfiChatKind::Private,
+            RemoteChatKind::Group => FfiChatKind::Group,
+            RemoteChatKind::Channel => FfiChatKind::Channel,
+            RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
+        },
+        title: resolved.title,
+        last_message_preview: String::new(),
+        last_message_ts: 0,
+        last_message_id: 0,
+        unread_count: 0,
+        pinned: false,
+        muted: false,
+        archived: false,
+        avatar_color: avatar_color(resolved.chat_id),
+        folder_ids: Vec::new(),
+    }
 }
 
 fn ffi_telegram_state(session: Option<&TelegramSession>) -> FfiTelegramState {

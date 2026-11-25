@@ -57,14 +57,31 @@ class ChatListViewModel(
     val channelCreation: StateFlow<ChannelCreationState> = _channelCreation.asStateFlow()
 
     fun startChat(username: String) {
-        if (username.isBlank()) return
+        val input = username.trim()
+        if (input.isEmpty()) return
         viewModelScope.launch {
-            telegram.startChat(username.trim())
+            val result = if (input.contains("t.me/") || input.contains("telegram.me/")) {
+                telegram.joinChat(input)
+            } else {
+                telegram.startChat(input)
+            }
+            result
                 .onSuccess { chat ->
                     _startedChat.value = chat
                     repository.refresh()
                 }
+                .onFailure { error ->
+                    _joinError.value = error.message ?: "Could not open the chat"
+                }
         }
+    }
+
+    private val _joinError = MutableStateFlow<String?>(null)
+    /** Failure of the last "open by username / invite link" attempt. */
+    val joinError: StateFlow<String?> = _joinError.asStateFlow()
+
+    fun clearJoinError() {
+        _joinError.value = null
     }
 
     /**

@@ -261,6 +261,11 @@ class TelegramRepository(
         it.telegramStartChat(username)
     }
 
+    /** Joins a `t.me/...` invite/public link and returns the opened dialog. */
+    suspend fun joinChat(link: String): Result<com.ayurust.data.model.Chat> = callResult {
+        it.telegramJoinChat(link.trim())
+    }
+
     /** Creates a basic Telegram group and returns the local chat row. */
     suspend fun createGroup(
         title: String,
