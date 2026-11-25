@@ -1,4 +1,4 @@
-//! Forward-only schema migrations.
+﻿//! Forward-only schema migrations.
 //!
 //! Every migration is applied inside one transaction together with the
 //! `user_version` bump. A failed migration leaves the database at the previous
@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::error::StorageResult;
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 8;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS chats (
@@ -175,6 +175,18 @@ pub fn migrate(conn: &mut Connection) -> StorageResult<i64> {
         tx.execute_batch("ALTER TABLE messages ADD COLUMN reactions TEXT NOT NULL DEFAULT '';")?;
         tx.pragma_update(None, "user_version", 6)?;
         version = 6;
+    }
+    if version < 7 {
+        // Inline keyboards from bots, stored as JSON: `[]` means "no keyboard".
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN markup TEXT NOT NULL DEFAULT '';")?;
+        tx.pragma_update(None, "user_version", 7)?;
+        version = 7;
+    }
+    if version < 8 {
+        // Server-side formatting (bold, links, code) as JSON.
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN entities TEXT NOT NULL DEFAULT '';")?;
+        tx.pragma_update(None, "user_version", 8)?;
+        version = 8;
     }
     tx.commit()?;
     Ok(version)

@@ -552,6 +552,7 @@ private fun ChatPage(
                         ChatListItem(
                             chat = chat,
                             avatarPath = avatars[chat.id],
+                            draft = state.drafts[chat.id],
                             onNeedAvatar = onNeedAvatar,
                             onClick = { onChatClick(chat) },
                             onLongClick = { onChatLongClick(chat) },
@@ -578,6 +579,7 @@ private fun ChatPage(
                     ChatListItem(
                         chat = chat,
                         avatarPath = avatars[chat.id],
+                        draft = state.drafts[chat.id],
                         onNeedAvatar = onNeedAvatar,
                         onClick = { onChatClick(chat) },
                         onLongClick = { onChatLongClick(chat) },
@@ -821,6 +823,7 @@ private fun LazyItemScope.chatItemMotion(enabled: Boolean): Modifier =
 private fun ChatListItem(
     chat: Chat,
     avatarPath: String?,
+    draft: String?,
     onNeedAvatar: (Long) -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
@@ -836,6 +839,7 @@ private fun ChatListItem(
         ChatRow(
             chat = chat,
             avatarPath = avatarPath,
+            draft = draft,
             onClick = onClick,
             onLongClick = onLongClick,
             onSwipePin = onSwipePin,
@@ -862,6 +866,7 @@ private const val SwipeActionThreshold = 0.30f
 private fun ChatRow(
     chat: Chat,
     avatarPath: String?,
+    draft: String? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     onSwipePin: () -> Unit = {},
@@ -872,6 +877,7 @@ private fun ChatRow(
         ChatRowContent(
             chat = chat,
             avatarPath = avatarPath,
+            draft = draft,
             onClick = onClick,
             onLongClick = onLongClick,
         )
@@ -906,6 +912,7 @@ private fun ChatRow(
             ChatRowContent(
                 chat = chat,
                 avatarPath = avatarPath,
+                draft = draft,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
@@ -918,6 +925,7 @@ private fun ChatRow(
 private fun ChatRowContent(
     chat: Chat,
     avatarPath: String?,
+    draft: String? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
 ) {
@@ -969,12 +977,14 @@ private fun ChatRowContent(
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = chat.lastMessagePreview.ifBlank { strings.noMessagesYet },
+                    text = draft?.takeIf { it.isNotBlank() }
+                        ?.let { strings.draftPrefix + it }
+                        ?: chat.lastMessagePreview.ifBlank { strings.noMessagesYet },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (unread && !chat.muted) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        !draft.isNullOrBlank() -> MaterialTheme.colorScheme.error
+                        unread && !chat.muted -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

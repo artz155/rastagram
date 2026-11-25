@@ -225,6 +225,10 @@ fun AyuApp(
     val channelCreation by chatListViewModel.channelCreation.collectAsState()
     val joinError by chatListViewModel.joinError.collectAsState()
 
+    LaunchedEffect(chatId) {
+        if (chatId == 0L) chatListViewModel.refreshDrafts()
+    }
+
     LaunchedEffect(startedChat?.id) {
         startedChat?.let { chat ->
             chatTitle = chat.displayTitle
@@ -419,6 +423,11 @@ fun AyuApp(
                 chatId = current.chatId,
                 onBack = { profileChatId = 0L },
                 onSendMessage = { profileChatId = 0L },
+                onOpenChat = { id, title ->
+                    profileChatId = 0L
+                    chatTitle = title
+                    chatId = id
+                },
             )
 
             is Screen.Conversation -> ConversationRoute(
@@ -721,6 +730,7 @@ private fun ConversationRoute(
             onCloseScheduled = viewModel::closeScheduled,
             onCancelScheduled = viewModel::cancelScheduled,
             onVotePoll = viewModel::votePoll,
+            onInlineButton = viewModel::pressInlineButton,
             onSendPoll = { question, options, quiz, correct ->
                 viewModel.sendPoll(question, options, quiz, correct)
             },

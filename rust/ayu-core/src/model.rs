@@ -205,6 +205,63 @@ pub struct Reaction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Formatting carried by a message, independent of its text.
+pub enum EntityKind {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Code,
+    Pre,
+    Blockquote,
+    Spoiler,
+    /// Inline link whose visible text differs from the target (`url`).
+    TextUrl,
+    Url,
+    Email,
+    Phone,
+    Mention,
+    Hashtag,
+    BotCommand,
+    CustomEmoji,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One style span in a message, in UTF-16 code units like Telegram sends them.
+pub struct MessageEntity {
+    pub kind: EntityKind,
+    pub offset: u32,
+    pub length: u32,
+    /// Target of a [EntityKind::TextUrl].
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What pressing an inline keyboard button does.
+pub enum InlineButtonKind {
+    /// Bot callback data sent back with `messages.getBotCallbackAnswer`.
+    Callback { data: Vec<u8> },
+    /// Open a normal browser tab.
+    Url(String),
+    /// Open a Telegram web app inside the app's browser.
+    WebView(String),
+    /// Copy the attached text to the clipboard.
+    Copy(String),
+    /// Pre-fill the composer with `@bot query`.
+    SwitchInline(String),
+    /// Games, payments, disabled buttons and anything the UI cannot handle.
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One button of an inline keyboard under a bot message.
+pub struct InlineButton {
+    pub text: String,
+    pub kind: InlineButtonKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub id: i64,
     pub chat_id: i64,
@@ -224,6 +281,10 @@ pub struct Message {
     pub edited: bool,
     /// Aggregated reactions, in server order.
     pub reactions: Vec<Reaction>,
+    /// Inline keyboard rows attached by a bot; empty for ordinary messages.
+    pub markup: Vec<Vec<InlineButton>>,
+    /// Bold/italic/code/link spans sent by the server.
+    pub entities: Vec<MessageEntity>,
 }
 
 /// One page of history, ordered newest first (`messages[0]` is the newest).

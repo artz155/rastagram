@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex};
 use ayu_core::ghost::{Decision, GhostAuditEntry, GhostPolicy, GhostSettings, OutboundAction};
 use ayu_core::lifecycle::{AppLifecycle, LifecycleConfig, LifecycleEffect, LifecycleState};
 use ayu_core::model::{
-    ChatKind, ChatSummary, FolderSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
+    ChatKind, ChatSummary, EntityKind, FolderSummary, InlineButton, InlineButtonKind, MediaKind,
+    MediaRef, Message, MessageEntity, MessagePage, MessageStatus,
 };
 use ayu_mtproto::{
-    folder_ids_for, LoginStep, MtError, RemoteChatKind, ResolvedChat, TelegramConfig,
-    TelegramSession,
+    folder_ids_for, LoginStep, MtError, RemoteChatKind, RemotePresence, RemotePrivacy,
+    ResolvedChat, TelegramConfig, TelegramSession,
 };
 use ayu_plugins::elyx::inspect_elyx;
 use ayu_plugins::package::{inspect_ayup, read_package_entry};
@@ -187,6 +188,16 @@ pub struct FfiSelfProfile {
     pub premium: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiPresence {
+    Online,
+    Offline { was_online: i64 },
+    Recently,
+    LastWeek,
+    LastMonth,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiUserProfile {
     pub user_id: i64,
@@ -196,6 +207,9 @@ pub struct FfiUserProfile {
     /// Empty when the account has no bio.
     pub bio: String,
     pub premium: bool,
+    /// The signed-in account has blocked this user.
+    pub blocked: bool,
+    pub presence: FfiPresence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -229,6 +243,201 @@ pub struct FfiReaction {
     pub emoticon: String,
     pub count: u32,
     pub chosen: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiEntityKind {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Code,
+    Pre,
+    Blockquote,
+    Spoiler,
+    TextUrl,
+    Url,
+    Email,
+    Phone,
+    Mention,
+    Hashtag,
+    BotCommand,
+    CustomEmoji,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMessageEntity {
+    pub kind: FfiEntityKind,
+    pub offset: u32,
+    pub length: u32,
+    pub url: Option<String>,
+}
+
+impl From<MessageEntity> for FfiMessageEntity {
+    fn from(value: MessageEntity) -> Self {
+        Self {
+            kind: value.kind.into(),
+            offset: value.offset,
+            length: value.length,
+            url: value.url,
+        }
+    }
+}
+
+impl From<FfiMessageEntity> for MessageEntity {
+    fn from(value: FfiMessageEntity) -> Self {
+        Self {
+            kind: value.kind.into(),
+            offset: value.offset,
+            length: value.length,
+            url: value.url,
+        }
+    }
+}
+
+impl From<EntityKind> for FfiEntityKind {
+    fn from(value: EntityKind) -> Self {
+        match value {
+            EntityKind::Bold => Self::Bold,
+            EntityKind::Italic => Self::Italic,
+            EntityKind::Underline => Self::Underline,
+            EntityKind::Strike => Self::Strike,
+            EntityKind::Code => Self::Code,
+            EntityKind::Pre => Self::Pre,
+            EntityKind::Blockquote => Self::Blockquote,
+            EntityKind::Spoiler => Self::Spoiler,
+            EntityKind::TextUrl => Self::TextUrl,
+            EntityKind::Url => Self::Url,
+            EntityKind::Email => Self::Email,
+            EntityKind::Phone => Self::Phone,
+            EntityKind::Mention => Self::Mention,
+            EntityKind::Hashtag => Self::Hashtag,
+            EntityKind::BotCommand => Self::BotCommand,
+            EntityKind::CustomEmoji => Self::CustomEmoji,
+            EntityKind::Other => Self::Other,
+        }
+    }
+}
+
+impl From<FfiEntityKind> for EntityKind {
+    fn from(value: FfiEntityKind) -> Self {
+        match value {
+            FfiEntityKind::Bold => Self::Bold,
+            FfiEntityKind::Italic => Self::Italic,
+            FfiEntityKind::Underline => Self::Underline,
+            FfiEntityKind::Strike => Self::Strike,
+            FfiEntityKind::Code => Self::Code,
+            FfiEntityKind::Pre => Self::Pre,
+            FfiEntityKind::Blockquote => Self::Blockquote,
+            FfiEntityKind::Spoiler => Self::Spoiler,
+            FfiEntityKind::TextUrl => Self::TextUrl,
+            FfiEntityKind::Url => Self::Url,
+            FfiEntityKind::Email => Self::Email,
+            FfiEntityKind::Phone => Self::Phone,
+            FfiEntityKind::Mention => Self::Mention,
+            FfiEntityKind::Hashtag => Self::Hashtag,
+            FfiEntityKind::BotCommand => Self::BotCommand,
+            FfiEntityKind::CustomEmoji => Self::CustomEmoji,
+            FfiEntityKind::Other => Self::Other,
+        }
+    }
+}
+
+/// What pressing an inline keyboard button does.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiInlineButtonKind {
+    Callback { data: Vec<u8> },
+    Url { url: String },
+    WebView { url: String },
+    Copy { text: String },
+    SwitchInline { query: String },
+    Other,
+}
+
+/// One button of a bot's inline keyboard.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiInlineButton {
+    pub text: String,
+    pub kind: FfiInlineButtonKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiBotCommand {
+    pub command: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiPrivacy {
+    Everybody,
+    Contacts,
+    Nobody,
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSession {
+    pub hash: i64,
+    pub device: String,
+    pub platform: String,
+    pub app_name: String,
+    pub ip: String,
+    pub country: String,
+    pub created_at: i64,
+    pub active_at: i64,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiCommonChat {
+    pub id: i64,
+    pub title: String,
+    pub kind: FfiChatKind,
+}
+
+/// A bot's answer to a pressed callback button.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiCallbackAnswer {
+    pub message: Option<String>,
+    pub url: Option<String>,
+    pub alert: bool,
+}
+
+impl From<FfiInlineButton> for InlineButton {
+    fn from(value: FfiInlineButton) -> Self {
+        Self {
+            text: value.text,
+            kind: match value.kind {
+                FfiInlineButtonKind::Callback { data } => InlineButtonKind::Callback { data },
+                FfiInlineButtonKind::Url { url } => InlineButtonKind::Url(url),
+                FfiInlineButtonKind::WebView { url } => InlineButtonKind::WebView(url),
+                FfiInlineButtonKind::Copy { text } => InlineButtonKind::Copy(text),
+                FfiInlineButtonKind::SwitchInline { query } => {
+                    InlineButtonKind::SwitchInline(query)
+                }
+                FfiInlineButtonKind::Other => InlineButtonKind::Other,
+            },
+        }
+    }
+}
+
+impl From<InlineButton> for FfiInlineButton {
+    fn from(value: InlineButton) -> Self {
+        Self {
+            text: value.text,
+            kind: match value.kind {
+                InlineButtonKind::Callback { data } => FfiInlineButtonKind::Callback { data },
+                InlineButtonKind::Url(url) => FfiInlineButtonKind::Url { url },
+                InlineButtonKind::WebView(url) => FfiInlineButtonKind::WebView { url },
+                InlineButtonKind::Copy(text) => FfiInlineButtonKind::Copy { text },
+                InlineButtonKind::SwitchInline(query) => {
+                    FfiInlineButtonKind::SwitchInline { query }
+                }
+                InlineButtonKind::Other => FfiInlineButtonKind::Other,
+            },
+        }
+    }
 }
 
 /// One answer of a Telegram poll with its current voter count.
@@ -271,6 +480,10 @@ pub struct FfiMessage {
     pub poll: Option<FfiPoll>,
     /// Album this message belongs to; photos sharing it render as one grid.
     pub grouped_id: Option<i64>,
+    /// Inline keyboard rows attached by a bot.
+    pub markup: Vec<Vec<FfiInlineButton>>,
+    /// Server-side formatting spans.
+    pub entities: Vec<FfiMessageEntity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -608,6 +821,12 @@ impl From<Message> for FfiMessage {
             reactions: value.reactions.into_iter().map(Into::into).collect(),
             poll: None,
             grouped_id: None,
+            markup: value
+                .markup
+                .into_iter()
+                .map(|row| row.into_iter().map(Into::into).collect())
+                .collect(),
+            entities: value.entities.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -636,6 +855,12 @@ impl From<FfiMessage> for Message {
             deleted: value.deleted,
             edited: value.edited,
             reactions: value.reactions.into_iter().map(Into::into).collect(),
+            markup: value
+                .markup
+                .into_iter()
+                .map(|row| row.into_iter().map(Into::into).collect())
+                .collect(),
+            entities: value.entities.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -1134,6 +1359,8 @@ impl AyuCore {
                     deleted: false,
                     edited: false,
                     reactions: Vec::new(),
+                    markup: message.markup.clone(),
+                    entities: message.entities.clone(),
                 })?;
             }
         }
@@ -1797,6 +2024,155 @@ impl AyuCore {
         Ok(chat)
     }
 
+    /// Auto-delete period of a chat in seconds; `0` means off.
+    pub fn telegram_chat_ttl(&self, chat_id: i64) -> AyuResult<i64> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.chat_ttl(chat_id)?)
+    }
+
+    /// Turns the auto-delete timer of a chat on or off.
+    pub fn telegram_set_chat_ttl(&self, chat_id: i64, period_secs: i64) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.set_history_ttl(chat_id, period_secs)?;
+        Ok(())
+    }
+
+    /// Slash commands advertised by a bot.
+    pub fn telegram_bot_commands(&self, chat_id: i64) -> AyuResult<Vec<FfiBotCommand>> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session
+            .bot_commands(chat_id)?
+            .into_iter()
+            .map(|command| FfiBotCommand {
+                command: command.command,
+                description: command.description,
+            })
+            .collect())
+    }
+
+    /// Current value of one account privacy rule.
+    pub fn telegram_privacy(&self, key: String) -> AyuResult<FfiPrivacy> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(match session.privacy(&key)? {
+            RemotePrivacy::Everybody => FfiPrivacy::Everybody,
+            RemotePrivacy::Contacts => FfiPrivacy::Contacts,
+            RemotePrivacy::Nobody => FfiPrivacy::Nobody,
+            RemotePrivacy::Custom => FfiPrivacy::Custom,
+        })
+    }
+
+    /// Rewrites one account privacy rule.
+    pub fn telegram_set_privacy(&self, key: String, value: FfiPrivacy) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        let value = match value {
+            FfiPrivacy::Everybody => RemotePrivacy::Everybody,
+            FfiPrivacy::Contacts => RemotePrivacy::Contacts,
+            FfiPrivacy::Nobody => RemotePrivacy::Nobody,
+            FfiPrivacy::Custom => RemotePrivacy::Custom,
+        };
+        session.set_privacy(&key, value)?;
+        Ok(())
+    }
+
+    /// Devices currently signed into this account.
+    pub fn telegram_sessions(&self) -> AyuResult<Vec<FfiSession>> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session
+            .sessions()?
+            .into_iter()
+            .map(|session| FfiSession {
+                hash: session.hash,
+                device: session.device,
+                platform: session.platform,
+                app_name: session.app_name,
+                ip: session.ip,
+                country: session.country,
+                created_at: session.created_at,
+                active_at: session.active_at,
+                current: session.current,
+            })
+            .collect())
+    }
+
+    /// Signs another device out.
+    pub fn telegram_terminate_session(&self, hash: i64) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.terminate_session(hash)?;
+        Ok(())
+    }
+
+    /// Blocks or unblocks another account.
+    pub fn telegram_set_blocked(&self, chat_id: i64, blocked: bool) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.set_blocked(chat_id, blocked)?;
+        Ok(())
+    }
+
+    /// Groups and channels shared with another account.
+    pub fn telegram_common_chats(&self, chat_id: i64, limit: u32) -> AyuResult<Vec<FfiCommonChat>> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        let chats = session.common_chats(chat_id, limit)?;
+        Ok(chats
+            .into_iter()
+            .map(|chat| FfiCommonChat {
+                id: chat.chat_id,
+                title: chat.title,
+                kind: match chat.kind {
+                    RemoteChatKind::Private => FfiChatKind::Private,
+                    RemoteChatKind::Group => FfiChatKind::Group,
+                    RemoteChatKind::Channel => FfiChatKind::Channel,
+                    RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
+                },
+            })
+            .collect())
+    }
+
+    /// Presses an inline keyboard button of a bot message.
+    pub fn telegram_bot_callback(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        data: Vec<u8>,
+    ) -> AyuResult<FfiCallbackAnswer> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        let answer = session.press_callback(chat_id, message_id, &data)?;
+        Ok(FfiCallbackAnswer {
+            message: answer.message,
+            url: answer.url,
+            alert: answer.alert,
+        })
+    }
+
     /// Joins a chat from a `t.me/...` link or an `@username` and registers the
     /// dialog locally so it opens immediately.
     pub fn telegram_join_chat(&self, link: String) -> AyuResult<FfiChat> {
@@ -1931,6 +2307,15 @@ impl AyuCore {
             phone: profile.phone,
             bio: profile.bio,
             premium: profile.premium,
+            blocked: profile.blocked,
+            presence: match profile.presence {
+                RemotePresence::Online => FfiPresence::Online,
+                RemotePresence::Offline(was_online) => FfiPresence::Offline { was_online },
+                RemotePresence::Recently => FfiPresence::Recently,
+                RemotePresence::LastWeek => FfiPresence::LastWeek,
+                RemotePresence::LastMonth => FfiPresence::LastMonth,
+                RemotePresence::Unknown => FfiPresence::Unknown,
+            },
         })
     }
 
@@ -2046,6 +2431,12 @@ impl AyuCore {
             reactions: Vec::new(),
             poll: None,
             grouped_id: None,
+            markup: sent
+                .markup
+                .iter()
+                .map(|row| row.iter().cloned().map(Into::into).collect())
+                .collect(),
+            entities: sent.entities.iter().cloned().map(Into::into).collect(),
         };
         let now = now_unix_ms();
         let mut state = self.lock();
@@ -2798,6 +3189,8 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
         deleted: false,
         edited: false,
         reactions: Vec::new(),
+        markup: remote.markup,
+        entities: remote.entities,
     }
 }
 
@@ -2819,6 +3212,12 @@ fn remote_to_ffi(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) -> F
         reactions: remote.reactions.into_iter().map(Into::into).collect(),
         poll: remote.poll.map(Into::into),
         grouped_id: remote.grouped_id,
+        markup: remote
+            .markup
+            .into_iter()
+            .map(|row| row.into_iter().map(Into::into).collect())
+            .collect(),
+        entities: remote.entities.into_iter().map(Into::into).collect(),
     }
 }
 
@@ -3148,6 +3547,8 @@ mod tests {
             reactions: Vec::new(),
             poll: None,
             grouped_id: None,
+            markup: Vec::new(),
+            entities: Vec::new(),
         };
         assert!(core.record_incoming(message.clone(), true).unwrap());
         let page = core.load_messages(1, None, 10).unwrap();

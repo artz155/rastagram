@@ -169,6 +169,11 @@ class ChatListViewModel(
         viewModelScope.launch { repository.loadMore() }
     }
 
+    /** Refreshes chat-list draft previews after leaving a conversation. */
+    fun refreshDrafts() {
+        viewModelScope.launch { repository.refreshDrafts() }
+    }
+
     fun requestAvatar(chatId: Long) {
         avatarStore.request(chatId) { id, path ->
             _avatars.update { it + (id to path) }

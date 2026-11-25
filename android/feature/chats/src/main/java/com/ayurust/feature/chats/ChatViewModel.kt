@@ -1,12 +1,16 @@
 package com.ayurust.feature.chats
 
 import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.MediaRef
+import com.ayurust.data.model.InlineButton
+import com.ayurust.data.model.InlineButtonKind
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessageStatus
 import com.ayurust.data.model.Poll
@@ -89,6 +93,8 @@ data class ChatUiState(
     val editing: Message? = null,
     /** Short confirmation shown after edit/forward. */
     val notice: String? = null,
+    /** Slash commands advertised by a bot in this chat. */
+    val botCommands: List<com.ayurust.data.model.BotCommand> = emptyList(),
     /** Full-file playback opened from a video bubble. */
     val videoPlayback: VideoPlayback? = null,
     /** Inline voice message state; `null` when nothing is playing. */
@@ -196,6 +202,12 @@ class ChatViewModel(
     init {
         viewModelScope.launch {
             loadFilters()
+        }
+        viewModelScope.launch {
+            val commands = telegram.botCommands(chatId).getOrDefault(emptyList())
+            if (commands.isNotEmpty()) {
+                _state.update { it.copy(botCommands = commands) }
+            }
         }
         viewModelScope.launch {
             val pinned = telegram.pinnedMessage(chatId).getOrNull()
@@ -1736,6 +1748,37 @@ class ChatViewModel(
      * Registers a vote and reloads the page. The bubble switches immediately;
      * a failure restores the previous counts.
      */
+    /** Presses an inline keyboard button; callback answers surface as a notice. */
+    fun pressInlineButton(message: Message, button: InlineButton) {
+        val callback = button.kind as? InlineButtonKind.Callback ?: return
+        if (message.id <= 0) return
+        viewModelScope.launch {
+            telegram.pressCallback(chatId, message.id, callback.data)
+                .onSuccess { answer ->
+                    answer.url?.let(::openExternalUrl)
+                    val text = answer.message
+                    if (!text.isNullOrBlank()) {
+                        _state.update { it.copy(notice = text) }
+                    }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(notice = error.message ?: "Button is unavailable")
+                    }
+                }
+        }
+    }
+
+    private fun openExternalUrl(url: String) {
+        if (url.isBlank()) return
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
     fun votePoll(message: Message, optionIndex: Int) {
         val poll = message.poll ?: return
         if (message.id <= 0 || poll.closed || optionIndex !in poll.options.indices) return

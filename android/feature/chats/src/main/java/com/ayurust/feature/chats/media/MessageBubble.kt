@@ -80,6 +80,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.MediaRef
+import com.ayurust.data.model.InlineButton
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessageStatus
 import com.ayurust.data.model.Poll
@@ -120,6 +122,7 @@ internal fun MessageBubble(
     onLongPress: () -> Unit,
     onReaction: (Message, String) -> Unit = { _, _ -> },
     onVote: (Message, Int) -> Unit = { _, _ -> },
+    onInlineButton: (InlineButton) -> Unit = {},
     selected: Boolean = false,
     voicePlayback: com.ayurust.feature.chats.VoicePlayback? = null,
     onVoiceToggle: (Message) -> Unit = {},
@@ -235,11 +238,46 @@ internal fun MessageBubble(
                 }
             }
         }
+        message.markup.takeIf { it.any { row -> row.isNotEmpty() } }?.let { rows ->
+            InlineKeyboard(rows = rows, onButton = onInlineButton)
+        }
         ReactionRow(
             message = message,
             outgoing = outgoing,
             onReaction = onReaction,
         )
+    }
+}
+
+/** Telegram-style inline keyboard: one row per bot row, equal-width buttons. */
+@Composable
+private fun InlineKeyboard(rows: List<List<InlineButton>>, onButton: (InlineButton) -> Unit) {
+    Column(
+        modifier = Modifier.padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        rows.filter { it.isNotEmpty() }.forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                row.forEach { button ->
+                    Surface(
+                        onClick = { onButton(button) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = button.text,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -749,12 +787,21 @@ private fun TextContent(
             textDecoration = TextDecoration.Underline,
         ),
     )
-    val formatted = remember(message.id, message.text, linkStyles) {
-        TelegramText.parse(
-            text = message.text,
-            linkStyles = linkStyles,
-            onUrlClick = { url -> uriHandler.openExternalLink(url) },
-        )
+    val formatted = remember(message.id, message.text, message.entities, linkStyles) {
+        if (message.entities.isEmpty()) {
+            TelegramText.parse(
+                text = message.text,
+                linkStyles = linkStyles,
+                onUrlClick = { url -> uriHandler.openExternalLink(url) },
+            )
+        } else {
+            TelegramText.parseEntities(
+                text = message.text,
+                entities = message.entities,
+                linkStyles = linkStyles,
+                onUrlClick = { url -> uriHandler.openExternalLink(url) },
+            )
+        }
     }
     Layout(
         modifier = modifier.then(padding),

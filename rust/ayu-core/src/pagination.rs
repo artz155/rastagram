@@ -187,6 +187,8 @@ mod tests {
             deleted: false,
             edited: false,
             reactions: Vec::new(),
+            markup: Vec::new(),
+            entities: Vec::new(),
         }
     }
 

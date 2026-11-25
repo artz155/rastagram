@@ -23,6 +23,9 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +69,14 @@ import kotlinx.coroutines.launch
  * Basic chat info: the local dialog row, its kind and the actions that do not
  * need extra network data (mute, pin, clear history, delete).
  */
+private fun ttlLabel(seconds: Long, strings: com.ayurust.ui.strings.UiStrings): String = when {
+    seconds <= 0L -> strings.autoDeleteOff
+    seconds < 86_400L -> "${seconds / 3_600} h"
+    seconds < 604_800L -> strings.autoDeleteDay
+    seconds < 2_592_000L -> strings.autoDeleteWeek
+    else -> strings.autoDeleteMonth
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatInfoScreen(
@@ -88,6 +99,9 @@ fun ChatInfoScreen(
     var membersLoading by remember(chatId) { mutableStateOf(false) }
     var membersFailed by remember(chatId) { mutableStateOf(false) }
     var membersReload by remember(chatId) { mutableIntStateOf(0) }
+    var ttlSeconds by remember(chatId) { mutableStateOf(0L) }
+    var showTtl by remember(chatId) { mutableStateOf(false) }
+    var ttlBusy by remember(chatId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val strings = LocalUiStrings.current
 
@@ -96,6 +110,9 @@ fun ChatInfoScreen(
     }
 
     val membersVisible = chat?.kind == ChatKind.GROUP || chat?.kind == ChatKind.CHANNEL
+    LaunchedEffect(chatId) {
+        ttlSeconds = container.telegramRepository.chatTtl(chatId).getOrDefault(0L)
+    }
     LaunchedEffect(chatId, membersVisible, membersReload) {
         if (!membersVisible) return@LaunchedEffect
         membersLoading = true
@@ -257,7 +274,7 @@ fun ChatInfoScreen(
                     icon = Icons.Filled.PushPin,
                     title = if (current.pinned) strings.unpin else strings.pin,
                     subtitle = strings.pinSubtitle,
-                    divider = false,
+                    divider = true,
                     onClick = {
                         scope.launch {
                             container.chatRepository.setPinned(current.id, !current.pinned)
@@ -266,12 +283,66 @@ fun ChatInfoScreen(
                         }
                     },
                 )
+                TelegramSettingsRow(
+                    icon = Icons.Filled.Timer,
+                    title = strings.autoDelete,
+                    subtitle = ttlLabel(ttlSeconds, strings),
+                    divider = false,
+                    enabled = !ttlBusy,
+                    onClick = { showTtl = true },
+                )
             }
         }
     }
 
-    if (confirmDelete) {
+    if (showTtl) {
+        val options = listOf(
+            0L to strings.autoDeleteOff,
+            86_400L to strings.autoDeleteDay,
+            604_800L to strings.autoDeleteWeek,
+            2_592_000L to strings.autoDeleteMonth,
+        )
         AlertDialog(
+            onDismissRequest = { if (!ttlBusy) showTtl = false },
+            title = { Text(strings.autoDelete) },
+            text = {
+                Column {
+                    options.forEach { (seconds, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !ttlBusy) {
+                                    scope.launch {
+                                        ttlBusy = true
+                                        container.telegramRepository.setChatTtl(chatId, seconds)
+                                            .onSuccess {
+                                                ttlSeconds = seconds
+                                                showTtl = false
+                                            }
+                                        ttlBusy = false
+                                    }
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = ttlSeconds == seconds,
+                                onClick = null,
+                                enabled = !ttlBusy,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTtl = false }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    if (confirmDelete) {        AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(strings.deleteChatQuestion) },
             text = { Text(strings.deleteChatText) },

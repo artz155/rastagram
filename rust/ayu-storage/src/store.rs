@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use ayu_core::model::{
-    ChatKind, ChatSummary, FolderSummary, MediaKind, MediaRef, Message, MessagePage, MessageStatus,
-    Reaction,
+    ChatKind, ChatSummary, FolderSummary, InlineButton, MediaKind, MediaRef, Message,
+    MessageEntity, MessagePage, MessageStatus, Reaction,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::time::Duration;
@@ -450,7 +450,8 @@ impl Store {
              SET text = ?3, outgoing = ?4, status = ?5, reply_to = ?6,
                  media_id = ?7, media_kind = ?8, media_size = ?9, media_mime = ?10,
                  media_width = ?11, media_height = ?12, media_duration = ?13, media_name = ?14,
-                 edited = CASE WHEN ?15 THEN 1 ELSE edited END, reactions = ?16
+                 edited = CASE WHEN ?15 THEN 1 ELSE edited END, reactions = ?16,
+                 markup = ?17, entities = ?18
              WHERE chat_id = ?1 AND id = ?2",
             params![
                 message.chat_id,
@@ -469,6 +470,8 @@ impl Store {
                 media.and_then(|m| m.file_name.as_deref()),
                 text_changed as i64,
                 encode_reactions(&message.reactions),
+                encode_markup(&message.markup),
+                encode_entities(&message.entities),
             ],
         )? > 0)
     }
@@ -508,7 +511,7 @@ impl Store {
             "SELECT id, chat_id, sender_id, sent_at, text, outgoing, status, reply_to,
                     media_id, media_kind, media_size, media_mime,
                     media_width, media_height, media_duration, media_name,
-                    deleted, edited, reactions
+                    deleted, edited, reactions, markup, entities
              FROM messages
              WHERE chat_id = ?1 AND (?2 IS NULL OR id < ?2)
              ORDER BY id DESC
@@ -542,7 +545,7 @@ impl Store {
             "SELECT m.id, m.chat_id, m.sender_id, m.sent_at, m.text, m.outgoing,
                     m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
                     m.media_mime, m.media_width, m.media_height, m.media_duration,
-                    m.media_name, m.deleted, m.edited, m.reactions, c.title
+                    m.media_name, m.deleted, m.edited, m.reactions, m.markup, m.entities, c.title
              FROM messages m
              JOIN chats c ON c.id = m.chat_id
              WHERE m.deleted = 1
@@ -551,7 +554,7 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![limit], |row| {
             let message = map_message(row)?;
-            let chat_title: String = row.get(19)?;
+            let chat_title: String = row.get(21)?;
             Ok(message.map(|message| (chat_title, message)))
         })?;
         let mut result = Vec::new();
@@ -578,7 +581,7 @@ impl Store {
             "SELECT m.id, m.chat_id, m.sender_id, m.sent_at, m.text, m.outgoing,
                     m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
                     m.media_mime, m.media_width, m.media_height, m.media_duration,
-                    m.media_name, m.deleted, m.edited, m.reactions, c.title
+                    m.media_name, m.deleted, m.edited, m.reactions, m.markup, m.entities, c.title
              FROM messages m
              JOIN chats c ON c.id = m.chat_id
              WHERE m.text <> '' AND m.text LIKE ?1 ESCAPE '!'
@@ -587,7 +590,7 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![pattern, limit], |row| {
             let message = map_message(row)?;
-            let chat_title: String = row.get(19)?;
+            let chat_title: String = row.get(21)?;
             Ok(message.map(|message| MessageSearchHit {
                 chat_title,
                 message,
@@ -754,9 +757,9 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
             (chat_id, id, sender_id, sent_at, text, outgoing, status, reply_to,
              media_id, media_kind, media_size, media_mime,
              media_width, media_height, media_duration, media_name,
-             deleted, edited, reactions)
+             deleted, edited, reactions, markup, entities)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19)",
+                 ?17, ?18, ?19, ?20, ?21)",
         params![
             message.chat_id,
             message.id,
@@ -777,6 +780,8 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
             message.deleted as i64,
             message.edited as i64,
             encode_reactions(&message.reactions),
+            encode_markup(&message.markup),
+            encode_entities(&message.entities),
         ],
     )? > 0;
     if inserted {
@@ -873,6 +878,8 @@ fn map_message(row: &Row<'_>) -> rusqlite::Result<Result<Message, StorageError>>
         deleted: row.get::<_, i64>(16)? != 0,
         edited: row.get::<_, i64>(17)? != 0,
         reactions: decode_reactions(&row.get::<_, String>(18)?),
+        markup: decode_markup(&row.get::<_, String>(19)?),
+        entities: decode_entities(&row.get::<_, String>(20)?),
     }))
 }
 
@@ -910,9 +917,40 @@ fn decode_reactions(raw: &str) -> Vec<Reaction> {
         .collect()
 }
 
+/// Inline keyboards are stored as JSON so a schema change never needs another
+/// migration; an empty string means "no keyboard".
+fn encode_markup(markup: &[Vec<InlineButton>]) -> String {
+    if markup.is_empty() {
+        return String::new();
+    }
+    serde_json::to_string(markup).unwrap_or_default()
+}
+
+fn decode_markup(raw: &str) -> Vec<Vec<InlineButton>> {
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+fn encode_entities(entities: &[MessageEntity]) -> String {
+    if entities.is_empty() {
+        return String::new();
+    }
+    serde_json::to_string(entities).unwrap_or_default()
+}
+
+fn decode_entities(raw: &str) -> Vec<MessageEntity> {
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ayu_core::model::{EntityKind, InlineButtonKind};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -971,6 +1009,8 @@ mod tests {
             deleted: false,
             edited: false,
             reactions: Vec::new(),
+            markup: Vec::new(),
+            entities: Vec::new(),
         }
     }
 
@@ -978,7 +1018,7 @@ mod tests {
     fn opens_and_migrates() {
         let db = TempDb::path();
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 6);
+        assert_eq!(store.schema_version(), 8);
         assert!(store.quick_check().unwrap());
     }
 
@@ -1195,12 +1235,14 @@ mod tests {
                      ALTER TABLE messages DROP COLUMN edited;
                      DROP TABLE IF EXISTS message_edits;
                      ALTER TABLE messages DROP COLUMN reactions;
+                     ALTER TABLE messages DROP COLUMN markup;
+                     ALTER TABLE messages DROP COLUMN entities;
                      PRAGMA user_version = 1;",
                 )
                 .unwrap();
         }
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 6);
+        assert_eq!(store.schema_version(), 8);
         assert!(store.quick_check().unwrap());
         // Backfilled from the existing message, not left at 0.
         let migrated = store.chat(10).unwrap().unwrap();
@@ -1223,7 +1265,7 @@ mod tests {
                 .join()
                 .expect("thread panicked")
                 .expect("open failed");
-            assert_eq!(version, 6);
+            assert_eq!(version, 8);
         }
     }
 
@@ -1441,5 +1483,70 @@ mod tests {
         assert_eq!(stored.reactions[0].count, 3);
         // Recording a reaction must not flag the message as text-edited.
         assert!(!stored.edited);
+    }
+
+    #[test]
+    fn inline_markup_roundtrips_through_storage() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "bot"), 0).unwrap();
+        let mut msg = message(10, 2, "/start", 100, false);
+        msg.markup = vec![
+            vec![
+                InlineButton {
+                    text: "Open".into(),
+                    kind: InlineButtonKind::Url("https://example.com".into()),
+                },
+                InlineButton {
+                    text: "Press".into(),
+                    kind: InlineButtonKind::Callback {
+                        data: vec![1, 2, 3],
+                    },
+                },
+            ],
+            vec![InlineButton {
+                text: "Copy".into(),
+                kind: InlineButtonKind::Copy("text".into()),
+            }],
+        ];
+        store.insert_message(&msg).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(stored.markup, msg.markup);
+
+        // An edit without a keyboard clears it, like Telegram does.
+        let mut edited = msg.clone();
+        edited.markup = Vec::new();
+        store.apply_edit(&edited).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert!(stored.markup.is_empty());
+    }
+
+    #[test]
+    fn entities_roundtrip_through_storage() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut msg = message(10, 3, "bold link", 100, false);
+        msg.entities = vec![
+            MessageEntity {
+                kind: EntityKind::Bold,
+                offset: 0,
+                length: 4,
+                url: None,
+            },
+            MessageEntity {
+                kind: EntityKind::TextUrl,
+                offset: 5,
+                length: 4,
+                url: Some("https://example.com".into()),
+            },
+        ];
+        store.insert_message(&msg).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(stored.entities, msg.entities);
+
+        let mut edited = msg.clone();
+        edited.entities.clear();
+        store.apply_edit(&edited).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert!(stored.entities.is_empty());
     }
 }

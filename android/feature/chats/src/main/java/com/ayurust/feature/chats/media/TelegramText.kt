@@ -59,6 +59,64 @@ internal object TelegramText {
         }
     }
 
+    /**
+     * Renders server-side [entities] (bold, italic, code, links) instead of
+     * guessing markup from the text. Offsets are UTF-16 code units, so they
+     * index the Kotlin string directly; out-of-range spans are clamped.
+     */
+    fun parseEntities(
+        text: String,
+        entities: List<com.ayurust.data.model.TextEntity>,
+        linkStyles: TextLinkStyles? = null,
+        onUrlClick: ((String) -> Unit)? = null,
+    ): AnnotatedString {
+        if (text.isEmpty()) return AnnotatedString("")
+        val rules = Rules(linkStyles, onUrlClick)
+        return buildAnnotatedString {
+            append(text)
+            entities.forEach { entity ->
+                val start = entity.offset.coerceIn(0, text.length)
+                val end = (start + entity.length).coerceIn(start, text.length)
+                if (start == end) return@forEach
+                when (entity.kind) {
+                    com.ayurust.data.model.EntityKind.BOLD ->
+                        addStyle(BoldStyle, start, end)
+                    com.ayurust.data.model.EntityKind.ITALIC ->
+                        addStyle(ItalicStyle, start, end)
+                    com.ayurust.data.model.EntityKind.UNDERLINE ->
+                        addStyle(SpanStyle(textDecoration = TextDecoration.Underline), start, end)
+                    com.ayurust.data.model.EntityKind.STRIKE ->
+                        addStyle(StrikeStyle, start, end)
+                    com.ayurust.data.model.EntityKind.CODE,
+                    com.ayurust.data.model.EntityKind.PRE,
+                    ->
+                        addStyle(CodeStyle, start, end)
+                    com.ayurust.data.model.EntityKind.TEXT_URL ->
+                        linkRange(rules, entity.url, start, end)
+                    com.ayurust.data.model.EntityKind.URL,
+                    com.ayurust.data.model.EntityKind.EMAIL,
+                    ->
+                        linkRange(rules, text.substring(start, end), start, end)
+                    com.ayurust.data.model.EntityKind.MENTION ->
+                        linkRange(rules, "https://t.me/" + text.substring(start, end).removePrefix("@"), start, end)
+                    com.ayurust.data.model.EntityKind.PHONE ->
+                        linkRange(rules, "tel:" + text.substring(start, end), start, end)
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    private fun AnnotatedString.Builder.linkRange(
+        rules: Rules,
+        url: String?,
+        start: Int,
+        end: Int,
+    ) {
+        val target = url?.takeIf { it.isNotBlank() } ?: return
+        addLink(rules.link(target), start, end)
+    }
+
     /** Per-parse link configuration; the click listener is allocated at most once. */
     private class Rules(
         private val linkStyles: TextLinkStyles?,

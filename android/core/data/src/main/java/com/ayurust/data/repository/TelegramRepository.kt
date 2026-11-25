@@ -2,10 +2,12 @@ package com.ayurust.data.repository
 
 import com.ayurust.data.bridge.AyuBridgeProvider
 import com.ayurust.data.model.Message
+import com.ayurust.data.model.PrivacyValue
 import com.ayurust.data.model.QrLoginState
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
 import kotlinx.coroutines.CancellationException
+import uniffi.ayu_ffi.FfiPrivacy
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -265,6 +267,69 @@ class TelegramRepository(
     suspend fun joinChat(link: String): Result<com.ayurust.data.model.Chat> = callResult {
         it.telegramJoinChat(link.trim())
     }
+
+    /** Presses an inline keyboard button on a bot message. */
+    suspend fun pressCallback(
+        chatId: Long,
+        messageId: Long,
+        data: ByteArray,
+    ): Result<com.ayurust.data.model.CallbackAnswer> = callResult {
+        it.telegramBotCallback(chatId, messageId, data)
+    }
+
+    /** Blocks or unblocks another account. */
+    suspend fun setBlocked(chatId: Long, blocked: Boolean): Result<Unit> = callResult {
+        it.telegramSetBlocked(chatId, blocked)
+    }
+
+    /** Groups and channels shared with another account. */
+    suspend fun commonChats(chatId: Long): Result<List<com.ayurust.data.model.CommonChat>> =
+        callResult { it.telegramCommonChats(chatId) }
+
+    /** Auto-delete period of a chat in seconds; `0` means off. */
+    suspend fun chatTtl(chatId: Long): Result<Long> = callResult { it.telegramChatTtl(chatId) }
+
+    /** Turns the auto-delete timer of a chat on or off. */
+    suspend fun setChatTtl(chatId: Long, periodSecs: Long): Result<Unit> = callResult {
+        it.telegramSetChatTtl(chatId, periodSecs)
+    }
+
+    /** Devices currently signed into the account. */
+    suspend fun sessions(): Result<List<com.ayurust.data.model.Session>> = callResult {
+        it.telegramSessions()
+    }
+
+    /** Signs another device out. */
+    suspend fun terminateSession(hash: Long): Result<Unit> = callResult {
+        it.telegramTerminateSession(hash)
+    }
+
+    /** Reads one account privacy rule: status, photo, calls, forwards. */
+    suspend fun privacy(key: String): Result<PrivacyValue> = callResult {
+        when (it.telegramPrivacy(key)) {
+            FfiPrivacy.EVERYBODY -> PrivacyValue.EVERYBODY
+            FfiPrivacy.CONTACTS -> PrivacyValue.CONTACTS
+            FfiPrivacy.NOBODY -> PrivacyValue.NOBODY
+            FfiPrivacy.CUSTOM -> PrivacyValue.CUSTOM
+        }
+    }
+
+    /** Rewrites one account privacy rule. */
+    suspend fun setPrivacy(key: String, value: PrivacyValue): Result<Unit> = callResult {
+        it.telegramSetPrivacy(
+            key,
+            when (value) {
+                PrivacyValue.EVERYBODY -> FfiPrivacy.EVERYBODY
+                PrivacyValue.CONTACTS -> FfiPrivacy.CONTACTS
+                PrivacyValue.NOBODY -> FfiPrivacy.NOBODY
+                PrivacyValue.CUSTOM -> FfiPrivacy.CUSTOM
+            },
+        )
+    }
+
+    /** Slash commands advertised by a bot in this chat. */
+    suspend fun botCommands(chatId: Long): Result<List<com.ayurust.data.model.BotCommand>> =
+        callResult { it.telegramBotCommands(chatId) }
 
     /** Creates a basic Telegram group and returns the local chat row. */
     suspend fun createGroup(

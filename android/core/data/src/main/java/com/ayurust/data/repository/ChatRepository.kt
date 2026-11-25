@@ -24,6 +24,8 @@ data class ChatListState(
     val folders: List<com.ayurust.data.model.Folder> = emptyList(),
     /** Active folder filter, `null` for "All chats". */
     val folderId: Long? = null,
+    /** Non-empty composer drafts by chat id; the list shows them instead of the last message. */
+    val drafts: Map<Long, String> = emptyMap(),
 )
 
 /**
@@ -59,12 +61,14 @@ class ChatRepository(
                 bridge.listDialogs(archived = archived, offset = 0, limit = pageSize)
             }
             val folders = withContext(dispatcher) { bridge.folders() }
+            val drafts = draftsFor(bridge, page)
             offset = page.size
             loadedArchived = archived
             _state.update {
                 it.copy(
                     chats = page,
                     folders = folders,
+                    drafts = drafts,
                     loading = false,
                     endReached = page.size < pageSize,
                 )
@@ -87,10 +91,12 @@ class ChatRepository(
                 bridge.listDialogs(current.archived, offset, pageSize)
             }
             offset += page.size
+            val drafts = draftsFor(bridge, page)
             _state.update {
                 val merged = (it.chats + page).distinctBy { chat -> chat.id }
                 it.copy(
                     chats = merged,
+                    drafts = it.drafts + drafts,
                     loadingMore = false,
                     error = null,
                     endReached = page.size < pageSize,
@@ -103,8 +109,27 @@ class ChatRepository(
         }
     }
 
-    suspend fun showArchived(archived: Boolean) {
-        val changed = mutex.withLock {
+    /** Re-reads composer drafts for the already loaded chat page. */
+    suspend fun refreshDrafts() = mutex.withLock {
+        val bridge = provider.bridge ?: return@withLock
+        val drafts = draftsFor(bridge, _state.value.chats)
+        _state.update { it.copy(drafts = drafts) }
+    }
+
+    /** Reads composer drafts for the visible page; runs off the main thread. */
+    private suspend fun draftsFor(
+        bridge: com.ayurust.data.bridge.AyuBridge,
+        chats: List<Chat>,
+    ): Map<Long, String> = withContext(dispatcher) {
+        buildMap {
+            for (chat in chats) {
+                val text = bridge.draft(chat.id)?.takeIf { it.isNotBlank() }
+                if (text != null) put(chat.id, text)
+            }
+        }
+    }
+
+    suspend fun showArchived(archived: Boolean) {        val changed = mutex.withLock {
             if (_state.value.archived == archived) return@withLock false
             offset = 0
             loadedArchived = archived

@@ -94,6 +94,57 @@ data class Message(
      * one grid; `null` means the photo is standalone.
      */
     val groupedId: Long? = null,
+    /** Inline keyboard rows attached by a bot; empty for ordinary messages. */
+    val markup: List<List<InlineButton>> = emptyList(),
+    /** Bold/italic/code/link spans sent by the server. */
+    val entities: List<TextEntity> = emptyList(),
+)
+
+/** Formatting kind of a [TextEntity]. */
+enum class EntityKind {
+    BOLD, ITALIC, UNDERLINE, STRIKE, CODE, PRE, BLOCKQUOTE, SPOILER,
+    TEXT_URL, URL, EMAIL, PHONE, MENTION, HASHTAG, BOT_COMMAND, CUSTOM_EMOJI, OTHER,
+}
+
+/**
+ * One style span. [offset] and [length] are UTF-16 code units, exactly as
+ * Telegram sends them, so they index Kotlin strings directly.
+ */
+data class TextEntity(
+    val kind: EntityKind,
+    val offset: Int,
+    val length: Int,
+    val url: String? = null,
+)
+
+/** What pressing an inline keyboard button does. */
+sealed interface InlineButtonKind {
+    /** Send the bytes back to the bot with `messages.getBotCallbackAnswer`. */
+    data class Callback(val data: ByteArray) : InlineButtonKind
+
+    /** Open the URL in the system browser. */
+    data class Url(val url: String) : InlineButtonKind
+
+    /** Open the URL as a Telegram web app. */
+    data class WebView(val url: String) : InlineButtonKind
+
+    /** Copy the text to the clipboard. */
+    data class Copy(val text: String) : InlineButtonKind
+
+    /** Switch to the bot's inline mode with a pre-filled query. */
+    data class SwitchInline(val query: String) : InlineButtonKind
+
+    /** Games, payments and disabled buttons: shown but not actionable. */
+    data object Other : InlineButtonKind
+}
+
+data class InlineButton(val text: String, val kind: InlineButtonKind)
+
+/** A bot's answer to a pressed callback button. */
+data class CallbackAnswer(
+    val message: String? = null,
+    val url: String? = null,
+    val alert: Boolean = false,
 )
 
 /** A message kept locally after being deleted on the server (anti-recall). */
@@ -249,7 +300,47 @@ data class UserProfile(
     /** Empty when the account has no bio. */
     val bio: String,
     val premium: Boolean = false,
+    /** The signed-in account has blocked this user. */
+    val blocked: Boolean = false,
+    val presence: Presence = Presence.Unknown,
 )
+
+/** Online / last seen state of another account. */
+sealed interface Presence {
+    data object Online : Presence
+    data class Offline(val wasOnline: Long) : Presence
+    data object Recently : Presence
+    data object LastWeek : Presence
+    data object LastMonth : Presence
+    data object Unknown : Presence
+}
+
+/** A group or channel shared with another account. */
+data class CommonChat(
+    val id: Long,
+    val title: String,
+    val kind: ChatKind,
+)
+
+/** One device signed into the account. */
+data class Session(
+    val hash: Long,
+    val device: String,
+    val platform: String,
+    val appName: String,
+    val ip: String,
+    val country: String,
+    val createdAt: Long,
+    val activeAt: Long,
+    /** This device is the one the app is running on. */
+    val current: Boolean,
+)
+
+/** Value of an account privacy rule. */
+enum class PrivacyValue { EVERYBODY, CONTACTS, NOBODY, CUSTOM }
+
+/** A slash command advertised by a bot. */
+data class BotCommand(val command: String, val description: String)
 
 data class Contact(
     val userId: Long,

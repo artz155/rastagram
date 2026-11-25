@@ -23,7 +23,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +40,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +65,10 @@ import com.ayurust.app.ui.components.TelegramProfileHeader
 import com.ayurust.app.ui.components.TelegramSectionGap
 import com.ayurust.app.ui.components.TelegramSectionHeader
 import com.ayurust.app.ui.components.TelegramSettingsRow
+import com.ayurust.app.ui.components.TelegramTileTone
+import com.ayurust.data.model.ChatKind
+import com.ayurust.data.model.CommonChat
+import com.ayurust.data.model.Presence
 import com.ayurust.data.model.UserProfile
 import com.ayurust.ui.components.InitialsAvatar
 import com.ayurust.ui.strings.LocalUiStrings
@@ -87,6 +97,7 @@ fun UserProfileScreen(
     chatId: Long,
     onBack: () -> Unit,
     onSendMessage: () -> Unit,
+    onOpenChat: (Long, String) -> Unit = { _, _ -> },
 ) {
     val strings = LocalUiStrings.current
     val scope = rememberCoroutineScope()
@@ -104,6 +115,17 @@ fun UserProfileScreen(
     // result of the last toggle wins over `chat.muted` until this screen closes.
     var mutedOverride by remember(chatId) { mutableStateOf<Boolean?>(null) }
     val muted = mutedOverride ?: chat?.muted ?: false
+    var blockedOverride by remember(chatId) { mutableStateOf<Boolean?>(null) }
+    var blockBusy by remember(chatId) { mutableStateOf(false) }
+    var blockConfirm by remember(chatId) { mutableStateOf(false) }
+    var common by remember(chatId) { mutableStateOf<List<CommonChat>>(emptyList()) }
+    var commonFailed by remember(chatId) { mutableStateOf(false) }
+
+    LaunchedEffect(chatId, attempt) {
+        val result = container.telegramRepository.commonChats(chatId)
+        common = result.getOrDefault(emptyList())
+        commonFailed = result.isFailure
+    }
 
     LaunchedEffect(chatId, attempt) {
         loading = true
@@ -142,8 +164,7 @@ fun UserProfileScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
+        topBar = {            TopAppBar(
                 title = { Text(strings.profile) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -167,8 +188,14 @@ fun UserProfileScreen(
                     avatarColor = chat?.avatarColor ?: 0,
                     muted = muted,
                     muteBusy = muteBusy,
+                    blocked = blockedOverride ?: current.blocked,
+                    blockBusy = blockBusy,
+                    commonChats = common,
+                    commonFailed = commonFailed,
                     strings = strings,
                     onSendMessage = onSendMessage,
+                    onOpenChat = onOpenChat,
+                    onBlockClick = { blockConfirm = true },
                     onToggleMute = {
                         val target = !muted
                         scope.launch {
@@ -192,6 +219,59 @@ fun UserProfileScreen(
             }
         }
     }
+
+    if (blockConfirm) {
+        val blocked = blockedOverride ?: profile?.blocked ?: false
+        AlertDialog(
+            onDismissRequest = { blockConfirm = false },
+            title = { Text(if (blocked) strings.unblockUser else strings.blockConfirmTitle) },
+            text = { Text(if (blocked) strings.unblockConfirmText else strings.blockConfirmText) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        blockConfirm = false
+                        val target = !blocked
+                        scope.launch {
+                            blockBusy = true
+                            container.telegramRepository.setBlocked(chatId, target)
+                                .onSuccess {
+                                    blockedOverride = target
+                                    snackbar.showSnackbar(
+                                        if (target) strings.blockUser else strings.unblockUser,
+                                    )
+                                }
+                                .onFailure { snackbar.showSnackbar(strings.actionFailed) }
+                            blockBusy = false
+                        }
+                    },
+                ) { Text(if (blocked) strings.unblockUser else strings.blockUser) }
+            },
+            dismissButton = {
+                TextButton(onClick = { blockConfirm = false }) { Text(strings.cancel) }
+            },
+        )
+    }
+}
+
+private fun presenceText(
+    presence: Presence,
+    strings: com.ayurust.ui.strings.UiStrings,
+): String? = when (presence) {
+    Presence.Online -> strings.online
+    is Presence.Offline -> {
+        val minutes = ((System.currentTimeMillis() / 1000 - presence.wasOnline) / 60)
+            .coerceAtLeast(0)
+        when {
+            minutes < 1 -> strings.online
+            minutes < 60 -> String.format(strings.lastSeenMinutes, minutes)
+            minutes < 1_440 -> String.format(strings.lastSeenHours, minutes / 60)
+            else -> String.format(strings.lastSeenDays, minutes / 1_440)
+        }
+    }
+    Presence.Recently -> strings.lastSeenRecently
+    Presence.LastWeek -> strings.lastSeenWeek
+    Presence.LastMonth -> strings.lastSeenMonth
+    Presence.Unknown -> null
 }
 
 @Composable
@@ -201,8 +281,14 @@ private fun ProfileContent(
     avatarColor: Int,
     muted: Boolean,
     muteBusy: Boolean,
+    blocked: Boolean,
+    blockBusy: Boolean,
+    commonChats: List<CommonChat>,
+    commonFailed: Boolean,
     strings: UiStrings,
     onSendMessage: () -> Unit,
+    onOpenChat: (Long, String) -> Unit,
+    onBlockClick: () -> Unit,
     onToggleMute: () -> Unit,
 ) {
     Column(
@@ -269,6 +355,9 @@ private fun ProfileContent(
         }
         TelegramSectionGap()
         TelegramSectionHeader(strings.profile)
+        presenceText(profile.presence, strings)?.let { presence ->
+            TelegramSettingsRow(title = presence, subtitle = strings.lastSeen, icon = Icons.Filled.Schedule)
+        }
         if (phone != null) {
             TelegramSettingsRow(title = phone, subtitle = strings.phoneNumber)
         }
@@ -276,6 +365,31 @@ private fun ProfileContent(
             TelegramSettingsRow(title = username, subtitle = strings.username)
         }
         TelegramSettingsRow(title = profile.bio.ifBlank { NO_BIO_LABEL }, subtitle = strings.bio, divider = false)
+        TelegramSettingsRow(
+            title = if (blocked) strings.unblockUser else strings.blockUser,
+            icon = Icons.Filled.Block,
+            tone = TelegramTileTone.Red,
+            enabled = !blockBusy,
+            divider = false,
+            onClick = onBlockClick,
+        )
+        if (commonChats.isNotEmpty() || !commonFailed) {
+            TelegramSectionGap()
+            TelegramSectionHeader(strings.commonChats)
+            if (commonChats.isEmpty()) {
+                TelegramSettingsRow(title = strings.commonChatsEmpty, divider = false)
+            } else {
+                commonChats.forEachIndexed { index, chat ->
+                    TelegramSettingsRow(
+                        title = chat.title,
+                        subtitle = if (chat.kind == ChatKind.CHANNEL) strings.channel else strings.group,
+                        icon = if (chat.kind == ChatKind.CHANNEL) Icons.Filled.Campaign else Icons.Filled.Group,
+                        divider = index != commonChats.lastIndex,
+                        onClick = { onOpenChat(chat.id, chat.title) },
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -35,6 +35,8 @@ import uniffi.ayu_ffi.FfiGhostAction
 import uniffi.ayu_ffi.FfiGhostDecision
 import uniffi.ayu_ffi.FfiGhostSettings
 import uniffi.ayu_ffi.FfiGhostSettingsPatch
+import uniffi.ayu_ffi.FfiInlineButton
+import uniffi.ayu_ffi.FfiInlineButtonKind
 import uniffi.ayu_ffi.FfiLifecycleEffect
 import uniffi.ayu_ffi.FfiQrLogin
 import uniffi.ayu_ffi.FfiLoginStep
@@ -47,7 +49,10 @@ import uniffi.ayu_ffi.FfiLifecycleState
 import uniffi.ayu_ffi.FfiMedia
 import uniffi.ayu_ffi.FfiMediaKind
 import uniffi.ayu_ffi.FfiMessage
+import uniffi.ayu_ffi.FfiMessageEntity
+import uniffi.ayu_ffi.FfiEntityKind
 import uniffi.ayu_ffi.FfiMessageStatus
+import uniffi.ayu_ffi.FfiPresence
 import uniffi.ayu_ffi.FfiPoll
 import uniffi.ayu_ffi.FfiPollOption
 import uniffi.ayu_ffi.FfiReaction
@@ -382,6 +387,88 @@ class NativeAyuBridge private constructor(
         core.telegramJoinChat(link).toDomain()
     }
 
+    override suspend fun telegramBotCallback(
+        chatId: Long,
+        messageId: Long,
+        data: ByteArray,
+    ): com.ayurust.data.model.CallbackAnswer = call {
+        val answer = core.telegramBotCallback(chatId, messageId, data)
+        com.ayurust.data.model.CallbackAnswer(
+            message = answer.message,
+            url = answer.url,
+            alert = answer.alert,
+        )
+    }
+
+    override suspend fun telegramSetBlocked(chatId: Long, blocked: Boolean) = call {
+        core.telegramSetBlocked(chatId, blocked)
+    }
+
+    override suspend fun telegramChatTtl(chatId: Long): Long = call {
+        core.telegramChatTtl(chatId)
+    }
+
+    override suspend fun telegramSetChatTtl(chatId: Long, periodSecs: Long) = call {
+        core.telegramSetChatTtl(chatId, periodSecs)
+    }
+
+    override suspend fun telegramSessions(): List<com.ayurust.data.model.Session> = call {
+        core.telegramSessions().map { session ->
+            com.ayurust.data.model.Session(
+                hash = session.hash,
+                device = session.device,
+                platform = session.platform,
+                appName = session.appName,
+                ip = session.ip,
+                country = session.country,
+                createdAt = session.createdAt,
+                activeAt = session.activeAt,
+                current = session.current,
+            )
+        }
+    }
+
+    override suspend fun telegramTerminateSession(hash: Long) = call {
+        core.telegramTerminateSession(hash)
+    }
+
+    override suspend fun telegramPrivacy(key: String): uniffi.ayu_ffi.FfiPrivacy = call {
+        core.telegramPrivacy(key)
+    }
+
+    override suspend fun telegramSetPrivacy(key: String, value: uniffi.ayu_ffi.FfiPrivacy) =
+        call { core.telegramSetPrivacy(key, value) }
+
+    override suspend fun telegramBotCommands(
+        chatId: Long,
+    ): List<com.ayurust.data.model.BotCommand> = call {
+        core.telegramBotCommands(chatId).map { command ->
+            com.ayurust.data.model.BotCommand(
+                command = command.command,
+                description = command.description,
+            )
+        }
+    }
+
+    override suspend fun telegramCommonChats(
+        chatId: Long,
+        limit: Int,
+    ): List<com.ayurust.data.model.CommonChat> = call {
+        core.telegramCommonChats(chatId, limit.toUInt()).map { chat ->
+            com.ayurust.data.model.CommonChat(
+                id = chat.id,
+                title = chat.title,
+                kind = when (chat.kind) {
+                    FfiChatKind.PRIVATE -> ChatKind.PRIVATE
+                    FfiChatKind.GROUP -> ChatKind.GROUP
+                    FfiChatKind.CHANNEL -> ChatKind.CHANNEL
+                    FfiChatKind.SAVED_MESSAGES -> ChatKind.SAVED_MESSAGES
+                    FfiChatKind.SECRET -> ChatKind.SECRET
+                },
+            )
+        }
+    }
+
     override suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat = call {
         core.telegramCreateGroup(title, memberIds).toDomain()
     }
@@ -622,6 +709,16 @@ class NativeAyuBridge private constructor(
                     phone = profile.phone,
                     bio = profile.bio,
                     premium = profile.premium,
+                    blocked = profile.blocked,
+                    presence = when (val presence = profile.presence) {
+                        is FfiPresence.Online -> com.ayurust.data.model.Presence.Online
+                        is FfiPresence.Offline ->
+                            com.ayurust.data.model.Presence.Offline(presence.wasOnline)
+                        is FfiPresence.Recently -> com.ayurust.data.model.Presence.Recently
+                        is FfiPresence.LastWeek -> com.ayurust.data.model.Presence.LastWeek
+                        is FfiPresence.LastMonth -> com.ayurust.data.model.Presence.LastMonth
+                        is FfiPresence.Unknown -> com.ayurust.data.model.Presence.Unknown
+                    },
                 )
             }
         }
@@ -886,7 +983,53 @@ private fun FfiMessage.toDomain(): Message = Message(
     },
     poll = poll?.toDomain(),
     groupedId = groupedId,
+    markup = markup.map { row -> row.map { it.toDomain() } },
+    entities = entities.map { entity ->
+        com.ayurust.data.model.TextEntity(
+            kind = when (entity.kind) {
+                FfiEntityKind.BOLD -> com.ayurust.data.model.EntityKind.BOLD
+                FfiEntityKind.ITALIC -> com.ayurust.data.model.EntityKind.ITALIC
+                FfiEntityKind.UNDERLINE -> com.ayurust.data.model.EntityKind.UNDERLINE
+                FfiEntityKind.STRIKE -> com.ayurust.data.model.EntityKind.STRIKE
+                FfiEntityKind.CODE -> com.ayurust.data.model.EntityKind.CODE
+                FfiEntityKind.PRE -> com.ayurust.data.model.EntityKind.PRE
+                FfiEntityKind.BLOCKQUOTE -> com.ayurust.data.model.EntityKind.BLOCKQUOTE
+                FfiEntityKind.SPOILER -> com.ayurust.data.model.EntityKind.SPOILER
+                FfiEntityKind.TEXT_URL -> com.ayurust.data.model.EntityKind.TEXT_URL
+                FfiEntityKind.URL -> com.ayurust.data.model.EntityKind.URL
+                FfiEntityKind.EMAIL -> com.ayurust.data.model.EntityKind.EMAIL
+                FfiEntityKind.PHONE -> com.ayurust.data.model.EntityKind.PHONE
+                FfiEntityKind.MENTION -> com.ayurust.data.model.EntityKind.MENTION
+                FfiEntityKind.HASHTAG -> com.ayurust.data.model.EntityKind.HASHTAG
+                FfiEntityKind.BOT_COMMAND -> com.ayurust.data.model.EntityKind.BOT_COMMAND
+                FfiEntityKind.CUSTOM_EMOJI -> com.ayurust.data.model.EntityKind.CUSTOM_EMOJI
+                FfiEntityKind.OTHER -> com.ayurust.data.model.EntityKind.OTHER
+            },
+            offset = entity.offset.toInt(),
+            length = entity.length.toInt(),
+            url = entity.url,
+        )
+    },
 )
+
+private fun FfiInlineButton.toDomain(): com.ayurust.data.model.InlineButton =
+    com.ayurust.data.model.InlineButton(
+        text = text,
+        kind = when (val kind = kind) {
+            is FfiInlineButtonKind.Callback ->
+                com.ayurust.data.model.InlineButtonKind.Callback(kind.data)
+            is FfiInlineButtonKind.Url ->
+                com.ayurust.data.model.InlineButtonKind.Url(kind.url)
+            is FfiInlineButtonKind.WebView ->
+                com.ayurust.data.model.InlineButtonKind.WebView(kind.url)
+            is FfiInlineButtonKind.Copy ->
+                com.ayurust.data.model.InlineButtonKind.Copy(kind.text)
+            is FfiInlineButtonKind.SwitchInline ->
+                com.ayurust.data.model.InlineButtonKind.SwitchInline(kind.query)
+            is FfiInlineButtonKind.Other ->
+                com.ayurust.data.model.InlineButtonKind.Other
+        },
+    )
 
 private fun Message.toFfi(): FfiMessage = FfiMessage(
     id = id,
@@ -934,6 +1077,51 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
     },
     poll = poll?.toFfi(),
     groupedId = groupedId,
+    markup = markup.map { row -> row.map { it.toFfi() } },
+    entities = entities.map { entity ->
+        FfiMessageEntity(
+            kind = when (entity.kind) {
+                com.ayurust.data.model.EntityKind.BOLD -> FfiEntityKind.BOLD
+                com.ayurust.data.model.EntityKind.ITALIC -> FfiEntityKind.ITALIC
+                com.ayurust.data.model.EntityKind.UNDERLINE -> FfiEntityKind.UNDERLINE
+                com.ayurust.data.model.EntityKind.STRIKE -> FfiEntityKind.STRIKE
+                com.ayurust.data.model.EntityKind.CODE -> FfiEntityKind.CODE
+                com.ayurust.data.model.EntityKind.PRE -> FfiEntityKind.PRE
+                com.ayurust.data.model.EntityKind.BLOCKQUOTE -> FfiEntityKind.BLOCKQUOTE
+                com.ayurust.data.model.EntityKind.SPOILER -> FfiEntityKind.SPOILER
+                com.ayurust.data.model.EntityKind.TEXT_URL -> FfiEntityKind.TEXT_URL
+                com.ayurust.data.model.EntityKind.URL -> FfiEntityKind.URL
+                com.ayurust.data.model.EntityKind.EMAIL -> FfiEntityKind.EMAIL
+                com.ayurust.data.model.EntityKind.PHONE -> FfiEntityKind.PHONE
+                com.ayurust.data.model.EntityKind.MENTION -> FfiEntityKind.MENTION
+                com.ayurust.data.model.EntityKind.HASHTAG -> FfiEntityKind.HASHTAG
+                com.ayurust.data.model.EntityKind.BOT_COMMAND -> FfiEntityKind.BOT_COMMAND
+                com.ayurust.data.model.EntityKind.CUSTOM_EMOJI -> FfiEntityKind.CUSTOM_EMOJI
+                com.ayurust.data.model.EntityKind.OTHER -> FfiEntityKind.OTHER
+            },
+            offset = entity.offset.toUInt(),
+            length = entity.length.toUInt(),
+            url = entity.url,
+        )
+    },
+)
+
+private fun com.ayurust.data.model.InlineButton.toFfi(): FfiInlineButton = FfiInlineButton(
+    text = text,
+    kind = when (val kind = kind) {
+        is com.ayurust.data.model.InlineButtonKind.Callback ->
+            FfiInlineButtonKind.Callback(kind.data)
+        is com.ayurust.data.model.InlineButtonKind.Url ->
+            FfiInlineButtonKind.Url(kind.url)
+        is com.ayurust.data.model.InlineButtonKind.WebView ->
+            FfiInlineButtonKind.WebView(kind.url)
+        is com.ayurust.data.model.InlineButtonKind.Copy ->
+            FfiInlineButtonKind.Copy(kind.text)
+        is com.ayurust.data.model.InlineButtonKind.SwitchInline ->
+            FfiInlineButtonKind.SwitchInline(kind.query)
+        is com.ayurust.data.model.InlineButtonKind.Other ->
+            FfiInlineButtonKind.Other
+    },
 )
 
 private fun FfiPoll.toDomain(): Poll = Poll(

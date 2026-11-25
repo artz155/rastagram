@@ -121,7 +121,18 @@ interface AyuBridge {
     suspend fun telegramPinMessage(chatId: Long, messageId: Long, pinned: Boolean): Message?
     suspend fun telegramTranslateMessage(chatId: Long, messageId: Long, toLang: String): String
     suspend fun telegramStartChat(username: String): Chat
-    suspend fun telegramJoinChat(link: String): Chat    suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat
+    suspend fun telegramJoinChat(link: String): Chat
+    suspend fun telegramBotCallback(chatId: Long, messageId: Long, data: ByteArray): com.ayurust.data.model.CallbackAnswer
+    suspend fun telegramSetBlocked(chatId: Long, blocked: Boolean)
+    suspend fun telegramChatTtl(chatId: Long): Long
+    suspend fun telegramSetChatTtl(chatId: Long, periodSecs: Long)
+    suspend fun telegramSessions(): List<com.ayurust.data.model.Session>
+    suspend fun telegramTerminateSession(hash: Long)
+    suspend fun telegramPrivacy(key: String): uniffi.ayu_ffi.FfiPrivacy
+    suspend fun telegramSetPrivacy(key: String, value: uniffi.ayu_ffi.FfiPrivacy)
+    suspend fun telegramBotCommands(chatId: Long): List<com.ayurust.data.model.BotCommand>
+    suspend fun telegramCommonChats(chatId: Long, limit: Int = 50): List<com.ayurust.data.model.CommonChat>
+    suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat
     suspend fun telegramCreateChannel(title: String, about: String): Chat
     suspend fun telegramContacts(): List<com.ayurust.data.model.Contact>
     /** Recent members of a group, megagroup or channel. */

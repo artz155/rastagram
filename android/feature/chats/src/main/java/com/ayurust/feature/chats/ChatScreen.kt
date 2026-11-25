@@ -118,6 +118,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.MediaKind
+import com.ayurust.data.model.InlineButton
 import com.ayurust.data.model.Message
 import com.ayurust.feature.chats.media.MediaViewer
 import com.ayurust.feature.chats.media.AlbumBubble
@@ -196,6 +197,7 @@ fun ChatScreen(
     onVideoPicked: (android.net.Uri) -> Unit = {},
     onFilePicked: (android.net.Uri) -> Unit = {},
     onVotePoll: (Message, Int) -> Unit = { _, _ -> },
+    onInlineButton: (Message, InlineButton) -> Unit = { _, _ -> },
     onSendPoll: (String, List<String>, Boolean, Int?) -> Unit = { _, _, _, _ -> },
     onSendLocation: (Double, Double) -> Unit = { _, _ -> },
     active: Boolean = true,
@@ -229,6 +231,22 @@ fun ChatScreen(
     LaunchedEffect(state.notice) {
         state.notice?.let { message ->
             android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    fun handleInlineButton(message: Message, button: InlineButton) {
+        when (val kind = button.kind) {
+            is com.ayurust.data.model.InlineButtonKind.Callback -> onInlineButton(message, button)
+            is com.ayurust.data.model.InlineButtonKind.Url ->
+                runCatching { uriHandler.openUri(kind.url) }
+            is com.ayurust.data.model.InlineButtonKind.WebView ->
+                runCatching { uriHandler.openUri(kind.url) }
+            is com.ayurust.data.model.InlineButtonKind.Copy ->
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(kind.text))
+            is com.ayurust.data.model.InlineButtonKind.SwitchInline ->
+                onDraftChange(kind.query)
+            com.ayurust.data.model.InlineButtonKind.Other -> Unit
         }
     }
 
@@ -608,6 +626,7 @@ fun ChatScreen(
                                                         selected = message.id in state.selectedIds,
                                                         onReaction = onReaction,
                                                         onVote = onVotePoll,
+                                                        onInlineButton = { button -> handleInlineButton(message, button) },
                                                         voicePlayback = state.voicePlayback,
                                                         onVoiceToggle = onToggleVoice,
                                                         joinsPrevious = previous != null &&
@@ -691,6 +710,7 @@ fun ChatScreen(
                     draft = state.draft,
                     replyingTo = state.replyingTo,
                     editing = state.editing,
+                    botCommands = state.botCommands,
                     onDraftChange = onDraftChange,
                     onCancelReply = onCancelReply,
                     onCancelEdit = onCancelEdit,
@@ -1114,6 +1134,7 @@ private fun Composer(
     draft: String,
     replyingTo: Message?,
     editing: Message? = null,
+    botCommands: List<com.ayurust.data.model.BotCommand> = emptyList(),
     onDraftChange: (String) -> Unit,
     onCancelReply: () -> Unit,
     onCancelEdit: () -> Unit = {},
@@ -1172,6 +1193,36 @@ private fun Composer(
     Surface(color = colors.surface) {
         Column {
             HorizontalDivider(color = colors.outlineVariant)
+            val commandQuery = draft.takeIf { it.startsWith("/") && !it.contains(' ') }
+                ?.removePrefix("/")?.lowercase()
+            val commandMatches = if (commandQuery != null) {
+                botCommands.filter { it.command.lowercase().startsWith(commandQuery) }.take(4)
+            } else {
+                emptyList()
+            }
+            commandMatches.forEach { command ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onDraftChange("/${command.command} ") }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "/${command.command}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = command.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             AnimatedComposerBanner("Replying to", replyingTo, "Cancel reply", onCancelReply)
             AnimatedComposerBanner("Editing message", editing, "Cancel edit", onCancelEdit)
             error?.let {

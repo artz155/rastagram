@@ -18,7 +18,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::session::FileSession;
-use ayu_core::model::{MediaKind, MediaRef, Reaction};
+use ayu_core::model::{
+    EntityKind, InlineButton, InlineButtonKind, MediaKind, MediaRef, MessageEntity, Reaction,
+};
 use grammers_client::client::PasswordToken;
 use grammers_client::media::Media;
 use grammers_client::message::InputMessage;
@@ -103,6 +105,16 @@ pub struct RemotePollOption {
     pub voters: i64,
 }
 
+/// Answer to a pressed inline keyboard button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotCallbackAnswer {
+    /// Toast text, or the body of an alert dialog when `alert` is set.
+    pub message: Option<String>,
+    /// URL the bot wants the client to open.
+    pub url: Option<String>,
+    pub alert: bool,
+}
+
 /// Poll or quiz attached to a message. `chosen` is the index of the answer the
 /// signed-in account voted for, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +143,10 @@ pub struct RemoteMessage {
     /// Album this message belongs to. Telegram assigns one id to every photo
     /// sent in a single `messages.sendMultiMedia` request.
     pub grouped_id: Option<i64>,
+    /// Inline keyboard rows attached to a bot message; empty for normal chats.
+    pub markup: Vec<Vec<InlineButton>>,
+    /// Server-side formatting of `text`.
+    pub entities: Vec<MessageEntity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,7 +179,87 @@ pub struct RemoteSelfProfile {
     pub premium: bool,
 }
 
-/// Public profile of another account, shown when a private chat title is
+/// Value of an account privacy rule as the settings screen understands it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemotePrivacy {
+    Everybody,
+    Contacts,
+    Nobody,
+    /// Allow/deny lists that the three presets cannot express.
+    Custom,
+}
+
+fn privacy_key(name: &str) -> Result<grammers_client::tl::enums::InputPrivacyKey, MtError> {
+    use grammers_client::tl;
+    Ok(match name {
+        "status" => tl::enums::InputPrivacyKey::StatusTimestamp,
+        "photo" => tl::enums::InputPrivacyKey::ProfilePhoto,
+        "calls" => tl::enums::InputPrivacyKey::PhoneCall,
+        "forwards" => tl::enums::InputPrivacyKey::Forwards,
+        "phone" => tl::enums::InputPrivacyKey::PhoneNumber,
+        "voice" => tl::enums::InputPrivacyKey::VoiceMessages,
+        "birthday" => tl::enums::InputPrivacyKey::Birthday,
+        other => return Err(MtError::Config(format!("unknown privacy key {other:?}"))),
+    })
+}
+
+fn privacy_from_rules(rules: &[grammers_client::tl::enums::PrivacyRule]) -> RemotePrivacy {
+    use grammers_client::tl;
+    if rules
+        .iter()
+        .any(|rule| matches!(rule, tl::enums::PrivacyRule::PrivacyValueAllowAll))
+    {
+        RemotePrivacy::Everybody
+    } else if rules
+        .iter()
+        .any(|rule| matches!(rule, tl::enums::PrivacyRule::PrivacyValueAllowContacts))
+    {
+        RemotePrivacy::Contacts
+    } else if rules
+        .iter()
+        .any(|rule| matches!(rule, tl::enums::PrivacyRule::PrivacyValueDisallowAll))
+    {
+        RemotePrivacy::Nobody
+    } else {
+        RemotePrivacy::Custom
+    }
+}
+
+/// Presence of another account as shown on the profile screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemotePresence {
+    Online,
+    /// Last seen at this Unix timestamp.
+    Offline(i64),
+    /// Telegram hides the exact time beyond these buckets.
+    Recently,
+    LastWeek,
+    LastMonth,
+    Unknown,
+}
+
+/// One `/command` a bot advertises.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteBotCommand {
+    pub command: String,
+    pub description: String,
+}
+
+/// One active Telegram session (device) of the signed-in account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteSession {
+    pub hash: i64,
+    pub device: String,
+    pub platform: String,
+    pub app_name: String,
+    pub ip: String,
+    pub country: String,
+    pub created_at: i64,
+    pub active_at: i64,
+    pub current: bool,
+}
+
+/// Full profile of another account, shown when a private chat title is
 /// tapped. `bio` is empty when the account has no `about` text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteUserProfile {
@@ -173,6 +269,10 @@ pub struct RemoteUserProfile {
     pub phone: Option<String>,
     pub bio: String,
     pub premium: bool,
+    /// The signed-in account has blocked this user.
+    pub blocked: bool,
+    /// Online / last seen state.
+    pub presence: RemotePresence,
 }
 
 /// One story item, flattened for the UI.
@@ -690,6 +790,8 @@ impl TelegramSession {
                         reactions: Vec::new(),
                         poll: None,
                         grouped_id: message.grouped_id,
+                        markup: Vec::new(),
+                        entities: Vec::new(),
                     },
                 );
             }
@@ -889,6 +991,8 @@ impl TelegramSession {
                     reactions: remote_reactions(message),
                     poll: media.as_ref().and_then(media_poll),
                     grouped_id: message.grouped_id(),
+                    markup: message_markup(message),
+                    entities: message_entities(message),
                 }
             });
             result.push(RemoteDialog {
@@ -945,6 +1049,8 @@ impl TelegramSession {
                 reactions: remote_reactions(&message),
                 poll: media.as_ref().and_then(media_poll),
                 grouped_id: message.grouped_id(),
+                markup: message_markup(&message),
+                entities: message_entities(&message),
             });
         }
         Ok(result)
@@ -982,6 +1088,8 @@ impl TelegramSession {
             reactions: Vec::new(),
             poll: None,
             grouped_id: None,
+            markup: Vec::new(),
+            entities: Vec::new(),
         })
     }
 
@@ -1365,6 +1473,140 @@ impl TelegramSession {
     }
 
     /// Saved contacts with names, usernames and phone numbers.
+    /// Slash commands advertised by a bot. Non-bot chats and bots with no
+    /// command list return an empty vector; failures are not fatal for the UI.
+    pub fn bot_commands(&mut self, chat_id: i64) -> Result<Vec<RemoteBotCommand>, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        if let Ok(peer) = self.peer_ref(chat_id) {
+            if peer.id.kind() != PeerKind::User {
+                return Ok(Vec::new());
+            }
+            let Some(user_id) = peer.id.bare_id() else {
+                return Ok(Vec::new());
+            };
+            let bot = tl::enums::InputUser::User(tl::types::InputUser {
+                user_id,
+                access_hash: peer.auth.hash(),
+            });
+            let response = self.runtime.block_on(
+                self.client
+                    .invoke(&tl::functions::users::GetFullUser { id: bot }),
+            );
+            let Ok(tl::enums::users::UserFull::Full(full)) = response else {
+                return Ok(Vec::new());
+            };
+            let tl::enums::UserFull::Full(user) = full.full_user;
+            let Some(tl::enums::BotInfo::Info(info)) = user.bot_info else {
+                return Ok(Vec::new());
+            };
+            return Ok(info
+                .commands
+                .unwrap_or_default()
+                .into_iter()
+                .map(|command| {
+                    let tl::enums::BotCommand::Command(command) = command;
+                    RemoteBotCommand {
+                        command: command.command,
+                        description: command.description,
+                    }
+                })
+                .collect());
+        }
+        Ok(Vec::new())
+    }
+
+    /// Current value of one account privacy rule.
+    pub fn privacy(&mut self, key: &str) -> Result<RemotePrivacy, MtError> {
+        use grammers_client::tl;
+
+        let key = privacy_key(key)?;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::account::GetPrivacy { key }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::account::PrivacyRules::Rules(rules) = response;
+        Ok(privacy_from_rules(&rules.rules))
+    }
+
+    /// Rewrites one account privacy rule. Custom user lists are replaced, which
+    /// matches the three presets the settings screen offers.
+    pub fn set_privacy(&mut self, key: &str, value: RemotePrivacy) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        let key = privacy_key(key)?;
+        let rule = match value {
+            RemotePrivacy::Everybody => tl::enums::InputPrivacyRule::InputPrivacyValueAllowAll,
+            RemotePrivacy::Contacts => tl::enums::InputPrivacyRule::InputPrivacyValueAllowContacts,
+            RemotePrivacy::Nobody => tl::enums::InputPrivacyRule::InputPrivacyValueDisallowAll,
+            RemotePrivacy::Custom => {
+                return Err(MtError::Config(
+                    "custom privacy lists cannot be set from this screen".into(),
+                ))
+            }
+        };
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::account::SetPrivacy {
+                key,
+                rules: vec![rule],
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Devices currently signed into this account.
+    pub fn sessions(&mut self) -> Result<Vec<RemoteSession>, MtError> {
+        use grammers_client::tl;
+
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::account::GetAuthorizations {}),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::account::Authorizations::Authorizations(list) = response;
+        Ok(list
+            .authorizations
+            .into_iter()
+            .map(|session| {
+                let tl::enums::Authorization::Authorization(raw) = session;
+                RemoteSession {
+                    hash: raw.hash,
+                    device: raw.device_model,
+                    platform: raw.platform,
+                    app_name: raw.app_name,
+                    ip: raw.ip,
+                    country: raw.country,
+                    created_at: i64::from(raw.date_created),
+                    active_at: i64::from(raw.date_active),
+                    current: raw.current,
+                }
+            })
+            .collect())
+    }
+
+    /// Signs another device out by its session hash.
+    pub fn terminate_session(&mut self, hash: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        let confirmed = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::account::ResetAuthorization { hash }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        if !confirmed {
+            return Err(MtError::Session("session termination was refused".into()));
+        }
+        Ok(())
+    }
+
     pub fn fetch_contacts(&mut self) -> Result<Vec<RemoteContact>, MtError> {
         use grammers_client::tl;
         let response = self
@@ -1476,6 +1718,172 @@ impl TelegramSession {
             }
         }
         Ok(resolved)
+    }
+
+    /// Auto-delete period of a chat in seconds; `0` means the timer is off.
+    pub fn chat_ttl(&mut self, chat_id: i64) -> Result<i64, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        let period = match peer.id.kind() {
+            PeerKind::User => {
+                let user_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Config("not a user profile".into()))?;
+                let input = tl::enums::InputUser::User(tl::types::InputUser {
+                    user_id,
+                    access_hash: peer.auth.hash(),
+                });
+                let response = self
+                    .runtime
+                    .block_on(
+                        self.client
+                            .invoke(&tl::functions::users::GetFullUser { id: input }),
+                    )
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+                let tl::enums::users::UserFull::Full(full) = response;
+                match full.full_user {
+                    tl::enums::UserFull::Full(user) => user.ttl_period,
+                }
+            }
+            PeerKind::Chat => {
+                let chat_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Config("chat has no id".into()))?;
+                let response = self
+                    .runtime
+                    .block_on(
+                        self.client
+                            .invoke(&tl::functions::messages::GetFullChat { chat_id }),
+                    )
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+                full_chat_ttl(response)
+            }
+            PeerKind::Channel => {
+                let channel_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Config("channel has no id".into()))?;
+                let channel = tl::enums::InputChannel::Channel(tl::types::InputChannel {
+                    channel_id,
+                    access_hash: peer.auth.hash(),
+                });
+                let response = self
+                    .runtime
+                    .block_on(
+                        self.client
+                            .invoke(&tl::functions::channels::GetFullChannel { channel }),
+                    )
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+                full_chat_ttl(response)
+            }
+        };
+        Ok(i64::from(period.unwrap_or(0)))
+    }
+
+    /// Turns the auto-delete timer of a chat on or off. The server answers with
+    /// a service message, so the UI only needs to reload the chat.
+    pub fn set_history_ttl(&mut self, chat_id: i64, period_secs: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        let peer = self.peer_ref(chat_id)?;
+        let input: tl::enums::InputPeer = peer.into();
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::messages::SetHistoryTtl {
+                peer: input,
+                period: period_secs.clamp(0, i32::MAX as i64) as i32,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Blocks or unblocks another account. Both calls are idempotent on the
+    /// server, so the UI can toggle without re-reading the current state.
+    pub fn set_blocked(&mut self, chat_id: i64, blocked: bool) -> Result<(), MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(chat_id)?;
+        let input: tl::enums::InputPeer = peer.into();
+        let result = if blocked {
+            self.runtime
+                .block_on(self.client.invoke(&tl::functions::contacts::Block {
+                    my_stories_from: false,
+                    id: input,
+                }))
+        } else {
+            self.runtime
+                .block_on(self.client.invoke(&tl::functions::contacts::Unblock {
+                    my_stories_from: false,
+                    id: input,
+                }))
+        };
+        result.map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Groups and channels shared with another account, newest activity first.
+    pub fn common_chats(&mut self, chat_id: i64, limit: u32) -> Result<Vec<ResolvedChat>, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::{PeerId, PeerKind};
+
+        let peer = self.peer_ref(chat_id)?;
+        if peer.id.kind() != PeerKind::User {
+            return Err(MtError::Config("common chats need a user".into()));
+        }
+        let user_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Config("common chats need a user".into()))?;
+        let input = tl::enums::InputUser::User(tl::types::InputUser {
+            user_id,
+            access_hash: peer.auth.hash(),
+        });
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::GetCommonChats {
+                        user_id: input,
+                        max_id: 0,
+                        limit: limit.clamp(1, 100) as i32,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let chats = match response {
+            tl::enums::messages::Chats::Chats(list) => list.chats,
+            tl::enums::messages::Chats::Slice(slice) => slice.chats,
+        };
+        let mut result = Vec::new();
+        for chat in chats {
+            let (peer_id, kind) = match &chat {
+                tl::enums::Chat::Chat(raw) => (PeerId::chat(raw.id), RemoteChatKind::Group),
+                tl::enums::Chat::Channel(raw) => (
+                    PeerId::channel(raw.id),
+                    if raw.megagroup {
+                        RemoteChatKind::Group
+                    } else {
+                        RemoteChatKind::Channel
+                    },
+                ),
+                _ => continue,
+            };
+            let Some(id) = peer_id.and_then(|id| id.bot_api_dialog_id()) else {
+                continue;
+            };
+            let title = match &chat {
+                tl::enums::Chat::Chat(raw) => raw.title.clone(),
+                tl::enums::Chat::Channel(raw) => raw.title.clone(),
+                _ => String::new(),
+            };
+            result.push(ResolvedChat {
+                chat_id: id,
+                title,
+                kind,
+            });
+        }
+        Ok(result)
     }
 
     /// Caches a freshly joined peer and maps it to the UI model.
@@ -2017,6 +2425,8 @@ impl TelegramSession {
             phone: user.phone.clone(),
             bio: about,
             premium: user.premium,
+            blocked: full_user.blocked,
+            presence: remote_presence(user.status.as_ref()),
         })
     }
 
@@ -2481,6 +2891,37 @@ impl TelegramSession {
 
     /// Sends a one-shot typing action. The Ghost policy is applied by the FFI
     /// facade before this method is called.
+    /// Presses an inline keyboard button on a bot message. The bot responds
+    /// with a toast/alert text, a URL to open, or nothing at all.
+    pub fn press_callback(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        data: &[u8],
+    ) -> Result<BotCallbackAnswer, MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(chat_id)?;
+        let answer = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::GetBotCallbackAnswer {
+                        game: false,
+                        peer: peer.into(),
+                        msg_id: message_id as i32,
+                        data: Some(data.to_vec()),
+                        password: None,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::messages::BotCallbackAnswer::Answer(answer) = answer;
+        Ok(BotCallbackAnswer {
+            message: answer.message,
+            url: answer.url,
+            alert: answer.alert,
+        })
+    }
+
     pub fn set_typing(&mut self, chat_id: i64) -> Result<(), MtError> {
         use grammers_client::tl::enums::SendMessageAction;
         let peer = self.peer_ref(chat_id)?;
@@ -3452,6 +3893,18 @@ fn document_is_animated(document: &grammers_client::media::Document) -> bool {
         .unwrap_or(false)
 }
 
+/// Auto-delete period from a `messages.getFullChat`/`getFullChannel` answer.
+fn full_chat_ttl(response: grammers_client::tl::enums::messages::ChatFull) -> Option<i32> {
+    use grammers_client::tl;
+    let tl::enums::messages::ChatFull::Full(full) = response;
+    match full.full_chat {
+        tl::enums::ChatFull::Full(chat) => chat.ttl_period,
+        tl::enums::ChatFull::ChannelFull(channel) => channel.ttl_period,
+        // Community (topic group) full info has no TTL field in this layer.
+        tl::enums::ChatFull::CommunityFull(_) => None,
+    }
+}
+
 fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteMessage> {
     let chat_id = message.peer_id().bot_api_dialog_id()?;
     let media = message.media();
@@ -3469,7 +3922,69 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
         reactions: remote_reactions(message),
         poll: media.as_ref().and_then(media_poll),
         grouped_id: message.grouped_id(),
+        markup: message_markup(message),
+        entities: message_entities(message),
     })
+}
+
+/// Formatting spans of a grammers message.
+fn message_entities(message: &grammers_client::message::Message) -> Vec<MessageEntity> {
+    match &message.raw {
+        grammers_client::tl::enums::Message::Message(raw) => remote_entities(raw.entities.as_ref()),
+        _ => Vec::new(),
+    }
+}
+
+/// Maps TL formatting entities into the storage/UI representation.
+fn remote_entities(
+    entities: Option<&Vec<grammers_client::tl::enums::MessageEntity>>,
+) -> Vec<MessageEntity> {
+    use grammers_client::tl;
+    let Some(entities) = entities else {
+        return Vec::new();
+    };
+    entities
+        .iter()
+        .map(|entity| {
+            let (kind, url) = match entity {
+                tl::enums::MessageEntity::Bold(_) => (EntityKind::Bold, None),
+                tl::enums::MessageEntity::Italic(_) => (EntityKind::Italic, None),
+                tl::enums::MessageEntity::Underline(_) => (EntityKind::Underline, None),
+                tl::enums::MessageEntity::Strike(_) => (EntityKind::Strike, None),
+                tl::enums::MessageEntity::Code(_) => (EntityKind::Code, None),
+                tl::enums::MessageEntity::Pre(_) => (EntityKind::Pre, None),
+                tl::enums::MessageEntity::Blockquote(_) => (EntityKind::Blockquote, None),
+                tl::enums::MessageEntity::Spoiler(_) => (EntityKind::Spoiler, None),
+                tl::enums::MessageEntity::TextUrl(link) => {
+                    (EntityKind::TextUrl, Some(link.url.clone()))
+                }
+                tl::enums::MessageEntity::Url(_) => (EntityKind::Url, None),
+                tl::enums::MessageEntity::Email(_) => (EntityKind::Email, None),
+                tl::enums::MessageEntity::Phone(_) => (EntityKind::Phone, None),
+                tl::enums::MessageEntity::Mention(_) => (EntityKind::Mention, None),
+                tl::enums::MessageEntity::Hashtag(_) => (EntityKind::Hashtag, None),
+                tl::enums::MessageEntity::BotCommand(_) => (EntityKind::BotCommand, None),
+                tl::enums::MessageEntity::CustomEmoji(_) => (EntityKind::CustomEmoji, None),
+                _ => (EntityKind::Other, None),
+            };
+            MessageEntity {
+                kind,
+                offset: entity.offset().max(0) as u32,
+                length: entity.length().max(0) as u32,
+                url,
+            }
+        })
+        .collect()
+}
+
+/// Inline keyboard of a grammers message, if it carries one.
+fn message_markup(message: &grammers_client::message::Message) -> Vec<Vec<InlineButton>> {
+    match &message.raw {
+        grammers_client::tl::enums::Message::Message(raw) => {
+            inline_markup(raw.reply_markup.as_ref())
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Telegram stores no text for a location pin. A readable coordinate line keeps
@@ -3522,7 +4037,69 @@ fn raw_remote_message(
         reactions: raw_reactions(raw),
         poll: media.as_ref().and_then(media_poll),
         grouped_id: raw.grouped_id,
+        markup: inline_markup(raw.reply_markup.as_ref()),
+        entities: remote_entities(raw.entities.as_ref()),
     })
+}
+
+/// Converts a TL inline keyboard into UI rows. Reply keyboards and
+/// force-reply prompts are ignored: only inline buttons can be answered by a
+/// user account without sending a message first.
+fn inline_markup(
+    markup: Option<&grammers_client::tl::enums::ReplyMarkup>,
+) -> Vec<Vec<InlineButton>> {
+    use grammers_client::tl;
+    let Some(tl::enums::ReplyMarkup::ReplyInlineMarkup(markup)) = markup else {
+        return Vec::new();
+    };
+    markup
+        .rows
+        .iter()
+        .map(|row| {
+            let tl::enums::KeyboardInlineButtonRow::Row(row) = row;
+            row.buttons
+                .iter()
+                .map(|button| {
+                    let tl::enums::KeyboardInlineButton::Button(button) = button;
+                    InlineButton {
+                        text: button.text.clone(),
+                        kind: inline_button_kind(&button.r#type),
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn inline_button_kind(kind: &grammers_client::tl::enums::InlineButtonType) -> InlineButtonKind {
+    use grammers_client::tl;
+    match kind {
+        tl::enums::InlineButtonType::Callback(callback) => InlineButtonKind::Callback {
+            data: callback.data.clone(),
+        },
+        tl::enums::InlineButtonType::Url(url) => InlineButtonKind::Url(url.url.clone()),
+        tl::enums::InlineButtonType::WebView(view) => InlineButtonKind::WebView(view.url.clone()),
+        tl::enums::InlineButtonType::Copy(copy) => InlineButtonKind::Copy(copy.copy_text.clone()),
+        tl::enums::InlineButtonType::SwitchInline(switch) => {
+            InlineButtonKind::SwitchInline(switch.query.clone())
+        }
+        _ => InlineButtonKind::Other,
+    }
+}
+
+/// Maps a TL user status into the profile presence line.
+fn remote_presence(status: Option<&grammers_client::tl::enums::UserStatus>) -> RemotePresence {
+    use grammers_client::tl;
+    match status {
+        Some(tl::enums::UserStatus::Online(_)) => RemotePresence::Online,
+        Some(tl::enums::UserStatus::Offline(offline)) => {
+            RemotePresence::Offline(i64::from(offline.was_online))
+        }
+        Some(tl::enums::UserStatus::Recently(_)) => RemotePresence::Recently,
+        Some(tl::enums::UserStatus::LastWeek(_)) => RemotePresence::LastWeek,
+        Some(tl::enums::UserStatus::LastMonth(_)) => RemotePresence::LastMonth,
+        _ => RemotePresence::Unknown,
+    }
 }
 
 /// Aggregated reactions from a raw message. Custom and paid reactions are

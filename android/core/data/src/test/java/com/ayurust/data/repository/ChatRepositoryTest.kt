@@ -140,6 +140,30 @@ class ChatRepositoryTest {
         ): String = ""
         override suspend fun telegramStartChat(username: String): Chat = error("not used")
         override suspend fun telegramJoinChat(link: String): Chat = error("not used")
+        override suspend fun telegramBotCallback(
+            chatId: Long,
+            messageId: Long,
+            data: ByteArray,
+        ): com.ayurust.data.model.CallbackAnswer = error("not used")
+        override suspend fun telegramSetBlocked(chatId: Long, blocked: Boolean) = error("not used")
+        override suspend fun telegramCommonChats(
+            chatId: Long,
+            limit: Int,
+        ): List<com.ayurust.data.model.CommonChat> = error("not used")
+        override suspend fun telegramChatTtl(chatId: Long): Long = error("not used")
+        override suspend fun telegramSetChatTtl(chatId: Long, periodSecs: Long) = error("not used")
+        override suspend fun telegramSessions(): List<com.ayurust.data.model.Session> =
+            error("not used")
+        override suspend fun telegramTerminateSession(hash: Long) = error("not used")
+        override suspend fun telegramPrivacy(key: String): uniffi.ayu_ffi.FfiPrivacy =
+            error("not used")
+        override suspend fun telegramSetPrivacy(
+            key: String,
+            value: uniffi.ayu_ffi.FfiPrivacy,
+        ) = error("not used")
+        override suspend fun telegramBotCommands(
+            chatId: Long,
+        ): List<com.ayurust.data.model.BotCommand> = error("not used")
         override suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat =
             error("not used")
         override suspend fun telegramCreateChannel(title: String, about: String): Chat =

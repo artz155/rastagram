@@ -1,6 +1,7 @@
 package com.ayurust.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,16 +11,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FilterList
@@ -33,6 +38,8 @@ import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -72,6 +79,7 @@ import com.ayurust.data.model.BridgeStatus
 import com.ayurust.data.model.CoreLifecycleState
 import com.ayurust.data.model.CoreStats
 import com.ayurust.data.model.GhostSettingsPatch
+import com.ayurust.data.model.PrivacyValue
 import com.ayurust.ui.components.formatByteSize
 import com.ayurust.ui.components.formatMessageTime
 import com.ayurust.ui.strings.LocalUiStrings
@@ -108,9 +116,24 @@ fun SettingsScreen(
     var mediaBytes by remember { mutableStateOf(0L) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
     var textSizeOpen by remember { mutableStateOf(false) }
+    var showSessions by remember { mutableStateOf(false) }
+    var sessions by remember { mutableStateOf<List<com.ayurust.data.model.Session>>(emptyList()) }
+    var sessionsBusy by remember { mutableStateOf(false) }
+    var sessionsError by remember { mutableStateOf(false) }
+    var privacyDialog by remember { mutableStateOf<String?>(null) }
+    var privacyValues by remember { mutableStateOf<Map<String, PrivacyValue>>(emptyMap()) }
 
     LaunchedEffect(Unit) {
         mediaBytes = runCatching { container.cacheRepository.mediaBytes() }.getOrDefault(0L)
+    }
+
+    LaunchedEffect(telegram.authorized) {
+        if (!telegram.authorized) return@LaunchedEffect
+        val loaded = mutableMapOf<String, PrivacyValue>()
+        listOf("status", "photo", "calls", "forwards").forEach { key ->
+            container.telegramRepository.privacy(key).onSuccess { loaded[key] = it }
+        }
+        privacyValues = loaded
     }
 
     LaunchedEffect(bridgeStatus) {
@@ -145,6 +168,22 @@ fun SettingsScreen(
                     title = telegram.me ?: strings.telegramAccount,
                     subtitle = if (telegram.authorized) strings.settingsConnected else strings.notSignedIn,
                     icon = Icons.Filled.AccountCircle,
+                )
+                TelegramSettingsRow(
+                    title = strings.sessions,
+                    icon = Icons.Filled.Devices,
+                    enabled = telegram.authorized,
+                    onClick = {
+                        showSessions = true
+                        sessionsBusy = true
+                        sessionsError = false
+                        scope.launch {
+                            container.telegramRepository.sessions()
+                                .onSuccess { sessions = it }
+                                .onFailure { sessionsError = true }
+                            sessionsBusy = false
+                        }
+                    },
                 )
                 TelegramSettingsRow(
                     title = strings.signOut,
@@ -272,6 +311,29 @@ fun SettingsScreen(
                         container.notifications.updateAlertsOnlyWhenScreenOff(it)
                     },
                 )
+            }
+
+            item(key = "privacy-header") {
+                TelegramSectionGap()
+                TelegramSectionHeader(strings.privacy)
+            }
+            item(key = "privacy-rows") {
+                val keys = listOf("status", "photo", "calls", "forwards")
+                val labels = mapOf(
+                    "status" to strings.privacyLastSeen,
+                    "photo" to strings.privacyPhoto,
+                    "calls" to strings.privacyCalls,
+                    "forwards" to strings.privacyForwards,
+                )
+                keys.forEachIndexed { index, key ->
+                    TelegramSettingsRow(
+                        title = labels.getValue(key),
+                        subtitle = privacyLabel(privacyValues[key], strings),
+                        enabled = telegram.authorized,
+                        divider = index != keys.lastIndex,
+                        onClick = { privacyDialog = key },
+                    )
+                }
             }
 
             item(key = "ayugram-header") {
@@ -511,6 +573,109 @@ fun SettingsScreen(
         }
     }
 
+    privacyDialog?.let { key ->
+        val labels = listOf(
+            PrivacyValue.EVERYBODY to strings.privacyEverybody,
+            PrivacyValue.CONTACTS to strings.privacyContacts,
+            PrivacyValue.NOBODY to strings.privacyNobody,
+        )
+        AlertDialog(
+            onDismissRequest = { privacyDialog = null },
+            title = { Text(strings.privacy) },
+            text = {
+                Column {
+                    labels.forEach { (value, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    privacyDialog = null
+                                    scope.launch {
+                                        container.telegramRepository
+                                            .setPrivacy(key, value)
+                                            .onSuccess {
+                                                privacyValues = privacyValues + (key to value)
+                                            }
+                                    }
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = privacyValues[key] == value,
+                                onClick = null,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { privacyDialog = null }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    if (showSessions) {
+        AlertDialog(
+            onDismissRequest = { showSessions = false },
+            title = { Text(strings.sessions) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    when {
+                        sessionsBusy -> CircularProgressIndicator(Modifier.size(24.dp))
+                        sessionsError -> Text(strings.actionFailed)
+                        sessions.isEmpty() -> Text(strings.sessionsEmpty)
+                        else -> sessions.forEach { session ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = session.device.ifBlank { strings.session } +
+                                            if (session.current) " · ${strings.sessionCurrent}" else "",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = listOf(session.platform, session.ip)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!session.current) {
+                                    TextButton(
+                                        enabled = !sessionsBusy,
+                                        onClick = {
+                                            scope.launch {
+                                                sessionsBusy = true
+                                                container.telegramRepository
+                                                    .terminateSession(session.hash)
+                                                    .onSuccess {
+                                                        sessions = sessions.filterNot {
+                                                            it.hash == session.hash
+                                                        }
+                                                    }
+                                                    .onFailure { sessionsError = true }
+                                                sessionsBusy = false
+                                            }
+                                        },
+                                    ) { Text(strings.sessionTerminate) }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSessions = false }) { Text(strings.cancel) }
+            },
+        )
+    }
+
     if (lockOpen) {
         val enabled = container.appLock.isEnabled
         androidx.compose.material3.AlertDialog(
@@ -680,6 +845,17 @@ private val TextScaleOptions = listOf(
 
 private fun textScaleLabel(value: Float): String =
     TextScaleOptions.minByOrNull { abs(it.first - value) }?.second ?: "Normal"
+
+private fun privacyLabel(
+    value: PrivacyValue?,
+    strings: com.ayurust.ui.strings.UiStrings,
+): String = when (value) {
+    PrivacyValue.EVERYBODY -> strings.privacyEverybody
+    PrivacyValue.CONTACTS -> strings.privacyContacts
+    PrivacyValue.NOBODY -> strings.privacyNobody
+    PrivacyValue.CUSTOM -> strings.privacyCustom
+    null -> ""
+}
 
 @Composable
 private fun SettingSwitch(
