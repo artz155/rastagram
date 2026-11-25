@@ -51,6 +51,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -102,6 +105,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -119,6 +123,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -1308,6 +1313,15 @@ private fun Composer(
     var attachMenu by remember { mutableStateOf(false) }
     var pollDialog by remember { mutableStateOf(false) }
     var locationDialog by remember { mutableStateOf(false) }
+    var emojiDialog by remember { mutableStateOf(false) }
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    val takePicture = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture(),
+    ) { saved ->
+        val uri = cameraUri
+        cameraUri = null
+        if (saved && uri != null) onPhotoPicked(uri)
+    }
 
     val colors = MaterialTheme.colorScheme
     val hasDraft = draft.isNotBlank()
@@ -1449,6 +1463,34 @@ private fun Composer(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text("Camera") },
+                                onClick = {
+                                    attachMenu = false
+                                    val file = java.io.File(
+                                        context.cacheDir,
+                                        "media/camera-${System.currentTimeMillis()}.jpg",
+                                    )
+                                    file.parentFile?.mkdirs()
+                                    val uri = runCatching {
+                                        androidx.core.content.FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.files",
+                                            file,
+                                        )
+                                    }.getOrNull()
+                                    if (uri != null) {
+                                        cameraUri = uri
+                                        takePicture.launch(uri)
+                                    } else {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Camera is unavailable",
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Album") },
                                 onClick = {
                                     attachMenu = false
@@ -1486,6 +1528,13 @@ private fun Composer(
                                     } else {
                                         locationDialog = true
                                     }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Emoji") },
+                                onClick = {
+                                    attachMenu = false
+                                    emojiDialog = true
                                 },
                             )
                         }
@@ -1603,6 +1652,12 @@ private fun Composer(
                 locationDialog = false
                 onSendLocation(latitude, longitude)
             },
+        )
+    }
+    if (emojiDialog) {
+        EmojiPickerDialog(
+            onDismiss = { emojiDialog = false },
+            onPick = { emoji -> onDraftChange(draft + emoji) },
         )
     }
 }
@@ -1983,6 +2038,88 @@ private fun ComposerBanner(
 private fun formatVoiceTimer(seconds: Int): String {
     val minutes = seconds / 60
     return "%d:%02d".format(minutes, seconds % 60)
+}
+
+/** Emoji palette used by the composer picker, grouped like Telegram's tabs. */
+private val EmojiCategories: List<Pair<String, String>> = listOf(
+    "Smileys" to
+        "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😝 😜 🤪 🤨 🧐 " +
+        "🤓 😎 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 " +
+        "😨 😰 😥 😓 🤗 🤔 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 🤤 😪 😵 🤐 🥴",
+    "Animals" to
+        "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🦇 🐺 🐗 🐴 " +
+        "🦄 🐝 🪱 🐛 🦋 🐌 🐞 🐜 🦟 🦗 🕷 🦂 🐢 🐍 🦎 🦖 🦕 🐙 🦑 🦐 🦞 🦀 🐡 🐠 🐟 🐬",
+    "Food" to
+        "🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🍈 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥬 🥒 🌶 🥕 🧄 🧅 " +
+        "🥔 🍠 🥐 🥯 🍞 🥖 🥨 🧀 🥚 🍳 🧈 🥞 🧇 🥓 🍔 🍟 🍕 🌭 🥪 🌮 🌯 🥗 🍿 🧂 🍦 🍩 🍪",
+    "Activity" to
+        "⚽️ 🏀 🏈 ⚾️ 🥎 🎾 🏐 🏉 🥏 🎱 🪀 🏓 🏸 🏒 🏑 🥍 🏏 🪃 🥅 ⛳️ 🪁 🏹 🎣 🤿 🥊 🥋 " +
+        "🎽 🛹 🛼 🛷 ⛸ 🥌 🎿 ⛷ 🏂 🪂 🏋️ 🤼 🤸 ⛹️ 🤺 🤾 🏌️ 🏇 🧘 🏄 🏊 🤽 🚣 🧗 🚵 🚴",
+    "Travel" to
+        "🚗 🚕 🚙 🚌 🚎 🏎 🚓 🚑 🚒 🚐 🚚 🚛 🚜 🦯 🦽 🦼 🛴 🚲 🛵 🏍 🛺 🚨 🚔 🚍 🚘 🚖 " +
+        "🚡 🚠 🚟 🚃 🚋 🚞 🚝 🚄 🚅 🚈 🚂 🚆 🚇 🚊 🚉 ✈️ 🛫 🛬 🛩 💺 🛰 🚀 🛸 🚁 🛶 ⛵️",
+    "Objects" to
+        "⌚️ 📱 📲 💻 ⌨️ 🖥 🖨 🖱 🖲 🕹 🗜 💽 💾 💿 📀 📼 📷 📸 📹 🎥 📽 🎞 📞 ☎️ 📟 📠 " +
+        "📺 📻 🎙 🎚 🎛 🧭 ⏱ ⏲ ⏰ 🕰 ⌛️ ⏳ 📡 🔋 🔌 💡 🔦 🕯 🪔 🧯 🛢 💸 💵 💰 💳 💎",
+    "Symbols" to
+        "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 ☮️ ✝️ ☪️ 🕉 ☸️ ✡️ 🔯 " +
+        "🕎 ☯️ ☦️ 🛐 ⛎ ♈️ ♉️ ♊️ ♋️ ♌️ ♍️ ♎️ ♏️ ♐️ ♑️ ♒️ ♓️ 🆔 ⚛️ 🉑 ☢️ ☣️ 📴 📳 🈶 🈚️",
+)
+
+/** Compact emoji picker; tapping an emoji appends it to the draft. */
+@Composable
+private fun EmojiPickerDialog(
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    var category by remember { mutableIntStateOf(0) }
+    val emojis = remember(category) {
+        EmojiCategories[category].second.split(' ').filter { it.isNotBlank() }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Emoji") },
+        text = {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    EmojiCategories.forEachIndexed { index, entry ->
+                        TextButton(onClick = { category = index }) {
+                            Text(
+                                text = entry.first,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (index == category) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(8),
+                    modifier = Modifier.fillMaxWidth().height(300.dp),
+                ) {
+                    gridItems(emojis) { emoji ->
+                        Text(
+                            text = emoji,
+                            fontSize = 24.sp,
+                            modifier = Modifier
+                                .clickable { onPick(emoji) }
+                                .padding(6.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }
 
 @Composable

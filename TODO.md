@@ -94,8 +94,8 @@ Only current, actionable work. Completed items are removed rather than archived.
 - [ ] Download list (active and finished files).
 - [ ] Auto-download rules (photos/videos/files per network).
 - [ ] Jump to date in a chat.
-- [ ] In-app camera capture.
-- [ ] Emoji panel with categories and recents.
+- [x] In-app camera capture (system camera → composer).
+- [x] Emoji panel with categories (recents still pending).
 - [ ] Sticker set browsing.
 - [ ] Voice waveform from the server.
 - [ ] Reaction details (who reacted).

@@ -55,7 +55,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 ## Media
 | Feature | Status |
 |---|---|
-| Photos: inline previews, viewer, send | ✅ |
+| Photos: inline previews, viewer, camera capture, send | ✅ |
 | Videos: previews, player, send | ✅ |
 | Round video notes: record, zoom, lens switch, send | ✅ |
 | Voice messages: record, inline playback, send | ✅ |
@@ -65,6 +65,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | GIFs/animations | 🟡 (metadata + play as video) |
 | Albums (up to 10 photos, grouped grid) | ✅ |
 | Custom emoji in text | ❌ |
+| Emoji picker (7 categories, appends to the draft) | ✅ |
 | Download manager / disk quota | 🟡 (256 MB–2 GB quota with oldest-first eviction; no download list) |
 | Save photos/videos to gallery, files/audio to Downloads | ✅ |
 
