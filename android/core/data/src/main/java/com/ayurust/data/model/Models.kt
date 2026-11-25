@@ -44,6 +44,8 @@ data class MediaRef(
     val height: Int? = null,
     val durationSecs: Int? = null,
     val fileName: String? = null,
+    /** Spoiler media is blurred until tapped. */
+    val spoiler: Boolean = false,
 )
 
 data class Reaction(
@@ -98,6 +100,12 @@ data class Message(
     val markup: List<List<InlineButton>> = emptyList(),
     /** Bold/italic/code/link spans sent by the server. */
     val entities: List<TextEntity> = emptyList(),
+    /** Bot reply keyboard carried by the message; empty list hides it, null means no change. */
+    val replyKeyboard: List<List<ReplyButton>>? = null,
+    /** Display name in the "Forwarded from …" header. */
+    val forwardFromName: String? = null,
+    /** Source chat id of a forwarded message. */
+    val forwardFromId: Long? = null,
 )
 
 /** Formatting kind of a [TextEntity]. */
@@ -105,6 +113,12 @@ enum class EntityKind {
     BOLD, ITALIC, UNDERLINE, STRIKE, CODE, PRE, BLOCKQUOTE, SPOILER,
     TEXT_URL, URL, EMAIL, PHONE, MENTION, HASHTAG, BOT_COMMAND, CUSTOM_EMOJI, OTHER,
 }
+
+/** Action of a persistent reply-keyboard button. */
+enum class ReplyButtonKind { TEXT, REQUEST_PHONE, REQUEST_LOCATION, REQUEST_POLL, OTHER }
+
+/** One button of a bot's persistent reply keyboard. */
+data class ReplyButton(val text: String, val kind: ReplyButtonKind)
 
 /**
  * One style span. [offset] and [length] are UTF-16 code units, exactly as
@@ -338,6 +352,12 @@ data class Session(
 
 /** Value of an account privacy rule. */
 enum class PrivacyValue { EVERYBODY, CONTACTS, NOBODY, CUSTOM }
+
+/** What a peer is doing in a chat right now. */
+enum class TypingKind { TYPING, RECORDING, UPLOADING, CHOOSING }
+
+/** One account in the block list. */
+data class BlockedUser(val userId: Long, val name: String)
 
 /** A slash command advertised by a bot. */
 data class BotCommand(val command: String, val description: String)

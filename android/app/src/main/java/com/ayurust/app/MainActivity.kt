@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -36,7 +37,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 darkTheme = darkTheme,
                 textScale = container.appearance.textScale,
             ) {
-                com.ayurust.app.ui.ProvideUiStrings {
+                com.ayurust.app.ui.ProvideUiStrings(
+                    language = container.language.language.collectAsState().value,
+                ) {
                     if (container.appLock.locked) {
                         com.ayurust.app.ui.LockScreen(
                             lock = container.appLock,

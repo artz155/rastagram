@@ -59,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -129,6 +130,8 @@ internal fun MessageBubble(
     joinsPrevious: Boolean = false,
     joinsNext: Boolean = false,
     translatedText: String? = null,
+    transcription: String? = null,
+    senderName: String? = null,
     highlighted: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -188,6 +191,37 @@ internal fun MessageBubble(
                         .combinedClickable(onClick = onTap, onLongClick = onLongPress),
                 ) {
                     Column {
+                        if (message.forwardFromName != null || message.forwardFromId != null) {
+                            Text(
+                                text = message.forwardFromName
+                                    ?.let { "Forwarded from $it" }
+                                    ?: "Forwarded",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorsForBubble.meta,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(
+                                    start = 12.dp,
+                                    top = 6.dp,
+                                    end = 10.dp,
+                                ),
+                            )
+                        }
+                        senderName?.let { name ->
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(
+                                    start = 12.dp,
+                                    top = 6.dp,
+                                    end = 10.dp,
+                                ),
+                            )
+                        }
                         val replyToId = message.replyTo
                         if (replyToId != null) {
                             ReplyPreview(
@@ -216,6 +250,25 @@ internal fun MessageBubble(
                             }
                         }
                         translatedText?.takeIf { it.isNotBlank() }?.let { text ->
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                thickness = 0.5.dp,
+                                color = colorsForBubble.meta.copy(alpha = 0.4f),
+                            )
+                            Text(
+                                text = text,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                ),
+                                color = colorsForBubble.meta,
+                                modifier = Modifier.padding(
+                                    start = 12.dp,
+                                    end = 10.dp,
+                                    bottom = 6.dp,
+                                ),
+                            )
+                        }
+                        transcription?.takeIf { it.isNotBlank() }?.let { text ->
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 thickness = 0.5.dp,
@@ -311,6 +364,7 @@ internal fun AlbumBubble(
     joinsPrevious: Boolean = false,
     joinsNext: Boolean = false,
     translatedText: String? = null,
+    transcription: String? = null,
     highlighted: Boolean = false,
 ) {
     val ordered = remember(messages) { messages.sortedBy { it.id } }
@@ -843,6 +897,8 @@ private fun ImageContent(message: Message, media: MediaRef, thumbnailPath: Strin
     val width = 260.dp
     val height = (width / aspect).coerceIn(120.dp, 340.dp)
     val hasCaption = message.text.isNotBlank()
+    var revealed by rememberSaveable(message.id) { mutableStateOf(false) }
+    val spoiled = media.spoiler && !revealed
     Column(Modifier.width(width + 6.dp)) {
         Box(Modifier.padding(3.dp)) {
             MediaThumbnail(
@@ -851,8 +907,25 @@ private fun ImageContent(message: Message, media: MediaRef, thumbnailPath: Strin
                 modifier = Modifier
                     .width(width)
                     .height(height)
-                    .clip(RoundedCornerShape(12.dp)),
+                    .clip(RoundedCornerShape(12.dp))
+                    .then(if (spoiled) Modifier.blur(24.dp) else Modifier),
             )
+            if (spoiled) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.25f))
+                        .clickable { revealed = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Spoiler · tap to reveal",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                    )
+                }
+            }
             if (media.kind == MediaKind.VIDEO) {
                 PlayBadge(Modifier.align(Alignment.Center))
                 media.durationSecs?.let { seconds ->

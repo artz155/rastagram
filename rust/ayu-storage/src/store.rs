@@ -2,7 +2,7 @@ use std::path::Path;
 
 use ayu_core::model::{
     ChatKind, ChatSummary, FolderSummary, InlineButton, MediaKind, MediaRef, Message,
-    MessageEntity, MessagePage, MessageStatus, Reaction,
+    MessageEntity, MessagePage, MessageStatus, Reaction, ReplyButton,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::time::Duration;
@@ -450,8 +450,9 @@ impl Store {
              SET text = ?3, outgoing = ?4, status = ?5, reply_to = ?6,
                  media_id = ?7, media_kind = ?8, media_size = ?9, media_mime = ?10,
                  media_width = ?11, media_height = ?12, media_duration = ?13, media_name = ?14,
+                 media_spoiler = ?22,
                  edited = CASE WHEN ?15 THEN 1 ELSE edited END, reactions = ?16,
-                 markup = ?17, entities = ?18
+                 markup = ?17, entities = ?18, reply_keyboard = ?19, forward_name = ?20, forward_id = ?21
              WHERE chat_id = ?1 AND id = ?2",
             params![
                 message.chat_id,
@@ -472,6 +473,10 @@ impl Store {
                 encode_reactions(&message.reactions),
                 encode_markup(&message.markup),
                 encode_entities(&message.entities),
+                encode_reply_keyboard(message.reply_keyboard.as_deref()),
+                message.forward_from_name,
+                message.forward_from_id,
+                media.map(|m| m.spoiler as i64).unwrap_or(0),
             ],
         )? > 0)
     }
@@ -510,8 +515,9 @@ impl Store {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, chat_id, sender_id, sent_at, text, outgoing, status, reply_to,
                     media_id, media_kind, media_size, media_mime,
-                    media_width, media_height, media_duration, media_name,
-                    deleted, edited, reactions, markup, entities
+                    media_width, media_height, media_duration, media_name, media_spoiler,
+                    deleted, edited, reactions, markup, entities, reply_keyboard,
+                    forward_name, forward_id
              FROM messages
              WHERE chat_id = ?1 AND (?2 IS NULL OR id < ?2)
              ORDER BY id DESC
@@ -545,7 +551,8 @@ impl Store {
             "SELECT m.id, m.chat_id, m.sender_id, m.sent_at, m.text, m.outgoing,
                     m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
                     m.media_mime, m.media_width, m.media_height, m.media_duration,
-                    m.media_name, m.deleted, m.edited, m.reactions, m.markup, m.entities, c.title
+                    m.media_name, m.media_spoiler, m.deleted, m.edited, m.reactions, m.markup, m.entities, m.reply_keyboard,
+                    m.forward_name, m.forward_id, c.title
              FROM messages m
              JOIN chats c ON c.id = m.chat_id
              WHERE m.deleted = 1
@@ -554,7 +561,7 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![limit], |row| {
             let message = map_message(row)?;
-            let chat_title: String = row.get(21)?;
+            let chat_title: String = row.get(25)?;
             Ok(message.map(|message| (chat_title, message)))
         })?;
         let mut result = Vec::new();
@@ -581,7 +588,8 @@ impl Store {
             "SELECT m.id, m.chat_id, m.sender_id, m.sent_at, m.text, m.outgoing,
                     m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
                     m.media_mime, m.media_width, m.media_height, m.media_duration,
-                    m.media_name, m.deleted, m.edited, m.reactions, m.markup, m.entities, c.title
+                    m.media_name, m.media_spoiler, m.deleted, m.edited, m.reactions, m.markup, m.entities, m.reply_keyboard,
+                    m.forward_name, m.forward_id, c.title
              FROM messages m
              JOIN chats c ON c.id = m.chat_id
              WHERE m.text <> '' AND m.text LIKE ?1 ESCAPE '!'
@@ -590,7 +598,7 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![pattern, limit], |row| {
             let message = map_message(row)?;
-            let chat_title: String = row.get(21)?;
+            let chat_title: String = row.get(25)?;
             Ok(message.map(|message| MessageSearchHit {
                 chat_title,
                 message,
@@ -756,10 +764,11 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
         "INSERT OR IGNORE INTO messages
             (chat_id, id, sender_id, sent_at, text, outgoing, status, reply_to,
              media_id, media_kind, media_size, media_mime,
-             media_width, media_height, media_duration, media_name,
-             deleted, edited, reactions, markup, entities)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19, ?20, ?21)",
+             media_width, media_height, media_duration, media_name, media_spoiler,
+             deleted, edited, reactions, markup, entities, reply_keyboard,
+             forward_name, forward_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
         params![
             message.chat_id,
             message.id,
@@ -777,11 +786,15 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
             media.and_then(|m| m.height).map(i64::from),
             media.and_then(|m| m.duration_secs).map(i64::from),
             media.and_then(|m| m.file_name.as_deref()),
+            media.map(|m| m.spoiler as i64).unwrap_or(0),
             message.deleted as i64,
             message.edited as i64,
             encode_reactions(&message.reactions),
             encode_markup(&message.markup),
             encode_entities(&message.entities),
+            encode_reply_keyboard(message.reply_keyboard.as_deref()),
+            message.forward_from_name,
+            message.forward_from_id,
         ],
     )? > 0;
     if inserted {
@@ -862,6 +875,7 @@ fn map_message(row: &Row<'_>) -> rusqlite::Result<Result<Message, StorageError>>
                     .get::<_, Option<i64>>(14)?
                     .and_then(|value| u32::try_from(value).ok()),
                 file_name: row.get::<_, Option<String>>(15)?,
+                spoiler: row.get::<_, i64>(16)? != 0,
             })
         }
     };
@@ -875,11 +889,14 @@ fn map_message(row: &Row<'_>) -> rusqlite::Result<Result<Message, StorageError>>
         status,
         reply_to: row.get(7)?,
         media,
-        deleted: row.get::<_, i64>(16)? != 0,
-        edited: row.get::<_, i64>(17)? != 0,
-        reactions: decode_reactions(&row.get::<_, String>(18)?),
-        markup: decode_markup(&row.get::<_, String>(19)?),
-        entities: decode_entities(&row.get::<_, String>(20)?),
+        deleted: row.get::<_, i64>(17)? != 0,
+        edited: row.get::<_, i64>(18)? != 0,
+        reactions: decode_reactions(&row.get::<_, String>(19)?),
+        markup: decode_markup(&row.get::<_, String>(20)?),
+        entities: decode_entities(&row.get::<_, String>(21)?),
+        reply_keyboard: decode_reply_keyboard(&row.get::<_, String>(22)?),
+        forward_from_name: row.get(23)?,
+        forward_from_id: row.get(24)?,
     }))
 }
 
@@ -947,6 +964,22 @@ fn decode_entities(raw: &str) -> Vec<MessageEntity> {
     serde_json::from_str(raw).unwrap_or_default()
 }
 
+/// `None` (no keyboard update) vs `Some(vec![])` (hide) must survive storage, so
+/// the column stores an explicit JSON `null`.
+fn encode_reply_keyboard(keyboard: Option<&[Vec<ReplyButton>]>) -> String {
+    match keyboard {
+        None => String::new(),
+        Some(rows) => serde_json::to_string(rows).unwrap_or_default(),
+    }
+}
+
+fn decode_reply_keyboard(raw: &str) -> Option<Vec<Vec<ReplyButton>>> {
+    if raw.is_empty() {
+        return None;
+    }
+    serde_json::from_str(raw).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1011,6 +1044,9 @@ mod tests {
             reactions: Vec::new(),
             markup: Vec::new(),
             entities: Vec::new(),
+            reply_keyboard: None,
+            forward_from_name: None,
+            forward_from_id: None,
         }
     }
 
@@ -1018,7 +1054,7 @@ mod tests {
     fn opens_and_migrates() {
         let db = TempDb::path();
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 8);
+        assert_eq!(store.schema_version(), 11);
         assert!(store.quick_check().unwrap());
     }
 
@@ -1144,6 +1180,7 @@ mod tests {
             height: Some(720),
             duration_secs: None,
             file_name: None,
+            spoiler: false,
         });
         store.insert_message(&msg).unwrap();
         let page = store.load_messages(10, None, 10).unwrap();
@@ -1231,18 +1268,22 @@ mod tests {
                      ALTER TABLE messages DROP COLUMN media_height;
                      ALTER TABLE messages DROP COLUMN media_duration;
                      ALTER TABLE messages DROP COLUMN media_name;
+                     ALTER TABLE messages DROP COLUMN media_spoiler;
                      ALTER TABLE messages DROP COLUMN deleted;
                      ALTER TABLE messages DROP COLUMN edited;
                      DROP TABLE IF EXISTS message_edits;
                      ALTER TABLE messages DROP COLUMN reactions;
                      ALTER TABLE messages DROP COLUMN markup;
                      ALTER TABLE messages DROP COLUMN entities;
+                     ALTER TABLE messages DROP COLUMN reply_keyboard;
+                     ALTER TABLE messages DROP COLUMN forward_name;
+                     ALTER TABLE messages DROP COLUMN forward_id;
                      PRAGMA user_version = 1;",
                 )
                 .unwrap();
         }
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 8);
+        assert_eq!(store.schema_version(), 11);
         assert!(store.quick_check().unwrap());
         // Backfilled from the existing message, not left at 0.
         let migrated = store.chat(10).unwrap().unwrap();
@@ -1265,7 +1306,7 @@ mod tests {
                 .join()
                 .expect("thread panicked")
                 .expect("open failed");
-            assert_eq!(version, 8);
+            assert_eq!(version, 11);
         }
     }
 
@@ -1382,6 +1423,7 @@ mod tests {
             height: None,
             duration_secs: None,
             file_name: None,
+            spoiler: false,
         });
         store.insert_message(&msg).unwrap();
         assert!(store.mark_message_deleted(10, 1).unwrap());

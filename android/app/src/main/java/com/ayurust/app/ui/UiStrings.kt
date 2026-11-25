@@ -16,8 +16,8 @@ val RussianStrings: UiStrings = com.ayurust.ui.strings.RussianStrings
 
 val LocalUiStrings = com.ayurust.ui.strings.LocalUiStrings
 
-/** Provides the string table for the current system language. */
+/** Provides the string table, optionally overriding the system language. */
 @Composable
-fun ProvideUiStrings(content: @Composable () -> Unit) {
-    com.ayurust.ui.strings.ProvideUiStrings(content)
+fun ProvideUiStrings(language: String? = null, content: @Composable () -> Unit) {
+    com.ayurust.ui.strings.ProvideUiStrings(language = language, content = content)
 }

@@ -1,4 +1,4 @@
-﻿package com.ayurust.feature.chats
+package com.ayurust.feature.chats
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -61,6 +61,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -69,6 +71,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
@@ -94,12 +97,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,6 +134,7 @@ import com.ayurust.ui.components.formatByteSize
 import com.ayurust.ui.components.formatDaySeparator
 import com.ayurust.ui.components.formatMessageTime
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 import java.time.Instant
@@ -181,11 +186,14 @@ fun ChatScreen(
     pinned: Message? = null,
     muted: Boolean = false,
     onToggleMuted: () -> Unit = {},
+    onToggleSilentSend: () -> Unit = {},
     onSchedule: (String, Long) -> Unit = { _, _ -> },
     onOpenScheduled: () -> Unit = {},
     onCloseScheduled: () -> Unit = {},
     onCancelScheduled: (List<Long>) -> Unit = {},
     onTranslate: (Message) -> Unit = {},
+    onTranscribe: (Message) -> Unit = {},
+    showSenders: Boolean = false,
     onToggleStickers: () -> Unit = {},
     onSendSticker: (com.ayurust.data.model.Sticker) -> Unit = {},
     onOpenSearch: () -> Unit = {},
@@ -203,6 +211,10 @@ fun ChatScreen(
     active: Boolean = true,
 ) {
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val showJumpButton by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 3 }
+    }
     val rows = remember(state.messages, state.filterRegexes, state.revealedFiltered) {
         buildChatRows(state.messages) { state.isFiltered(it) }
     }
@@ -331,10 +343,18 @@ fun ChatScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (!selecting) {
+                                    val typingLabel = state.typing?.let { kind ->
+                                        when (kind) {
+                                            com.ayurust.data.model.TypingKind.TYPING -> "typing…"
+                                            com.ayurust.data.model.TypingKind.RECORDING -> "recording audio…"
+                                            com.ayurust.data.model.TypingKind.UPLOADING -> "sending a file…"
+                                            com.ayurust.data.model.TypingKind.CHOOSING -> "choosing a sticker…"
+                                        }
+                                    }
                                     Text(
-                                        "Local history В· ${state.messages.size} loaded",
+                                        typingLabel ?: "Local history · ${state.messages.size} loaded",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onSurfaceVariant,
+                                        color = if (typingLabel != null) colors.primary else colors.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -637,6 +657,12 @@ fun ChatScreen(
                                                             !state.isFiltered(newer) &&
                                                             message.canGroupWith(newer),
                                                         translatedText = state.translations[message.id],
+                                                        transcription = state.transcriptions[message.id],
+                                                        senderName = if (showSenders && !message.outgoing) {
+                                                            state.senderNames[message.senderId]
+                                                        } else {
+                                                            null
+                                                        },
                                                         highlighted = state.highlightedId == message.id,
                                                     )
                                                 }
@@ -711,6 +737,14 @@ fun ChatScreen(
                     replyingTo = state.replyingTo,
                     editing = state.editing,
                     botCommands = state.botCommands,
+                    replyKeyboard = remember(state.messages) {
+                        state.messages
+                            .sortedByDescending { it.id }
+                            .firstOrNull { it.replyKeyboard != null }
+                            ?.replyKeyboard
+                    },
+                    silentSend = state.silentSend,
+                    onToggleSilentSend = onToggleSilentSend,
                     onDraftChange = onDraftChange,
                     onCancelReply = onCancelReply,
                     onCancelEdit = onCancelEdit,
@@ -731,6 +765,19 @@ fun ChatScreen(
                     onSendPoll = onSendPoll,
                     onSendLocation = onSendLocation,
                 )
+            }
+        }
+
+        if (showJumpButton) {
+            androidx.compose.material3.SmallFloatingActionButton(
+                onClick = {
+                    scope.launch { listState.animateScrollToItem(0) }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 96.dp),
+            ) {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Newest messages")
             }
         }
 
@@ -813,6 +860,14 @@ fun ChatScreen(
                                 actionTarget = null
                             },
                         ) { Text("Repeat") }
+                    }
+                    if (target.media?.kind == MediaKind.VOICE && target.id > 0) {
+                        TextButton(
+                            onClick = {
+                                onTranscribe(target)
+                                actionTarget = null
+                            },
+                        ) { Text("Transcribe") }
                     }
                     if (target.media?.kind == MediaKind.PHOTO ||
                         target.media?.kind == MediaKind.VIDEO ||
@@ -1135,6 +1190,9 @@ private fun Composer(
     replyingTo: Message?,
     editing: Message? = null,
     botCommands: List<com.ayurust.data.model.BotCommand> = emptyList(),
+    replyKeyboard: List<List<com.ayurust.data.model.ReplyButton>>? = null,
+    silentSend: Boolean = false,
+    onToggleSilentSend: () -> Unit = {},
     onDraftChange: (String) -> Unit,
     onCancelReply: () -> Unit,
     onCancelEdit: () -> Unit = {},
@@ -1193,6 +1251,43 @@ private fun Composer(
     Surface(color = colors.surface) {
         Column {
             HorizontalDivider(color = colors.outlineVariant)
+            if (!replyKeyboard.isNullOrEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    replyKeyboard.forEach { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            row.forEach { button ->
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        if (button.kind ==
+                                            com.ayurust.data.model.ReplyButtonKind.TEXT
+                                        ) {
+                                            onSend(button.text)
+                                        } else {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                button.text,
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = button.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             val commandQuery = draft.takeIf { it.startsWith("/") && !it.contains(' ') }
                 ?.removePrefix("/")?.lowercase()
             val commandMatches = if (commandQuery != null) {
@@ -1268,6 +1363,15 @@ private fun Composer(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
+                    ComposerIcon(
+                        icon = if (silentSend) {
+                            Icons.Filled.NotificationsOff
+                        } else {
+                            Icons.Filled.Notifications
+                        },
+                        description = "Send without sound",
+                        onClick = onToggleSilentSend,
+                    )
                     Box {
                         ComposerIcon(Icons.Filled.AttachFile, "Attach", { attachMenu = true })
                         DropdownMenu(

@@ -189,6 +189,9 @@ mod tests {
             reactions: Vec::new(),
             markup: Vec::new(),
             entities: Vec::new(),
+            reply_keyboard: None,
+            forward_from_name: None,
+            forward_from_id: None,
         }
     }
 

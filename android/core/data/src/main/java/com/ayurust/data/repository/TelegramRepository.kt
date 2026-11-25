@@ -122,8 +122,9 @@ class TelegramRepository(
         chatId: Long,
         text: String,
         replyTo: Long? = null,
+        silent: Boolean = false,
     ): Result<Message> = callResult {
-        it.telegramSendText(chatId, text, replyTo)
+        it.telegramSendText(chatId, text, replyTo, silent)
     }
 
     suspend fun deleteMessage(chatId: Long, messageId: Long): Result<Unit> = callResult {
@@ -223,6 +224,10 @@ class TelegramRepository(
         callResult {
             it.telegramPinMessage(chatId, messageId, pinned)
         }
+
+    suspend fun transcribeAudio(chatId: Long, messageId: Long): Result<String> = callResult {
+        it.telegramTranscribeAudio(chatId, messageId)
+    }
 
     suspend fun translateMessage(chatId: Long, messageId: Long, toLang: String): Result<String> =
         callResult {
@@ -325,6 +330,22 @@ class TelegramRepository(
                 PrivacyValue.CUSTOM -> FfiPrivacy.CUSTOM
             },
         )
+    }
+
+    /** Ephemeral typing state of a chat. */
+    suspend fun typing(chatId: Long): com.ayurust.data.model.TypingKind? = callResult {
+        when (it.telegramTyping(chatId)) {
+            uniffi.ayu_ffi.FfiTypingKind.TYPING -> com.ayurust.data.model.TypingKind.TYPING
+            uniffi.ayu_ffi.FfiTypingKind.RECORDING -> com.ayurust.data.model.TypingKind.RECORDING
+            uniffi.ayu_ffi.FfiTypingKind.UPLOADING -> com.ayurust.data.model.TypingKind.UPLOADING
+            uniffi.ayu_ffi.FfiTypingKind.CHOOSING -> com.ayurust.data.model.TypingKind.CHOOSING
+            null -> null
+        }
+    }.getOrNull()
+
+    /** Users blocked by this account. */
+    suspend fun blockedUsers(): Result<List<com.ayurust.data.model.BlockedUser>> = callResult {
+        it.telegramBlockedUsers()
     }
 
     /** Slash commands advertised by a bot in this chat. */

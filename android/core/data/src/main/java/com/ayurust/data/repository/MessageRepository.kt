@@ -70,4 +70,15 @@ class MessageRepository(
             bridge.setSetting("filters.regex", text, System.currentTimeMillis())
         }
     }
+
+    /** Generic local setting, used for per-chat composer options. */
+    suspend fun setting(key: String): String? {
+        val bridge = provider.bridge ?: return null
+        return withContext(dispatcher) { bridge.getSetting(key) }
+    }
+
+    suspend fun saveSetting(key: String, value: String) {
+        val bridge = provider.bridge ?: return
+        withContext(dispatcher) { bridge.setSetting(key, value, System.currentTimeMillis()) }
+    }
 }

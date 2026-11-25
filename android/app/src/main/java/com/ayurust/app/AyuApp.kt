@@ -723,7 +723,12 @@ private fun ConversationRoute(
                 viewModel.setMuted(!currentlyMuted)
             },
             onSchedule = viewModel::scheduleSend,
+            onToggleSilentSend = viewModel::toggleSilentSend,
             onTranslate = viewModel::translate,
+            onTranscribe = viewModel::transcribe,
+            showSenders = chatState.chats
+                .firstOrNull { it.id == route.chatId }
+                ?.kind == com.ayurust.data.model.ChatKind.GROUP,
             onToggleStickers = viewModel::toggleStickerPanel,
             onSendSticker = viewModel::sendSticker,
             onOpenScheduled = viewModel::openScheduled,

@@ -22,12 +22,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -122,6 +124,10 @@ fun SettingsScreen(
     var sessionsError by remember { mutableStateOf(false) }
     var privacyDialog by remember { mutableStateOf<String?>(null) }
     var privacyValues by remember { mutableStateOf<Map<String, PrivacyValue>>(emptyMap()) }
+    var showBlocked by remember { mutableStateOf(false) }
+    var blockedUsers by remember { mutableStateOf<List<com.ayurust.data.model.BlockedUser>>(emptyList()) }
+    var blockedBusy by remember { mutableStateOf(false) }
+    var showLanguage by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         mediaBytes = runCatching { container.cacheRepository.mediaBytes() }.getOrDefault(0L)
@@ -168,6 +174,30 @@ fun SettingsScreen(
                     title = telegram.me ?: strings.telegramAccount,
                     subtitle = if (telegram.authorized) strings.settingsConnected else strings.notSignedIn,
                     icon = Icons.Filled.AccountCircle,
+                )
+                TelegramSettingsRow(
+                    title = strings.blockedUsers,
+                    icon = Icons.Filled.Block,
+                    enabled = telegram.authorized,
+                    onClick = {
+                        showBlocked = true
+                        blockedBusy = true
+                        scope.launch {
+                            container.telegramRepository.blockedUsers()
+                                .onSuccess { blockedUsers = it }
+                            blockedBusy = false
+                        }
+                    },
+                )
+                TelegramSettingsRow(
+                    title = strings.language,
+                    subtitle = when (container.language.language.collectAsState().value) {
+                        "en" -> strings.languageEnglish
+                        "ru" -> strings.languageRussian
+                        else -> strings.languageSystem
+                    },
+                    icon = Icons.Filled.Language,
+                    onClick = { showLanguage = true },
                 )
                 TelegramSettingsRow(
                     title = strings.sessions,
@@ -571,6 +601,84 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showLanguage) {
+        val current = container.language.language.collectAsState().value
+        val options = listOf(
+            null to strings.languageSystem,
+            "en" to strings.languageEnglish,
+            "ru" to strings.languageRussian,
+        )
+        AlertDialog(
+            onDismissRequest = { showLanguage = false },
+            title = { Text(strings.language) },
+            text = {
+                Column {
+                    options.forEach { (value, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    container.language.set(value)
+                                    showLanguage = false
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = current == value, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguage = false }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    if (showBlocked) {
+        AlertDialog(
+            onDismissRequest = { showBlocked = false },
+            title = { Text(strings.blockedUsers) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    when {
+                        blockedBusy -> CircularProgressIndicator(Modifier.size(24.dp))
+                        blockedUsers.isEmpty() -> Text(strings.blockedEmpty)
+                        else -> blockedUsers.forEach { user ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(user.name, Modifier.weight(1f))
+                                TextButton(
+                                    enabled = !blockedBusy,
+                                    onClick = {
+                                        scope.launch {
+                                            blockedBusy = true
+                                            container.telegramRepository
+                                                .setBlocked(user.userId, false)
+                                                .onSuccess {
+                                                    blockedUsers = blockedUsers.filterNot {
+                                                        it.userId == user.userId
+                                                    }
+                                                }
+                                            blockedBusy = false
+                                        }
+                                    },
+                                ) { Text(strings.unblockUser) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBlocked = false }) { Text(strings.cancel) }
+            },
+        )
     }
 
     privacyDialog?.let { key ->

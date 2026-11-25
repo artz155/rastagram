@@ -763,6 +763,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_stats(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_blocked_users(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_bot_callback(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_bot_commands(
@@ -895,7 +897,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_terminate_session(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_transcribe_audio(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_translate_message(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_typing(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_update_profile(
     ): Int
@@ -1031,6 +1037,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_stats(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_blocked_users(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_bot_callback(`ptr`: Long,`chatId`: Long,`messageId`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_bot_commands(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1125,7 +1133,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_story(`ptr`: Long,`path`: RustBuffer.ByValue,`isVideo`: Byte,`caption`: RustBuffer.ByValue,`durationSecs`: Int,`width`: Int,`height`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_text(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`silent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_send_typing(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
@@ -1163,7 +1171,11 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_terminate_session(`ptr`: Long,`hash`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_transcribe_audio(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_translate_message(`ptr`: Long,`chatId`: Long,`messageId`: Long,`toLang`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_typing(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_update_profile(`ptr`: Long,`firstName`: RustBuffer.ByValue,`lastName`: RustBuffer.ByValue,`about`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1434,6 +1446,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_stats() and 0xFFFF) != 21579) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_blocked_users() and 0xFFFF) != 11043) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_bot_callback() and 0xFFFF) != 6749) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1575,7 +1590,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_story() and 0xFFFF) != 56612) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text() and 0xFFFF) != 20673) {
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_text() and 0xFFFF) != 14532) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_send_typing() and 0xFFFF) != 58919) {
@@ -1632,7 +1647,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_terminate_session() and 0xFFFF) != 31458) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_transcribe_audio() and 0xFFFF) != 3172) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_translate_message() and 0xFFFF) != 10778) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_typing() and 0xFFFF) != 23929) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_update_profile() and 0xFFFF) != 56747) {
@@ -2276,6 +2297,11 @@ public interface AyuCoreInterface {
     fun `stats`(): FfiStoreStats
     
     /**
+     * Users blocked by the signed-in account.
+     */
+    fun `telegramBlockedUsers`(`limit`: kotlin.UInt): List<FfiBlockedUser>
+    
+    /**
      * Presses an inline keyboard button of a bot message.
      */
     fun `telegramBotCallback`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `data`: kotlin.ByteArray): FfiCallbackAnswer
@@ -2506,7 +2532,7 @@ public interface AyuCoreInterface {
      */
     fun `telegramSendStory`(`path`: kotlin.String, `isVideo`: kotlin.Boolean, `caption`: kotlin.String, `durationSecs`: kotlin.UInt, `width`: kotlin.UInt, `height`: kotlin.UInt)
     
-    fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage
+    fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?, `silent`: kotlin.Boolean): FfiMessage
     
     fun `telegramSendTyping`(`chatId`: kotlin.Long): kotlin.Boolean
     
@@ -2591,9 +2617,19 @@ public interface AyuCoreInterface {
     fun `telegramTerminateSession`(`hash`: kotlin.Long)
     
     /**
+     * Server-side speech-to-text of a voice message.
+     */
+    fun `telegramTranscribeAudio`(`chatId`: kotlin.Long, `messageId`: kotlin.Long): kotlin.String
+    
+    /**
      * Translates a message with Telegram's translator (no third-party API key).
      */
     fun `telegramTranslateMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `toLang`: kotlin.String): kotlin.String
+    
+    /**
+     * Ephemeral typing state of a chat, `None` when nobody is typing.
+     */
+    fun `telegramTyping`(`chatId`: kotlin.Long): FfiTypingKind?
     
     /**
      * Updates the signed-in account's name and bio.
@@ -3431,6 +3467,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_stats(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Users blocked by the signed-in account.
+     */
+    @Throws(AyuException::class)override fun `telegramBlockedUsers`(`limit`: kotlin.UInt): List<FfiBlockedUser> {
+            return FfiConverterSequenceTypeFfiBlockedUser.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_blocked_users(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),_status)
 }
     }
     )
@@ -4333,7 +4387,7 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     
 
     
-    @Throws(AyuException::class)override fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?): FfiMessage {
+    @Throws(AyuException::class)override fun `telegramSendText`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?, `silent`: kotlin.Boolean): FfiMessage {
             return FfiConverterTypeFfiMessage.lift(
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
@@ -4342,7 +4396,8 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         
         FfiConverterLong.lower(`chatId`),
         FfiConverterString.lower(`text`),
-        FfiConverterOptionalLong.lower(`replyTo`),_status)
+        FfiConverterOptionalLong.lower(`replyTo`),
+        FfiConverterBoolean.lower(`silent`),_status)
 }
     }
     )
@@ -4668,6 +4723,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
     
     /**
+     * Server-side speech-to-text of a voice message.
+     */
+    @Throws(AyuException::class)override fun `telegramTranscribeAudio`(`chatId`: kotlin.Long, `messageId`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_transcribe_audio(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),
+        FfiConverterLong.lower(`messageId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Translates a message with Telegram's translator (no third-party API key).
      */
     @Throws(AyuException::class)override fun `telegramTranslateMessage`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `toLang`: kotlin.String): kotlin.String {
@@ -4680,6 +4754,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterLong.lower(`chatId`),
         FfiConverterLong.lower(`messageId`),
         FfiConverterString.lower(`toLang`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Ephemeral typing state of a chat, `None` when nobody is typing.
+     */
+    @Throws(AyuException::class)override fun `telegramTyping`(`chatId`: kotlin.Long): FfiTypingKind? {
+            return FfiConverterOptionalTypeFfiTypingKind.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_typing(
+        it,
+        
+        FfiConverterLong.lower(`chatId`),_status)
 }
     }
     )
@@ -4887,6 +4979,44 @@ public object FfiConverterTypeAyuCore: FfiConverter<AyuCore, Long> {
 
     override fun write(value: AyuCore, buf: ByteBuffer) {
         buf.putLong(lower(value))
+    }
+}
+
+
+
+data class FfiBlockedUser (
+    var `userId`: kotlin.Long
+    , 
+    var `name`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiBlockedUser: FfiConverterRustBuffer<FfiBlockedUser> {
+    override fun read(buf: ByteBuffer): FfiBlockedUser {
+        return FfiBlockedUser(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiBlockedUser) = (
+            FfiConverterLong.allocationSize(value.`userId`) +
+            FfiConverterString.allocationSize(value.`name`)
+    )
+
+    override fun write(value: FfiBlockedUser, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`userId`, buf)
+            FfiConverterString.write(value.`name`, buf)
     }
 }
 
@@ -5450,6 +5580,11 @@ data class FfiMedia (
     var `durationSecs`: kotlin.UInt?
     , 
     var `fileName`: kotlin.String?
+    , 
+    /**
+     * Blur the media until tapped (Telegram spoiler).
+     */
+    var `spoiler`: kotlin.Boolean
     
 ){
     
@@ -5474,6 +5609,7 @@ public object FfiConverterTypeFfiMedia: FfiConverterRustBuffer<FfiMedia> {
             FfiConverterOptionalUInt.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5485,7 +5621,8 @@ public object FfiConverterTypeFfiMedia: FfiConverterRustBuffer<FfiMedia> {
             FfiConverterOptionalUInt.allocationSize(value.`width`) +
             FfiConverterOptionalUInt.allocationSize(value.`height`) +
             FfiConverterOptionalUInt.allocationSize(value.`durationSecs`) +
-            FfiConverterOptionalString.allocationSize(value.`fileName`)
+            FfiConverterOptionalString.allocationSize(value.`fileName`) +
+            FfiConverterBoolean.allocationSize(value.`spoiler`)
     )
 
     override fun write(value: FfiMedia, buf: ByteBuffer) {
@@ -5497,6 +5634,7 @@ public object FfiConverterTypeFfiMedia: FfiConverterRustBuffer<FfiMedia> {
             FfiConverterOptionalUInt.write(value.`height`, buf)
             FfiConverterOptionalUInt.write(value.`durationSecs`, buf)
             FfiConverterOptionalString.write(value.`fileName`, buf)
+            FfiConverterBoolean.write(value.`spoiler`, buf)
     }
 }
 
@@ -5552,6 +5690,18 @@ data class FfiMessage (
      * Server-side formatting spans.
      */
     var `entities`: List<FfiMessageEntity>
+    , 
+    /**
+     * Persistent bot keyboard; Some(empty) hides a previous one.
+     */
+    var `replyKeyboard`: List<List<FfiReplyButton>>?
+    , 
+    /**
+     * "Forwarded from" display name and source chat id.
+     */
+    var `forwardFromName`: kotlin.String?
+    , 
+    var `forwardFromId`: kotlin.Long?
     
 ){
     
@@ -5584,6 +5734,9 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterOptionalLong.read(buf),
             FfiConverterSequenceSequenceTypeFfiInlineButton.read(buf),
             FfiConverterSequenceTypeFfiMessageEntity.read(buf),
+            FfiConverterOptionalSequenceSequenceTypeFfiReplyButton.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalLong.read(buf),
         )
     }
 
@@ -5603,7 +5756,10 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterOptionalTypeFfiPoll.allocationSize(value.`poll`) +
             FfiConverterOptionalLong.allocationSize(value.`groupedId`) +
             FfiConverterSequenceSequenceTypeFfiInlineButton.allocationSize(value.`markup`) +
-            FfiConverterSequenceTypeFfiMessageEntity.allocationSize(value.`entities`)
+            FfiConverterSequenceTypeFfiMessageEntity.allocationSize(value.`entities`) +
+            FfiConverterOptionalSequenceSequenceTypeFfiReplyButton.allocationSize(value.`replyKeyboard`) +
+            FfiConverterOptionalString.allocationSize(value.`forwardFromName`) +
+            FfiConverterOptionalLong.allocationSize(value.`forwardFromId`)
     )
 
     override fun write(value: FfiMessage, buf: ByteBuffer) {
@@ -5623,6 +5779,9 @@ public object FfiConverterTypeFfiMessage: FfiConverterRustBuffer<FfiMessage> {
             FfiConverterOptionalLong.write(value.`groupedId`, buf)
             FfiConverterSequenceSequenceTypeFfiInlineButton.write(value.`markup`, buf)
             FfiConverterSequenceTypeFfiMessageEntity.write(value.`entities`, buf)
+            FfiConverterOptionalSequenceSequenceTypeFfiReplyButton.write(value.`replyKeyboard`, buf)
+            FfiConverterOptionalString.write(value.`forwardFromName`, buf)
+            FfiConverterOptionalLong.write(value.`forwardFromId`, buf)
     }
 }
 
@@ -6335,6 +6494,44 @@ public object FfiConverterTypeFfiReaction: FfiConverterRustBuffer<FfiReaction> {
             FfiConverterString.write(value.`emoticon`, buf)
             FfiConverterUInt.write(value.`count`, buf)
             FfiConverterBoolean.write(value.`chosen`, buf)
+    }
+}
+
+
+
+data class FfiReplyButton (
+    var `text`: kotlin.String
+    , 
+    var `kind`: FfiReplyButtonKind
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiReplyButton: FfiConverterRustBuffer<FfiReplyButton> {
+    override fun read(buf: ByteBuffer): FfiReplyButton {
+        return FfiReplyButton(
+            FfiConverterString.read(buf),
+            FfiConverterTypeFfiReplyButtonKind.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiReplyButton) = (
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterTypeFfiReplyButtonKind.allocationSize(value.`kind`)
+    )
+
+    override fun write(value: FfiReplyButton, buf: ByteBuffer) {
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterTypeFfiReplyButtonKind.write(value.`kind`, buf)
     }
 }
 
@@ -7183,9 +7380,6 @@ public object FfiConverterTypeFfiGhostDecision : FfiConverterRustBuffer<FfiGhost
 
 
 
-/**
- * What pressing an inline keyboard button does.
- */
 sealed class FfiInlineButtonKind {
     
     data class Callback(
@@ -7826,6 +8020,82 @@ public object FfiConverterTypeFfiPrivacy: FfiConverterRustBuffer<FfiPrivacy> {
 
 
 
+/**
+ * What pressing an inline keyboard button does.
+ */
+
+enum class FfiReplyButtonKind {
+    
+    TEXT,
+    REQUEST_PHONE,
+    REQUEST_LOCATION,
+    REQUEST_POLL,
+    OTHER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiReplyButtonKind: FfiConverterRustBuffer<FfiReplyButtonKind> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiReplyButtonKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiReplyButtonKind) = 4UL
+
+    override fun write(value: FfiReplyButtonKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class FfiTypingKind {
+    
+    TYPING,
+    RECORDING,
+    UPLOADING,
+    CHOOSING;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiTypingKind: FfiConverterRustBuffer<FfiTypingKind> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiTypingKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiTypingKind) = 4UL
+
+    override fun write(value: FfiTypingKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 /**
  * @suppress
@@ -8118,6 +8388,70 @@ public object FfiConverterOptionalTypeFfiPoll: FfiConverterRustBuffer<FfiPoll?> 
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeFfiTypingKind: FfiConverterRustBuffer<FfiTypingKind?> {
+    override fun read(buf: ByteBuffer): FfiTypingKind? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiTypingKind.read(buf)
+    }
+
+    override fun allocationSize(value: FfiTypingKind?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiTypingKind.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiTypingKind?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiTypingKind.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalSequenceSequenceTypeFfiReplyButton: FfiConverterRustBuffer<List<List<FfiReplyButton>>?> {
+    override fun read(buf: ByteBuffer): List<List<FfiReplyButton>>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceSequenceTypeFfiReplyButton.read(buf)
+    }
+
+    override fun allocationSize(value: List<List<FfiReplyButton>>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceSequenceTypeFfiReplyButton.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<List<FfiReplyButton>>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceSequenceTypeFfiReplyButton.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceLong: FfiConverterRustBuffer<List<kotlin.Long>> {
     override fun read(buf: ByteBuffer): List<kotlin.Long> {
         val len = buf.getInt()
@@ -8164,6 +8498,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiBlockedUser: FfiConverterRustBuffer<List<FfiBlockedUser>> {
+    override fun read(buf: ByteBuffer): List<FfiBlockedUser> {
+        val len = buf.getInt()
+        return List<FfiBlockedUser>(len) {
+            FfiConverterTypeFfiBlockedUser.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiBlockedUser>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiBlockedUser.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiBlockedUser>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiBlockedUser.write(it, buf)
         }
     }
 }
@@ -8650,6 +9012,34 @@ public object FfiConverterSequenceTypeFfiReaction: FfiConverterRustBuffer<List<F
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeFfiReplyButton: FfiConverterRustBuffer<List<FfiReplyButton>> {
+    override fun read(buf: ByteBuffer): List<FfiReplyButton> {
+        val len = buf.getInt()
+        return List<FfiReplyButton>(len) {
+            FfiConverterTypeFfiReplyButton.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiReplyButton>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiReplyButton.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiReplyButton>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiReplyButton.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFfiSession: FfiConverterRustBuffer<List<FfiSession>> {
     override fun read(buf: ByteBuffer): List<FfiSession> {
         val len = buf.getInt()
@@ -8808,6 +9198,34 @@ public object FfiConverterSequenceSequenceTypeFfiInlineButton: FfiConverterRustB
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterSequenceTypeFfiInlineButton.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceSequenceTypeFfiReplyButton: FfiConverterRustBuffer<List<List<FfiReplyButton>>> {
+    override fun read(buf: ByteBuffer): List<List<FfiReplyButton>> {
+        val len = buf.getInt()
+        return List<List<FfiReplyButton>>(len) {
+            FfiConverterSequenceTypeFfiReplyButton.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<List<FfiReplyButton>>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterSequenceTypeFfiReplyButton.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<List<FfiReplyButton>>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterSequenceTypeFfiReplyButton.write(it, buf)
         }
     }
 }

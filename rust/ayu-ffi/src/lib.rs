@@ -12,11 +12,11 @@ use ayu_core::ghost::{Decision, GhostAuditEntry, GhostPolicy, GhostSettings, Out
 use ayu_core::lifecycle::{AppLifecycle, LifecycleConfig, LifecycleEffect, LifecycleState};
 use ayu_core::model::{
     ChatKind, ChatSummary, EntityKind, FolderSummary, InlineButton, InlineButtonKind, MediaKind,
-    MediaRef, Message, MessageEntity, MessagePage, MessageStatus,
+    MediaRef, Message, MessageEntity, MessagePage, MessageStatus, ReplyButton, ReplyButtonKind,
 };
 use ayu_mtproto::{
     folder_ids_for, LoginStep, MtError, RemoteChatKind, RemotePresence, RemotePrivacy,
-    ResolvedChat, TelegramConfig, TelegramSession,
+    ResolvedChat, TelegramConfig, TelegramSession, TypingKind,
 };
 use ayu_plugins::elyx::inspect_elyx;
 use ayu_plugins::package::{inspect_ayup, read_package_entry};
@@ -236,6 +236,8 @@ pub struct FfiMedia {
     pub height: Option<u32>,
     pub duration_secs: Option<u32>,
     pub file_name: Option<String>,
+    /// Blur the media until tapped (Telegram spoiler).
+    pub spoiler: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -345,6 +347,51 @@ impl From<FfiEntityKind> for EntityKind {
 }
 
 /// What pressing an inline keyboard button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiReplyButtonKind {
+    Text,
+    RequestPhone,
+    RequestLocation,
+    RequestPoll,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiReplyButton {
+    pub text: String,
+    pub kind: FfiReplyButtonKind,
+}
+
+impl From<ReplyButton> for FfiReplyButton {
+    fn from(value: ReplyButton) -> Self {
+        Self {
+            text: value.text,
+            kind: match value.kind {
+                ReplyButtonKind::Text => FfiReplyButtonKind::Text,
+                ReplyButtonKind::RequestPhone => FfiReplyButtonKind::RequestPhone,
+                ReplyButtonKind::RequestLocation => FfiReplyButtonKind::RequestLocation,
+                ReplyButtonKind::RequestPoll => FfiReplyButtonKind::RequestPoll,
+                ReplyButtonKind::Other => FfiReplyButtonKind::Other,
+            },
+        }
+    }
+}
+
+impl From<FfiReplyButton> for ReplyButton {
+    fn from(value: FfiReplyButton) -> Self {
+        Self {
+            text: value.text,
+            kind: match value.kind {
+                FfiReplyButtonKind::Text => ReplyButtonKind::Text,
+                FfiReplyButtonKind::RequestPhone => ReplyButtonKind::RequestPhone,
+                FfiReplyButtonKind::RequestLocation => ReplyButtonKind::RequestLocation,
+                FfiReplyButtonKind::RequestPoll => ReplyButtonKind::RequestPoll,
+                FfiReplyButtonKind::Other => ReplyButtonKind::Other,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiInlineButtonKind {
     Callback { data: Vec<u8> },
@@ -360,6 +407,20 @@ pub enum FfiInlineButtonKind {
 pub struct FfiInlineButton {
     pub text: String,
     pub kind: FfiInlineButtonKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiTypingKind {
+    Typing,
+    Recording,
+    Uploading,
+    Choosing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiBlockedUser {
+    pub user_id: i64,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -484,6 +545,11 @@ pub struct FfiMessage {
     pub markup: Vec<Vec<FfiInlineButton>>,
     /// Server-side formatting spans.
     pub entities: Vec<FfiMessageEntity>,
+    /// Persistent bot keyboard; Some(empty) hides a previous one.
+    pub reply_keyboard: Option<Vec<Vec<FfiReplyButton>>>,
+    /// "Forwarded from" display name and source chat id.
+    pub forward_from_name: Option<String>,
+    pub forward_from_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -815,6 +881,7 @@ impl From<Message> for FfiMessage {
                 height: media.height,
                 duration_secs: media.duration_secs,
                 file_name: media.file_name,
+                spoiler: media.spoiler,
             }),
             deleted: value.deleted,
             edited: value.edited,
@@ -827,6 +894,13 @@ impl From<Message> for FfiMessage {
                 .map(|row| row.into_iter().map(Into::into).collect())
                 .collect(),
             entities: value.entities.into_iter().map(Into::into).collect(),
+            reply_keyboard: value.reply_keyboard.map(|rows| {
+                rows.into_iter()
+                    .map(|row| row.into_iter().map(Into::into).collect())
+                    .collect()
+            }),
+            forward_from_name: value.forward_from_name,
+            forward_from_id: value.forward_from_id,
         }
     }
 }
@@ -851,6 +925,7 @@ impl From<FfiMessage> for Message {
                 height: media.height,
                 duration_secs: media.duration_secs,
                 file_name: media.file_name,
+                spoiler: media.spoiler,
             }),
             deleted: value.deleted,
             edited: value.edited,
@@ -861,6 +936,13 @@ impl From<FfiMessage> for Message {
                 .map(|row| row.into_iter().map(Into::into).collect())
                 .collect(),
             entities: value.entities.into_iter().map(Into::into).collect(),
+            reply_keyboard: value.reply_keyboard.map(|rows| {
+                rows.into_iter()
+                    .map(|row| row.into_iter().map(Into::into).collect())
+                    .collect()
+            }),
+            forward_from_name: value.forward_from_name,
+            forward_from_id: value.forward_from_id,
         }
     }
 }
@@ -1361,6 +1443,9 @@ impl AyuCore {
                     reactions: Vec::new(),
                     markup: message.markup.clone(),
                     entities: message.entities.clone(),
+                    reply_keyboard: message.reply_keyboard.clone(),
+                    forward_from_name: message.forward_from_name.clone(),
+                    forward_from_id: message.forward_from_id,
                 })?;
             }
         }
@@ -1443,6 +1528,9 @@ impl AyuCore {
                             applied += 1;
                         }
                     }
+                }
+                ayu_mtproto::RemoteUpdate::Typing { .. } => {
+                    // Stored session-side; `telegram_typing` reads it directly.
                 }
             }
         }
@@ -2043,6 +2131,40 @@ impl AyuCore {
         Ok(())
     }
 
+    /// Ephemeral typing state of a chat, `None` when nobody is typing.
+    pub fn telegram_typing(&self, chat_id: i64) -> AyuResult<Option<FfiTypingKind>> {
+        let guard = self.lock_telegram();
+        let Some(session) = guard.as_ref() else {
+            return Ok(None);
+        };
+        let Some(kind) = session.typing(chat_id) else {
+            return Ok(None);
+        };
+        Ok(match kind {
+            TypingKind::Typing => Some(FfiTypingKind::Typing),
+            TypingKind::Recording => Some(FfiTypingKind::Recording),
+            TypingKind::Uploading => Some(FfiTypingKind::Uploading),
+            TypingKind::Choosing => Some(FfiTypingKind::Choosing),
+            TypingKind::Other => None,
+        })
+    }
+
+    /// Users blocked by the signed-in account.
+    pub fn telegram_blocked_users(&self, limit: u32) -> AyuResult<Vec<FfiBlockedUser>> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session
+            .blocked_users(limit)?
+            .into_iter()
+            .map(|user| FfiBlockedUser {
+                user_id: user.user_id,
+                name: user.name,
+            })
+            .collect())
+    }
+
     /// Slash commands advertised by a bot.
     pub fn telegram_bot_commands(&self, chat_id: i64) -> AyuResult<Vec<FfiBotCommand>> {
         let mut guard = self.lock_telegram();
@@ -2120,6 +2242,15 @@ impl AyuCore {
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
         session.terminate_session(hash)?;
         Ok(())
+    }
+
+    /// Server-side speech-to-text of a voice message.
+    pub fn telegram_transcribe_audio(&self, chat_id: i64, message_id: i64) -> AyuResult<String> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.transcribe_audio(chat_id, message_id)?)
     }
 
     /// Blocks or unblocks another account.
@@ -2405,6 +2536,7 @@ impl AyuCore {
         chat_id: i64,
         text: String,
         reply_to: Option<i64>,
+        silent: bool,
     ) -> AyuResult<FfiMessage> {
         if text.trim().is_empty() {
             return Err(AyuError::InvalidArgument("message text is empty".into()));
@@ -2414,7 +2546,7 @@ impl AyuCore {
             let session = guard
                 .as_mut()
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-            session.send_text(chat_id, &text, reply_to)?
+            session.send_text(chat_id, &text, reply_to, silent)?
         };
         let ffi = FfiMessage {
             id: sent.id,
@@ -2437,6 +2569,13 @@ impl AyuCore {
                 .map(|row| row.iter().cloned().map(Into::into).collect())
                 .collect(),
             entities: sent.entities.iter().cloned().map(Into::into).collect(),
+            reply_keyboard: sent.reply_keyboard.map(|rows| {
+                rows.into_iter()
+                    .map(|row| row.into_iter().map(Into::into).collect())
+                    .collect()
+            }),
+            forward_from_name: sent.forward_from_name.clone(),
+            forward_from_id: sent.forward_from_id,
         };
         let now = now_unix_ms();
         let mut state = self.lock();
@@ -3191,6 +3330,9 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
         reactions: Vec::new(),
         markup: remote.markup,
         entities: remote.entities,
+        reply_keyboard: remote.reply_keyboard,
+        forward_from_name: remote.forward_from_name,
+        forward_from_id: remote.forward_from_id,
     }
 }
 
@@ -3218,6 +3360,13 @@ fn remote_to_ffi(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) -> F
             .map(|row| row.into_iter().map(Into::into).collect())
             .collect(),
         entities: remote.entities.into_iter().map(Into::into).collect(),
+        reply_keyboard: remote.reply_keyboard.map(|rows| {
+            rows.into_iter()
+                .map(|row| row.into_iter().map(Into::into).collect())
+                .collect()
+        }),
+        forward_from_name: remote.forward_from_name,
+        forward_from_id: remote.forward_from_id,
     }
 }
 
@@ -3372,6 +3521,7 @@ fn media_to_ffi(media: MediaRef) -> FfiMedia {
         height: media.height,
         duration_secs: media.duration_secs,
         file_name: media.file_name,
+        spoiler: media.spoiler,
     }
 }
 
@@ -3549,6 +3699,9 @@ mod tests {
             grouped_id: None,
             markup: Vec::new(),
             entities: Vec::new(),
+            reply_keyboard: None,
+            forward_from_name: None,
+            forward_from_id: None,
         };
         assert!(core.record_incoming(message.clone(), true).unwrap());
         let page = core.load_messages(1, None, 10).unwrap();

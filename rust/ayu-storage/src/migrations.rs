@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::error::StorageResult;
 
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 11;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS chats (
@@ -187,6 +187,31 @@ pub fn migrate(conn: &mut Connection) -> StorageResult<i64> {
         tx.execute_batch("ALTER TABLE messages ADD COLUMN entities TEXT NOT NULL DEFAULT '';")?;
         tx.pragma_update(None, "user_version", 8)?;
         version = 8;
+    }
+    if version < 9 {
+        // Persistent bot reply keyboard carried by a message, as JSON.
+        tx.execute_batch(
+            "ALTER TABLE messages ADD COLUMN reply_keyboard TEXT NOT NULL DEFAULT '';",
+        )?;
+        tx.pragma_update(None, "user_version", 9)?;
+        version = 9;
+    }
+    if version < 10 {
+        // "Forwarded from" header, without resolving the source peer.
+        tx.execute_batch(
+            "ALTER TABLE messages ADD COLUMN forward_name TEXT;
+             ALTER TABLE messages ADD COLUMN forward_id INTEGER;",
+        )?;
+        tx.pragma_update(None, "user_version", 10)?;
+        version = 10;
+    }
+    if version < 11 {
+        // Spoiler photos/videos are blurred until tapped.
+        tx.execute_batch(
+            "ALTER TABLE messages ADD COLUMN media_spoiler INTEGER NOT NULL DEFAULT 0;",
+        )?;
+        tx.pragma_update(None, "user_version", 11)?;
+        version = 11;
     }
     tx.commit()?;
     Ok(version)

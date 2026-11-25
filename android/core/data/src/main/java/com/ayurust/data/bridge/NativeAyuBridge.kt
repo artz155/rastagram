@@ -1,4 +1,4 @@
-﻿package com.ayurust.data.bridge
+package com.ayurust.data.bridge
 
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.ChatKind
@@ -53,6 +53,8 @@ import uniffi.ayu_ffi.FfiMessageEntity
 import uniffi.ayu_ffi.FfiEntityKind
 import uniffi.ayu_ffi.FfiMessageStatus
 import uniffi.ayu_ffi.FfiPresence
+import uniffi.ayu_ffi.FfiReplyButton
+import uniffi.ayu_ffi.FfiReplyButtonKind
 import uniffi.ayu_ffi.FfiPoll
 import uniffi.ayu_ffi.FfiPollOption
 import uniffi.ayu_ffi.FfiReaction
@@ -371,6 +373,10 @@ class NativeAyuBridge private constructor(
         core.telegramPinMessage(chatId, messageId, pinned)?.toDomain()
     }
 
+    override suspend fun telegramTranscribeAudio(chatId: Long, messageId: Long): String = call {
+        core.telegramTranscribeAudio(chatId, messageId)
+    }
+
     override suspend fun telegramTranslateMessage(
         chatId: Long,
         messageId: Long,
@@ -438,6 +444,17 @@ class NativeAyuBridge private constructor(
 
     override suspend fun telegramSetPrivacy(key: String, value: uniffi.ayu_ffi.FfiPrivacy) =
         call { core.telegramSetPrivacy(key, value) }
+
+    override suspend fun telegramTyping(chatId: Long): uniffi.ayu_ffi.FfiTypingKind? =
+        call { core.telegramTyping(chatId) }
+
+    override suspend fun telegramBlockedUsers(
+        limit: Int,
+    ): List<com.ayurust.data.model.BlockedUser> = call {
+        core.telegramBlockedUsers(limit.toUInt()).map { user ->
+            com.ayurust.data.model.BlockedUser(user.userId, user.name)
+        }
+    }
 
     override suspend fun telegramBotCommands(
         chatId: Long,
@@ -617,8 +634,9 @@ class NativeAyuBridge private constructor(
         chatId: Long,
         text: String,
         replyTo: Long?,
+        silent: Boolean,
     ): Message = call {
-        core.telegramSendText(chatId, text, replyTo).toDomain()
+        core.telegramSendText(chatId, text, replyTo, silent).toDomain()
     }
 
     override suspend fun telegramDownloadThumbnail(
@@ -984,6 +1002,22 @@ private fun FfiMessage.toDomain(): Message = Message(
     poll = poll?.toDomain(),
     groupedId = groupedId,
     markup = markup.map { row -> row.map { it.toDomain() } },
+    forwardFromName = forwardFromName,
+    forwardFromId = forwardFromId,
+    replyKeyboard = replyKeyboard?.map { row ->
+        row.map { button ->
+            com.ayurust.data.model.ReplyButton(
+                text = button.text,
+                kind = when (button.kind) {
+                    FfiReplyButtonKind.TEXT -> com.ayurust.data.model.ReplyButtonKind.TEXT
+                    FfiReplyButtonKind.REQUEST_PHONE -> com.ayurust.data.model.ReplyButtonKind.REQUEST_PHONE
+                    FfiReplyButtonKind.REQUEST_LOCATION -> com.ayurust.data.model.ReplyButtonKind.REQUEST_LOCATION
+                    FfiReplyButtonKind.REQUEST_POLL -> com.ayurust.data.model.ReplyButtonKind.REQUEST_POLL
+                    FfiReplyButtonKind.OTHER -> com.ayurust.data.model.ReplyButtonKind.OTHER
+                },
+            )
+        }
+    },
     entities = entities.map { entity ->
         com.ayurust.data.model.TextEntity(
             kind = when (entity.kind) {
@@ -1064,6 +1098,7 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
             height = media.height?.toUInt(),
             durationSecs = media.durationSecs?.toUInt(),
             fileName = media.fileName,
+            spoiler = media.spoiler,
         )
     },
     deleted = deleted,
@@ -1078,6 +1113,22 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
     poll = poll?.toFfi(),
     groupedId = groupedId,
     markup = markup.map { row -> row.map { it.toFfi() } },
+    forwardFromName = forwardFromName,
+    forwardFromId = forwardFromId,
+    replyKeyboard = replyKeyboard?.map { row ->
+        row.map { button ->
+            FfiReplyButton(
+                text = button.text,
+                kind = when (button.kind) {
+                    com.ayurust.data.model.ReplyButtonKind.TEXT -> FfiReplyButtonKind.TEXT
+                    com.ayurust.data.model.ReplyButtonKind.REQUEST_PHONE -> FfiReplyButtonKind.REQUEST_PHONE
+                    com.ayurust.data.model.ReplyButtonKind.REQUEST_LOCATION -> FfiReplyButtonKind.REQUEST_LOCATION
+                    com.ayurust.data.model.ReplyButtonKind.REQUEST_POLL -> FfiReplyButtonKind.REQUEST_POLL
+                    com.ayurust.data.model.ReplyButtonKind.OTHER -> FfiReplyButtonKind.OTHER
+                },
+            )
+        }
+    },
     entities = entities.map { entity ->
         FfiMessageEntity(
             kind = when (entity.kind) {
@@ -1166,6 +1217,7 @@ private fun FfiMedia.toDomain(): MediaRef = MediaRef(
     height = height?.toInt(),
     durationSecs = durationSecs?.toInt(),
     fileName = fileName,
+    spoiler = spoiler,
 )
 
 private fun FfiGhostSettings.toDomain(): GhostSettings = GhostSettings(

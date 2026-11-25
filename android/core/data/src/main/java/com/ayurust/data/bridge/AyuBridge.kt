@@ -1,4 +1,4 @@
-﻿package com.ayurust.data.bridge
+package com.ayurust.data.bridge
 
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.CoreLifecycleState
@@ -94,7 +94,12 @@ interface AyuBridge {
     suspend fun telegramSendTyping(chatId: Long): Boolean
     suspend fun telegramSetOnline(online: Boolean): Boolean
     suspend fun telegramFetchHistory(chatId: Long, beforeId: Long? = null, limit: Int = 50): List<Message>
-    suspend fun telegramSendText(chatId: Long, text: String, replyTo: Long? = null): Message
+    suspend fun telegramSendText(
+        chatId: Long,
+        text: String,
+        replyTo: Long? = null,
+        silent: Boolean = false,
+    ): Message
     suspend fun telegramDeleteMessage(chatId: Long, messageId: Long)
     suspend fun telegramDownloadMedia(chatId: Long, messageId: Long, path: String): Long
     suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean
@@ -120,6 +125,7 @@ interface AyuBridge {
     suspend fun telegramPinnedMessage(chatId: Long): Message?
     suspend fun telegramPinMessage(chatId: Long, messageId: Long, pinned: Boolean): Message?
     suspend fun telegramTranslateMessage(chatId: Long, messageId: Long, toLang: String): String
+    suspend fun telegramTranscribeAudio(chatId: Long, messageId: Long): String
     suspend fun telegramStartChat(username: String): Chat
     suspend fun telegramJoinChat(link: String): Chat
     suspend fun telegramBotCallback(chatId: Long, messageId: Long, data: ByteArray): com.ayurust.data.model.CallbackAnswer
@@ -131,6 +137,8 @@ interface AyuBridge {
     suspend fun telegramPrivacy(key: String): uniffi.ayu_ffi.FfiPrivacy
     suspend fun telegramSetPrivacy(key: String, value: uniffi.ayu_ffi.FfiPrivacy)
     suspend fun telegramBotCommands(chatId: Long): List<com.ayurust.data.model.BotCommand>
+    suspend fun telegramBlockedUsers(limit: Int = 100): List<com.ayurust.data.model.BlockedUser>
+    suspend fun telegramTyping(chatId: Long): uniffi.ayu_ffi.FfiTypingKind?
     suspend fun telegramCommonChats(chatId: Long, limit: Int = 50): List<com.ayurust.data.model.CommonChat>
     suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat
     suspend fun telegramCreateChannel(title: String, about: String): Chat

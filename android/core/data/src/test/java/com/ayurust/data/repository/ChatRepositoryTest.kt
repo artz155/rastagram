@@ -164,6 +164,14 @@ class ChatRepositoryTest {
         override suspend fun telegramBotCommands(
             chatId: Long,
         ): List<com.ayurust.data.model.BotCommand> = error("not used")
+        override suspend fun telegramTyping(chatId: Long): uniffi.ayu_ffi.FfiTypingKind? =
+            error("not used")
+
+        override suspend fun telegramBlockedUsers(
+            limit: Int,
+        ): List<com.ayurust.data.model.BlockedUser> = error("not used")
+        override suspend fun telegramTranscribeAudio(chatId: Long, messageId: Long): String =
+            error("not used")
         override suspend fun telegramCreateGroup(title: String, memberIds: List<Long>): Chat =
             error("not used")
         override suspend fun telegramCreateChannel(title: String, about: String): Chat =
@@ -215,6 +223,7 @@ class ChatRepositoryTest {
             chatId: Long,
             text: String,
             replyTo: Long?,
+            silent: Boolean,
         ): Message = error("not used")
         override suspend fun telegramDeleteMessage(chatId: Long, messageId: Long) = Unit
         override suspend fun telegramDownloadMedia(

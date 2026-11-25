@@ -193,6 +193,8 @@ pub struct MediaRef {
     pub duration_secs: Option<u32>,
     /// Original file name for documents.
     pub file_name: Option<String>,
+    /// Photo/video is a spoiler: the UI blurs it until the user taps.
+    pub spoiler: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +204,24 @@ pub struct Reaction {
     pub count: u32,
     /// The signed-in account reacted with this emoticon.
     pub chosen: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Action of a persistent reply-keyboard button.
+pub enum ReplyButtonKind {
+    /// Sends the button text as a normal message.
+    Text,
+    RequestPhone,
+    RequestLocation,
+    RequestPoll,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One button of a bot's persistent reply keyboard.
+pub struct ReplyButton {
+    pub text: String,
+    pub kind: ReplyButtonKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +305,13 @@ pub struct Message {
     pub markup: Vec<Vec<InlineButton>>,
     /// Bold/italic/code/link spans sent by the server.
     pub entities: Vec<MessageEntity>,
+    /// Persistent reply keyboard carried by the message. `Some(empty)` hides a
+    /// previously shown keyboard; `None` means the message does not touch it.
+    pub reply_keyboard: Option<Vec<Vec<ReplyButton>>>,
+    /// Name shown in the "Forwarded from …" header, when the message is forwarded.
+    pub forward_from_name: Option<String>,
+    /// Source user/chat id of a forwarded message, used when no name is given.
+    pub forward_from_id: Option<i64>,
 }
 
 /// One page of history, ordered newest first (`messages[0]` is the newest).

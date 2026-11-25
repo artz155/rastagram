@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use crate::session::FileSession;
 use ayu_core::model::{
     EntityKind, InlineButton, InlineButtonKind, MediaKind, MediaRef, MessageEntity, Reaction,
+    ReplyButton, ReplyButtonKind,
 };
 use grammers_client::client::PasswordToken;
 use grammers_client::media::Media;
@@ -147,6 +148,12 @@ pub struct RemoteMessage {
     pub markup: Vec<Vec<InlineButton>>,
     /// Server-side formatting of `text`.
     pub entities: Vec<MessageEntity>,
+    /// Persistent bot keyboard carried by the message; `Some(empty)` hides it.
+    pub reply_keyboard: Option<Vec<Vec<ReplyButton>>>,
+    /// "Forwarded from" display name, when the server supplies one.
+    pub forward_from_name: Option<String>,
+    /// Source user/chat id of a forwarded message.
+    pub forward_from_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +232,16 @@ fn privacy_from_rules(rules: &[grammers_client::tl::enums::PrivacyRule]) -> Remo
     }
 }
 
+/// What a peer is currently doing in a chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypingKind {
+    Typing,
+    Recording,
+    Uploading,
+    Choosing,
+    Other,
+}
+
 /// Presence of another account as shown on the profile screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemotePresence {
@@ -236,6 +253,13 @@ pub enum RemotePresence {
     LastWeek,
     LastMonth,
     Unknown,
+}
+
+/// One entry of the account's block list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteBlockedUser {
+    pub user_id: i64,
+    pub name: String,
 }
 
 /// One `/command` a bot advertises.
@@ -356,7 +380,16 @@ pub struct ResolvedChat {
 pub enum RemoteUpdate {
     NewMessage(RemoteMessage),
     MessageEdited(RemoteMessage),
-    MessageDeleted { chat_id: Option<i64>, ids: Vec<i64> },
+    MessageDeleted {
+        chat_id: Option<i64>,
+        ids: Vec<i64>,
+    },
+    /// Ephemeral typing state; stored separately and never persisted.
+    Typing {
+        chat_id: i64,
+        user_id: Option<i64>,
+        kind: TypingKind,
+    },
 }
 
 /// One poll of Telegram's QR login, see [`TelegramSession::qr_login`].
@@ -377,6 +410,10 @@ pub fn qr_login_url(token: &[u8]) -> String {
 /// A connected Telegram session. Not `Sync` by itself because grammers owns
 /// non-Sync internals, so the FFI wraps it in a mutex and calls it from one IO
 /// thread at a time.
+/// Latest typing hint of a chat: peer id, kind and when it arrived.
+type TypingEntry = (Option<i64>, TypingKind, std::time::Instant);
+type TypingMap = std::sync::Mutex<BTreeMap<i64, TypingEntry>>;
+
 pub struct TelegramSession {
     runtime: Runtime,
     client: Client,
@@ -397,6 +434,8 @@ pub struct TelegramSession {
     me: Option<String>,
     updates: Arc<Mutex<VecDeque<RemoteUpdate>>>,
     updates_start: Arc<Notify>,
+    /// Latest typing state per chat (peer id, kind, received at).
+    typing: Arc<TypingMap>,
     _pool: JoinHandle<()>,
     _updates: JoinHandle<()>,
 }
@@ -476,6 +515,7 @@ impl TelegramSession {
             me: None,
             updates,
             updates_start: start,
+            typing: Arc::new(Mutex::new(BTreeMap::new())),
             _pool: runner,
             _updates: updates_task,
         })
@@ -513,7 +553,48 @@ impl TelegramSession {
             .updates
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        queue.drain(..).collect()
+        let drained: Vec<RemoteUpdate> = queue.drain(..).collect();
+        drop(queue);
+        let mut result = Vec::with_capacity(drained.len());
+        for update in drained {
+            match update {
+                RemoteUpdate::Typing {
+                    chat_id,
+                    user_id,
+                    kind,
+                } => {
+                    let mut typing = self
+                        .typing
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if kind == TypingKind::Other {
+                        // Cancel/unsupported actions clear the hint.
+                        typing.remove(&chat_id);
+                    } else {
+                        typing.insert(chat_id, (user_id, kind, std::time::Instant::now()));
+                    }
+                }
+                other => result.push(other),
+            }
+        }
+        result
+    }
+
+    /// Current typing state of a chat; hints expire after six seconds because
+    /// Telegram sends no "stopped" update when the app closes.
+    pub fn typing(&self, chat_id: i64) -> Option<TypingKind> {
+        let mut typing = self
+            .typing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match typing.get(&chat_id) {
+            Some((_, kind, at)) if at.elapsed() < std::time::Duration::from_secs(6) => Some(*kind),
+            Some(_) => {
+                typing.remove(&chat_id);
+                None
+            }
+            None => None,
+        }
     }
 
     /// Requests a login code. The returned step is always `AwaitingCode`.
@@ -792,6 +873,9 @@ impl TelegramSession {
                         grouped_id: message.grouped_id,
                         markup: Vec::new(),
                         entities: Vec::new(),
+                        reply_keyboard: None,
+                        forward_from_name: None,
+                        forward_from_id: None,
                     },
                 );
             }
@@ -987,12 +1071,18 @@ impl TelegramSession {
                     text: location_fallback(message.text(), media.as_ref()),
                     outgoing: message.outgoing(),
                     reply_to: message.reply_to_message_id().map(i64::from),
-                    media: media.as_ref().and_then(media_metadata),
+                    media: media.as_ref().and_then(media_metadata).map(|mut media| {
+                        media.spoiler = message_spoiler(message);
+                        media
+                    }),
                     reactions: remote_reactions(message),
                     poll: media.as_ref().and_then(media_poll),
                     grouped_id: message.grouped_id(),
                     markup: message_markup(message),
                     entities: message_entities(message),
+                    reply_keyboard: message_reply_keyboard(message),
+                    forward_from_name: message_forward(message).0,
+                    forward_from_id: message_forward(message).1,
                 }
             });
             result.push(RemoteDialog {
@@ -1045,12 +1135,18 @@ impl TelegramSession {
                 text: location_fallback(message.text(), media.as_ref()),
                 outgoing: message.outgoing(),
                 reply_to: message.reply_to_message_id().map(i64::from),
-                media: media.as_ref().and_then(media_metadata),
+                media: media.as_ref().and_then(media_metadata).map(|mut media| {
+                    media.spoiler = message_spoiler(&message);
+                    media
+                }),
                 reactions: remote_reactions(&message),
                 poll: media.as_ref().and_then(media_poll),
                 grouped_id: message.grouped_id(),
                 markup: message_markup(&message),
                 entities: message_entities(&message),
+                reply_keyboard: message_reply_keyboard(&message),
+                forward_from_name: message_forward(&message).0,
+                forward_from_id: message_forward(&message).1,
             });
         }
         Ok(result)
@@ -1061,6 +1157,7 @@ impl TelegramSession {
         chat_id: i64,
         text: &str,
         reply_to: Option<i64>,
+        silent: bool,
     ) -> Result<RemoteMessage, MtError> {
         let text = text.trim();
         if text.is_empty() {
@@ -1069,7 +1166,8 @@ impl TelegramSession {
         let peer = self.peer_ref(chat_id)?;
         let input = InputMessage::new()
             .text(text)
-            .reply_to(reply_to.map(|id| id.min(i32::MAX as i64) as i32));
+            .reply_to(reply_to.map(|id| id.min(i32::MAX as i64) as i32))
+            .silent(silent);
         let message = self
             .runtime
             .block_on(self.client.send_message(peer, input))
@@ -1090,6 +1188,9 @@ impl TelegramSession {
             grouped_id: None,
             markup: Vec::new(),
             entities: Vec::new(),
+            reply_keyboard: None,
+            forward_from_name: None,
+            forward_from_id: None,
         })
     }
 
@@ -1515,6 +1616,70 @@ impl TelegramSession {
                 .collect());
         }
         Ok(Vec::new())
+    }
+
+    /// Users blocked by the signed-in account.
+    pub fn blocked_users(&mut self, limit: u32) -> Result<Vec<RemoteBlockedUser>, MtError> {
+        use grammers_client::tl;
+
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::contacts::GetBlocked {
+                my_stories_from: false,
+                offset: 0,
+                limit: limit.clamp(1, 100) as i32,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let users = response.users();
+        Ok(response
+            .blocked()
+            .into_iter()
+            .filter_map(|entry| {
+                let tl::enums::PeerBlocked::Blocked(entry) = entry;
+                let user_id = raw_peer_id(&entry.peer_id)?;
+                let name: String = users
+                    .iter()
+                    .find_map(|user| match user {
+                        tl::enums::User::User(user) if user.id == user_id => {
+                            let name = format!(
+                                "{} {}",
+                                user.first_name.clone().unwrap_or_default(),
+                                user.last_name.clone().unwrap_or_default()
+                            );
+                            Some(name.trim().to_string())
+                        }
+                        _ => None,
+                    })
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| format!("User {user_id}"));
+                Some(RemoteBlockedUser { user_id, name })
+            })
+            .collect())
+    }
+
+    /// Server-side speech-to-text of a voice message. Returns an empty string
+    /// while Telegram is still processing it (the caller may retry later).
+    pub fn transcribe_audio(&mut self, chat_id: i64, message_id: i64) -> Result<String, MtError> {
+        use grammers_client::tl;
+
+        let peer = self.peer_ref(chat_id)?;
+        let input: tl::enums::InputPeer = peer.into();
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::TranscribeAudio {
+                        peer: input,
+                        msg_id: message_id as i32,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::messages::TranscribedAudio::Audio(audio) = response;
+        Ok(if audio.pending {
+            String::new()
+        } else {
+            audio.text
+        })
     }
 
     /// Current value of one account privacy rule.
@@ -3566,7 +3731,45 @@ fn remote_update(update: &grammers_client::update::Update) -> Option<RemoteUpdat
                     .collect(),
             })
         }
+        _ => match update {
+            Update::Raw(raw) => raw_typing_update(&raw.raw),
+            _ => None,
+        },
+    }
+}
+
+fn raw_typing_update(update: &grammers_client::tl::enums::Update) -> Option<RemoteUpdate> {
+    use grammers_client::tl;
+    match update {
+        tl::enums::Update::UserTyping(typing) => Some(RemoteUpdate::Typing {
+            chat_id: typing.user_id,
+            user_id: Some(typing.user_id),
+            kind: typing_kind(&typing.action),
+        }),
+        // Group updates carry the bare chat id; basic groups map to `-id`.
+        tl::enums::Update::ChatUserTyping(typing) => Some(RemoteUpdate::Typing {
+            chat_id: -typing.chat_id,
+            user_id: raw_peer_id(&typing.from_id),
+            kind: typing_kind(&typing.action),
+        }),
         _ => None,
+    }
+}
+
+fn typing_kind(action: &grammers_client::tl::enums::SendMessageAction) -> TypingKind {
+    use grammers_client::tl;
+    match action {
+        tl::enums::SendMessageAction::SendMessageTypingAction => TypingKind::Typing,
+        tl::enums::SendMessageAction::SendMessageRecordAudioAction
+        | tl::enums::SendMessageAction::SendMessageRecordVideoAction
+        | tl::enums::SendMessageAction::SendMessageRecordRoundAction => TypingKind::Recording,
+        tl::enums::SendMessageAction::SendMessageUploadAudioAction(_)
+        | tl::enums::SendMessageAction::SendMessageUploadDocumentAction(_)
+        | tl::enums::SendMessageAction::SendMessageUploadPhotoAction(_)
+        | tl::enums::SendMessageAction::SendMessageUploadRoundAction(_)
+        | tl::enums::SendMessageAction::SendMessageUploadVideoAction(_) => TypingKind::Uploading,
+        tl::enums::SendMessageAction::SendMessageChooseStickerAction => TypingKind::Choosing,
+        _ => TypingKind::Other,
     }
 }
 
@@ -3731,6 +3934,7 @@ fn media_metadata(media: &Media) -> Option<MediaRef> {
                 height,
                 duration_secs: None,
                 file_name: None,
+                spoiler: false,
             })
         }
         Media::Document(document) => {
@@ -3762,6 +3966,7 @@ fn media_metadata(media: &Media) -> Option<MediaRef> {
                 height,
                 duration_secs: document.duration().map(|seconds| seconds.max(0.0) as u32),
                 file_name: document.name().map(str::to_string),
+                spoiler: false,
             })
         }
         Media::Sticker(sticker) => {
@@ -3783,6 +3988,7 @@ fn media_metadata(media: &Media) -> Option<MediaRef> {
                 height,
                 duration_secs: None,
                 file_name: None,
+                spoiler: false,
             })
         }
         _ => None,
@@ -3918,13 +4124,109 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
         text: location_fallback(message.text(), media.as_ref()),
         outgoing: message.outgoing(),
         reply_to: message.reply_to_message_id().map(i64::from),
-        media: media.as_ref().and_then(media_metadata),
+        media: media.as_ref().and_then(media_metadata).map(|mut media| {
+            media.spoiler = message_spoiler(message);
+            media
+        }),
         reactions: remote_reactions(message),
         poll: media.as_ref().and_then(media_poll),
         grouped_id: message.grouped_id(),
         markup: message_markup(message),
         entities: message_entities(message),
+        reply_keyboard: message_reply_keyboard(message),
+        forward_from_name: message_forward(message).0,
+        forward_from_id: message_forward(message).1,
     })
+}
+
+/// Whether a grammers message carries a spoiler photo/video.
+fn message_spoiler(message: &grammers_client::message::Message) -> bool {
+    match &message.raw {
+        grammers_client::tl::enums::Message::Message(raw) => raw_media_spoiler(&raw.media),
+        _ => false,
+    }
+}
+
+fn raw_media_spoiler(media: &Option<grammers_client::tl::enums::MessageMedia>) -> bool {
+    matches!(
+        media,
+        Some(grammers_client::tl::enums::MessageMedia::Photo(photo)) if photo.spoiler
+    )
+}
+
+/// "Forwarded from" name/id of a grammers message.
+fn message_forward(message: &grammers_client::message::Message) -> (Option<String>, Option<i64>) {
+    match &message.raw {
+        grammers_client::tl::enums::Message::Message(raw) => forward_origin(raw),
+        _ => (None, None),
+    }
+}
+
+fn forward_origin(raw: &grammers_client::tl::types::Message) -> (Option<String>, Option<i64>) {
+    use grammers_client::tl;
+    match &raw.fwd_from {
+        Some(tl::enums::MessageFwdHeader::Header(header)) => (
+            header
+                .from_name
+                .clone()
+                .or_else(|| header.post_author.clone()),
+            header.from_id.as_ref().and_then(raw_peer_id),
+        ),
+        _ => (None, None),
+    }
+}
+
+/// Persistent reply keyboard of a grammers message, if it carries one.
+fn message_reply_keyboard(
+    message: &grammers_client::message::Message,
+) -> Option<Vec<Vec<ReplyButton>>> {
+    match &message.raw {
+        grammers_client::tl::enums::Message::Message(raw) => {
+            remote_reply_keyboard(raw.reply_markup.as_ref())
+        }
+        _ => None,
+    }
+}
+
+fn remote_reply_keyboard(
+    markup: Option<&grammers_client::tl::enums::ReplyMarkup>,
+) -> Option<Vec<Vec<ReplyButton>>> {
+    use grammers_client::tl;
+    match markup {
+        Some(tl::enums::ReplyMarkup::ReplyKeyboardMarkup(markup)) => Some(
+            markup
+                .rows
+                .iter()
+                .map(|row| {
+                    let tl::enums::KeyboardButtonRow::Row(row) = row;
+                    row.buttons
+                        .iter()
+                        .map(|button| {
+                            let tl::enums::KeyboardButton::Button(button) = button;
+                            ReplyButton {
+                                text: button.text.clone(),
+                                kind: match &button.r#type {
+                                    tl::enums::ButtonType::Default => ReplyButtonKind::Text,
+                                    tl::enums::ButtonType::RequestPhone => {
+                                        ReplyButtonKind::RequestPhone
+                                    }
+                                    tl::enums::ButtonType::RequestGeoLocation => {
+                                        ReplyButtonKind::RequestLocation
+                                    }
+                                    tl::enums::ButtonType::RequestPoll(_) => {
+                                        ReplyButtonKind::RequestPoll
+                                    }
+                                    _ => ReplyButtonKind::Other,
+                                },
+                            }
+                        })
+                        .collect()
+                })
+                .collect(),
+        ),
+        Some(tl::enums::ReplyMarkup::ReplyKeyboardHide(_)) => Some(Vec::new()),
+        _ => None,
+    }
 }
 
 /// Formatting spans of a grammers message.
@@ -4033,12 +4335,18 @@ fn raw_remote_message(
             }
             _ => None,
         },
-        media: media.as_ref().and_then(media_metadata),
+        media: media.as_ref().and_then(media_metadata).map(|mut media| {
+            media.spoiler = raw_media_spoiler(&raw.media);
+            media
+        }),
         reactions: raw_reactions(raw),
         poll: media.as_ref().and_then(media_poll),
         grouped_id: raw.grouped_id,
         markup: inline_markup(raw.reply_markup.as_ref()),
         entities: remote_entities(raw.entities.as_ref()),
+        reply_keyboard: remote_reply_keyboard(raw.reply_markup.as_ref()),
+        forward_from_name: forward_origin(raw).0,
+        forward_from_id: forward_origin(raw).1,
     })
 }
 

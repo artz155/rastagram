@@ -305,6 +305,12 @@ class UiStrings(private val values: Map<String, String>) {
     val privacyContacts: String get() = values.getValue("privacyContacts")
     val privacyNobody: String get() = values.getValue("privacyNobody")
     val privacyCustom: String get() = values.getValue("privacyCustom")
+    val blockedUsers: String get() = values.getValue("blockedUsers")
+    val blockedEmpty: String get() = values.getValue("blockedEmpty")
+    val language: String get() = values.getValue("language")
+    val languageSystem: String get() = values.getValue("languageSystem")
+    val languageEnglish: String get() = values.getValue("languageEnglish")
+    val languageRussian: String get() = values.getValue("languageRussian")
     val online: String get() = values.getValue("online")
     val lastSeen: String get() = values.getValue("lastSeen")
     val lastSeenMinutes: String get() = values.getValue("lastSeenMinutes")
@@ -603,6 +609,12 @@ val EnglishStrings = UiStrings(buildMap {
     put("privacyContacts", "My contacts")
     put("privacyNobody", "Nobody")
     put("privacyCustom", "Custom")
+    put("blockedUsers", "Blocked users")
+    put("blockedEmpty", "Nobody is blocked")
+    put("language", "Language")
+    put("languageSystem", "System")
+    put("languageEnglish", "English")
+    put("languageRussian", "Русский")
     put("online", "Online")
     put("lastSeen", "Last seen")
     put("lastSeenMinutes", "Last seen %d min ago")
@@ -923,6 +935,12 @@ val RussianStrings = UiStrings(buildMap {
     put("privacyContacts", "Мои контакты")
     put("privacyNobody", "Никто")
     put("privacyCustom", "Настроено")
+    put("blockedUsers", "Заблокированные")
+    put("blockedEmpty", "Никто не заблокирован")
+    put("language", "Язык")
+    put("languageSystem", "Как в системе")
+    put("languageEnglish", "English")
+    put("languageRussian", "Русский")
     put("online", "В сети")
     put("lastSeen", "Был(а) в сети")
     put("lastSeenMinutes", "Был(а) %d мин назад")
@@ -952,7 +970,11 @@ val LocalUiStrings = staticCompositionLocalOf { EnglishStrings }
  * when the device locale is Russian; every other locale falls back to English.
  */
 @Composable
-fun ProvideUiStrings(content: @Composable () -> Unit) {
-    val strings = if (Locale.getDefault().language == "ru") RussianStrings else EnglishStrings
+fun ProvideUiStrings(language: String? = null, content: @Composable () -> Unit) {
+    val strings = when (language) {
+        "ru" -> RussianStrings
+        "en" -> EnglishStrings
+        else -> if (Locale.getDefault().language == "ru") RussianStrings else EnglishStrings
+    }
     CompositionLocalProvider(LocalUiStrings provides strings, content = content)
 }

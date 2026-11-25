@@ -93,6 +93,12 @@ data class ChatUiState(
     val editing: Message? = null,
     /** Short confirmation shown after edit/forward. */
     val notice: String? = null,
+    /** Send the next messages without a notification sound. */
+    val silentSend: Boolean = false,
+    /** What the peer is doing right now, shown under the chat title. */
+    val typing: com.ayurust.data.model.TypingKind? = null,
+    /** Display names of chat participants, keyed by user id (groups only). */
+    val senderNames: Map<Long, String> = emptyMap(),
     /** Slash commands advertised by a bot in this chat. */
     val botCommands: List<com.ayurust.data.model.BotCommand> = emptyList(),
     /** Full-file playback opened from a video bubble. */
@@ -121,6 +127,8 @@ data class ChatUiState(
     val scheduledError: String? = null,
     /** Server translations keyed by message id. */
     val translations: Map<Long, String> = emptyMap(),
+    /** Voice-message transcriptions by message id. */
+    val transcriptions: Map<Long, String> = emptyMap(),
     /** In-chat search panel. */
     val searchOpen: Boolean = false,
     val searchQuery: String = "",
@@ -202,6 +210,27 @@ class ChatViewModel(
     init {
         viewModelScope.launch {
             loadFilters()
+        }
+        viewModelScope.launch {
+            val names = telegram.participants(chatId)
+                .getOrDefault(emptyList())
+                .associate { participant -> participant.userId to participant.name }
+            if (names.isNotEmpty()) {
+                _state.update { it.copy(senderNames = names) }
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(1_500)
+                val kind = telegram.typing(chatId)
+                if (kind != _state.value.typing) {
+                    _state.update { it.copy(typing = kind) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            val silent = repository.setting("silent.$chatId") == "true"
+            _state.update { it.copy(silentSend = silent) }
         }
         viewModelScope.launch {
             val commands = telegram.botCommands(chatId).getOrDefault(emptyList())
@@ -1130,6 +1159,15 @@ class ChatViewModel(
     }
 
     /** Mutes/unmutes this chat on the server; the list refreshes on the next poll. */
+    /** Toggles the "send without sound" mode for this chat. */
+    fun toggleSilentSend() {
+        val next = !_state.value.silentSend
+        _state.update { it.copy(silentSend = next) }
+        viewModelScope.launch {
+            repository.saveSetting("silent.$chatId", next.toString())
+        }
+    }
+
     fun setMuted(muted: Boolean) {
         viewModelScope.launch {
             try {
@@ -1141,6 +1179,27 @@ class ChatViewModel(
                 throw cancelled
             } catch (error: Throwable) {
                 _state.update { it.copy(error = error.message ?: "could not change mute") }
+            }
+        }
+    }
+
+    /** Transcribes a voice message on the server. */
+    fun transcribe(message: Message) {
+        if (message.id <= 0) return
+        viewModelScope.launch {
+            try {
+                val text = telegram.transcribeAudio(chatId, message.id).getOrThrow()
+                if (text.isBlank()) {
+                    _state.update { it.copy(notice = "Still transcribing…") }
+                } else {
+                    _state.update {
+                        it.copy(transcriptions = it.transcriptions + (message.id to text))
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { it.copy(error = error.message ?: "transcription failed") }
             }
         }
     }
@@ -1661,7 +1720,7 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             try {
-                telegram.sendText(chatId, body, replyTo).getOrThrow()
+                telegram.sendText(chatId, body, replyTo, _state.value.silentSend).getOrThrow()
                 loadInitial()
                 _state.update { it.copy(sending = false) }
             } catch (cancelled: CancellationException) {
