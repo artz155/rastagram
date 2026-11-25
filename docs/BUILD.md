@@ -165,3 +165,7 @@ The app can check a static JSON manifest and install a newer APK (Settings -> Up
   "notes": "What changed" }
 ``n
 `versionCode` must be greater than the installed build's versionCode. The APK has to be signed with the same key as the installed app. The URL is bundled with `-Payu.updateUrl=<manifest url>` and can also be changed at runtime in the Updates dialog, so a plain static file host (GitHub raw, S3, nginx) is enough; no API is required. `scripts/update-server.ps1` serves `dist/` on port 8099 for emulator tests (`http://10.0.2.2:8099/update.json`).
+
+## Publishing to GitHub
+
+GitHub supports only public and private repositories; there is no per-link access for a repository. A private repository is visible to the owner and to explicitly invited collaborators. `scripts/publish-github.ps1` creates a private `rastagram` repository through the GitHub API and pushes the current branch: set `GH_TOKEN` to a token with repository administration and contents write access, then run the script. The token is read from the environment and is never written to disk or printed.
