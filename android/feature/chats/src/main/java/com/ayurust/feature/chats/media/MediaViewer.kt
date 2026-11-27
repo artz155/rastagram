@@ -1,6 +1,14 @@
 package com.ayurust.feature.chats.media
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
@@ -47,6 +55,31 @@ internal fun MediaViewer(media: ViewerMedia, onClose: () -> Unit) {
     var offset by remember { mutableStateOf(Offset.Zero) }
     var bounds by remember { mutableStateOf(IntSize.Zero) }
 
+    var requestedFactor by remember(media.path) { mutableStateOf<Int?>(null) }
+    var enhanced by remember(media.path) { mutableStateOf<Bitmap?>(null) }
+    var showEnhanced by remember(media.path) { mutableStateOf(false) }
+    var busy by remember(media.path) { mutableStateOf(false) }
+    var error by remember(media.path) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(media.path, requestedFactor) {
+        val factor = requestedFactor ?: return@LaunchedEffect
+        busy = true
+        error = null
+        enhanced = null
+        showEnhanced = false
+        try {
+            enhanced = MediaEnhancer.enhance(File(media.path), factor)
+            showEnhanced = true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.message ?: "Photo enhancement failed"
+        } finally {
+            busy = false
+            requestedFactor = null
+        }
+    }
+
     fun resetZoom() {
         scale = 1f
         offset = Offset.Zero
@@ -72,7 +105,7 @@ internal fun MediaViewer(media: ViewerMedia, onClose: () -> Unit) {
                 Modifier.fillMaxWidth().aspectRatio(ratio)
             }
             AsyncImage(
-                model = File(media.path),
+                model = if (showEnhanced) enhanced ?: File(media.path) else File(media.path),
                 contentDescription = "Photo",
                 contentScale = ContentScale.Fit,
                 modifier = fitted
@@ -107,6 +140,32 @@ internal fun MediaViewer(media: ViewerMedia, onClose: () -> Unit) {
                         translationY = offset.y
                     },
             )
+        }
+        if (media.mimeType.startsWith("image/")) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .background(Color.Black.copy(alpha = 0.85f))
+                    .padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("Offline enhancement (non-AI)", color = Color.White)
+                Row {
+                    TextButton(onClick = { requestedFactor = 2 }, enabled = !busy) {
+                        Text("2×")
+                    }
+                    TextButton(onClick = { requestedFactor = 4 }, enabled = !busy) {
+                        Text("4×")
+                    }
+                    if (enhanced != null) {
+                        TextButton(onClick = { showEnhanced = !showEnhanced }) {
+                            Text(if (showEnhanced) "Original" else "Enhanced")
+                        }
+                    }
+                }
+                if (busy) Text("Processing…", color = Color.White)
+                error?.let { Text(it, color = Color.White) }
+            }
         }
         IconButton(
             onClick = onClose,
