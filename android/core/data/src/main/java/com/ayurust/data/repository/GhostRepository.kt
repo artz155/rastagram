@@ -33,12 +33,17 @@ class GhostRepository(
     private val _antiRecall = MutableStateFlow(true)
     val antiRecall: StateFlow<Boolean> = _antiRecall.asStateFlow()
 
+    /** Days recalled messages are kept; 0 means unlimited. */
+    private val _retentionDays = MutableStateFlow(0)
+    val retentionDays: StateFlow<Int> = _retentionDays.asStateFlow()
+
     suspend fun load() {
         val bridge = provider.bridge ?: return
         try {
             val settings = withContext(dispatcher) { bridge.ghostSettings() }
             _settings.value = settings
             _antiRecall.value = withContext(dispatcher) { bridge.antiRecallEnabled() }
+            _retentionDays.value = withContext(dispatcher) { bridge.antiRecallRetentionDays() }
             refreshAudit()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -58,6 +63,37 @@ class GhostRepository(
             throw cancelled
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    /**
+     * Stores the retention window and immediately prunes rows outside it.
+     * Returns the number of recalled rows removed.
+     */
+    suspend fun setRetention(days: Int): Int {
+        val bridge = provider.bridge ?: return 0
+        return try {
+            val applied = withContext(dispatcher) {
+                bridge.setAntiRecallRetention(days, clock())
+            }
+            _retentionDays.value = applied
+            withContext(dispatcher) { bridge.pruneAntiRecall(clock()) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    /** Applies the stored window once per launch; safe to call repeatedly. */
+    suspend fun pruneRetention(): Int {
+        val bridge = provider.bridge ?: return 0
+        return try {
+            withContext(dispatcher) { bridge.pruneAntiRecall(clock()) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            0
         }
     }
 

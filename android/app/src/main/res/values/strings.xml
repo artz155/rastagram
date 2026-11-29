@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AyuRust</string>
+    <string name="update_channel_name">App updates</string>
+    <string name="update_channel_description">Checks for new AyuRust builds</string>
+    <string name="update_notification_title">AyuRust %1$s is available</string>
+    <string name="update_notification_title_generic">AyuRust update is available</string>
+    <string name="update_notification_body">Open AyuRust to check for updates.</string>
 </resources>

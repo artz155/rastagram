@@ -60,25 +60,37 @@ Limits: Elyx assets, localization and wheels are not installed yet; `.ayup` is
 the native package format, import of legacy single files is metadata-only until
 the Python runtime exists.
 
-### Level 2 — Python SDK surface (planned)
+### Level 2 — Python SDK surface (partially implemented)
 
-Target subset, implemented clean-room against the documented API:
+Implemented clean-room against the documented API:
 
-* `BasePlugin` lifecycle: load/unload, settings creation, settings persistence;
-* events/hooks needed for message read/send interception, with explicit
-  permission checks and structured results (modify/cancel);
-* `client_utils` subset: send/edit message, read dialog/message DTOs;
-* `ui.settings` subset mapped to Compose;
-* plugin-private storage and network access only when granted;
-* Safe Mode and per-plugin crash budget.
+* `BasePlugin` lifecycle: load/unload once per run, `AppEvent`, settings persistence;
+* `create_settings()` rows parsed into JSON and rendered in the plugin card as
+  editable Compose rows (switch, selector, text input); values persist through
+  the host-owned settings store;
+* hook registration recorded and reported (execution pending); menu items are
+  returned in the run payload and `menu_click` invokes their handler;
+* plugin-private key/value storage through the registry grant;
+* per-plugin crash budget, including Python failures; auto-disable after three
+  consecutive crashes.
+
+Still missing:
+
+* executing hooks against real MTProto traffic and outgoing messages;
+* `client_utils` (send/edit message, dialog/message DTOs);
+* rendering the remaining exotic settings row kinds (sliders, colour pickers);
+* network egress gating (CPython sockets are currently available to plugins);
+* a hard timeout or cancellation for a running Python plugin;
+* a filesystem sandbox for CPython.
 
 Constraints:
 
-* Python runs out-of-process (Chaquopy) with a JSON-RPC boundary, resource
-  limits and no ambient access to the main database, MTProto session, or
-  Keystore.
-* `requests`-style networking requires the `network` permission and an explicit
-  egress proxy; raw sockets are not exposed.
+* Python runs **in-process** through Chaquopy. The `ayu` module exposes only
+  log/key-value, but CPython retains the standard library: `open()`, `os` and
+  sockets work, and app-private files are reachable by path. This is not a
+  process sandbox and requires process isolation to fix.
+* The `network` permission is declared but not enforced against raw CPython
+  sockets; `requests`-style proxying is not implemented.
 * A plugin that expects host Java classes will not run unmodified.
 
 ### Level 3 — Java reflection / Xposed-style hooks (not promised)
@@ -98,7 +110,7 @@ AyuRust Plugin API.
 | Format | Level | Status |
 |---|---|---|
 | `.ayup` (native) | 1 | Inspection + manifest validation + installer UI implemented |
-| `.py` / `.plugin` (single file) | 1 metadata | Static parser implemented; execution TODO |
+| `.py` / `.plugin` (single file) | 2 (portable subset) | Metadata, per-run lifecycle, editable settings, menu clicks, hook registration; `on_send_message_hook` executes for outgoing text, other hooks are recorded only |
 | `.elyx` / `.eaf` (Elyx) | 1 metadata | `refmap`/`metainfo` import implemented; assets/wheels/execution TODO |
 | exteraGram plugin repository index (`extera-plugins.json`) | 1 | Not implemented; schema known (id/name/version/file/sha256/size) |
 
@@ -111,8 +123,11 @@ AyuRust Plugin API.
 * Ed25519 signatures are verified over all entries; trust in the signer is a
   separate explicit user decision. Unsigned/invalid packages are labelled and
   still require capability grants.
-* Three crashes disable a plugin; Safe Mode disables all plugins.
-* Plugin storage is namespaced (`plugin_kv`); uninstalling clears it.
+* Three crashes disable a plugin; the crash budget covers both Python and WASM.
+  Safe Mode is available from the Plugins screen: it disables every plugin and
+  blocks enabling them; leaving it only removes the block.
+* Plugin key/value data is namespaced. Uninstall clears the SQLite entries; the
+  Python host's `python_kv/*.json` file is not removed by uninstall today.
 
 ## Licensing and legal constraints
 
@@ -134,8 +149,11 @@ At this commit:
 * **Level 1 metadata**: works for documented single-file plugins (tested parser).
 * **Level 1 packaging**: works for `.ayup` and Elyx metadata/refmap; repository
   index import pending.
-* **Level 2**: not implemented; no Python plugin can execute yet.
+* **Level 2**: the portable Python subset runs — `BasePlugin` plugins load,
+  settings are persisted and `create_settings()` is parsed. Hooks and
+  `client_utils` are not executed yet, so plugins that depend on them do not do
+  their work.
 * **Level 3**: intentionally unsupported.
 
-Any claim of "runs exteraGram plugins" before Level 2 is implemented and tested
-against real plugins would be false.
+Any claim of "runs every exteraGram plugin" would be false until hooks and the
+client utilities are implemented and tested against real plugins.

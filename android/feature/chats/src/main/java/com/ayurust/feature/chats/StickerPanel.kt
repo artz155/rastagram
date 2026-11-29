@@ -1,33 +1,54 @@
 package com.ayurust.feature.chats
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ayurust.data.model.Sticker
+import com.ayurust.ui.strings.LocalUiStrings
 import java.io.File
 
 /**
  * Recent-sticker picker above the composer. Static stickers use the downloaded
  * webp preview; animated or not-yet-downloaded ones fall back to the bound emoji
  * so the grid is always usable.
+ *
+ * The top row repeats the stickers sent from this panel, newest first: a tap
+ * sends one again and a long press forgets it. The row is hidden while empty, so
+ * a fresh install looks exactly like the plain grid.
  */
 @Composable
 fun StickerPanel(
@@ -37,68 +58,159 @@ fun StickerPanel(
     error: String?,
     onSend: (Sticker) -> Unit,
     modifier: Modifier = Modifier,
+    onManageSets: () -> Unit = {},
+    recents: List<RecentSticker> = emptyList(),
+    onRemoveRecent: (Long) -> Unit = {},
 ) {
+    val strings = LocalUiStrings.current
     Surface(
-        modifier = modifier.fillMaxWidth().height(232.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(if (recents.isEmpty()) 232.dp else 300.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        when {
-            loading && stickers.isEmpty() -> Box(
-                Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) { CircularProgressIndicator(Modifier.height(22.dp), strokeWidth = 2.dp) }
-
-            error != null && stickers.isEmpty() -> Box(
-                Modifier.fillMaxSize().padding(16.dp),
-                contentAlignment = Alignment.Center,
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onManageSets)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                Icon(
+                    Icons.Filled.Settings,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Could not load stickers: $error",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    text = strings.stickerSetsManage,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
-
-            stickers.isEmpty() -> Box(
-                Modifier.fillMaxSize().padding(16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (recents.isNotEmpty()) {
                 Text(
-                    text = "No recent stickers yet. Send one from another client and it appears here.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = strings.stickerRecent,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
                 )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(recents, key = { it.id }) { entry ->
+                        RecentStickerTile(
+                            entry = entry,
+                            onSend = onSend,
+                            onRemove = onRemoveRecent,
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when {
+                    loading && stickers.isEmpty() -> Box(
+                        Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator(Modifier.height(22.dp), strokeWidth = 2.dp) }
 
-            else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(5),
-                modifier = Modifier.fillMaxSize().padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(stickers, key = { it.id }) { sticker ->
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clickable { onSend(sticker) },
+                    error != null && stickers.isEmpty() -> Box(
+                        Modifier.fillMaxSize().padding(16.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val path = thumbs[sticker.id]
-                        if (path != null) {
-                            AsyncImage(
-                                model = File(path),
-                                contentDescription = sticker.emoji,
-                                modifier = Modifier.fillMaxSize().padding(4.dp),
-                            )
-                        } else {
-                            Text(
-                                text = sticker.emoji,
-                                fontSize = 28.sp,
-                            )
+                        Text(
+                            text = "Could not load stickers: $error",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+
+                    stickers.isEmpty() -> Box(
+                        Modifier.fillMaxSize().padding(16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No recent stickers yet. Send one from another client and it appears here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    else -> LazyVerticalGrid(
+                        columns = GridCells.Fixed(5),
+                        modifier = Modifier.fillMaxSize().padding(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        gridItems(stickers, key = { it.id }) { sticker ->
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .clickable { onSend(sticker) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val path = thumbs[sticker.id]
+                                if (path != null) {
+                                    AsyncImage(
+                                        model = File(path),
+                                        contentDescription = sticker.emoji,
+                                        modifier = Modifier.fillMaxSize().padding(4.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = sticker.emoji,
+                                        fontSize = 28.sp,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * One tile of the recent row. Long press removes the entry locally; it is not
+ * deleted on the server, so it can come back when the sticker is sent again.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RecentStickerTile(
+    entry: RecentSticker,
+    onSend: (Sticker) -> Unit,
+    onRemove: (Long) -> Unit,
+) {
+    // Stickers without a bound emoji still need a stable spoken label.
+    val label = entry.emoji.ifBlank { entry.id.toString() }
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .combinedClickable(
+                onClick = { onSend(entry.toSticker()) },
+                onLongClick = { onRemove(entry.id) },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (entry.filePath.isNotBlank()) {
+            AsyncImage(
+                model = File(entry.filePath),
+                contentDescription = label,
+                modifier = Modifier.fillMaxSize().padding(6.dp),
+            )
+        } else {
+            Text(
+                text = entry.emoji,
+                fontSize = 26.sp,
+                modifier = Modifier.clearAndSetSemantics { contentDescription = label },
+            )
         }
     }
 }

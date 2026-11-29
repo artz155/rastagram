@@ -2,6 +2,7 @@ package com.ayurust.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
@@ -25,10 +27,14 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.AlertDialog
@@ -40,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -53,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -70,7 +78,9 @@ import com.ayurust.data.model.Chat
 import com.ayurust.data.model.ChatKind
 import com.ayurust.data.model.Participant
 import com.ayurust.ui.components.InitialsAvatar
+import com.ayurust.ui.components.formatListTimestamp
 import com.ayurust.ui.strings.LocalUiStrings
+import com.ayurust.ui.strings.humanizeAdminAction
 import kotlinx.coroutines.launch
 
 /**
@@ -94,6 +104,13 @@ fun ChatInfoScreen(
     onOpenChat: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenUser: (Long) -> Unit = {},
+    onOpenMessage: (Long) -> Unit = {},
+    onChatUpdated: (String) -> Unit = {},
+    avatarPath: String? = null,
+    avatarVersion: Int = 0,
+    onAvatarUpdated: () -> Unit = {},
+    onNeedAvatar: (Long) -> Unit = {},
+    onOpenStats: (Long, String) -> Unit = { _, _ -> },
 ) {
     var chat by remember(chatId) { mutableStateOf<Chat?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -108,20 +125,54 @@ fun ChatInfoScreen(
     var membersFailed by remember(chatId) { mutableStateOf(false) }
     var membersReload by remember(chatId) { mutableIntStateOf(0) }
     var membersQuery by remember(chatId) { mutableStateOf("") }
+    var groupPermissions by remember(chatId) {
+        mutableStateOf<com.ayurust.data.model.GroupPermissions?>(null)
+    }
+    var joinRequests by remember(chatId) {
+        mutableStateOf<List<com.ayurust.data.model.JoinRequest>>(emptyList())
+    }
+    var joinRequestsLoading by remember(chatId) { mutableStateOf(false) }
+    var joinRequestsFailed by remember(chatId) { mutableStateOf(false) }
+    var joinRequestsReload by remember(chatId) { mutableIntStateOf(0) }
+    var joinRequestBusy by remember(chatId) { mutableStateOf<Long?>(null) }
+    var joinRequestError by remember(chatId) { mutableStateOf(false) }
+    var adminLog by remember(chatId) {
+        mutableStateOf<List<com.ayurust.data.model.AdminLogEntry>>(emptyList())
+    }
+    var adminLogLoading by remember(chatId) { mutableStateOf(false) }
+    var adminLogFailed by remember(chatId) { mutableStateOf(false) }
+    var adminLogReload by remember(chatId) { mutableIntStateOf(0) }
+    var invites by remember(chatId) {
+        mutableStateOf<List<com.ayurust.data.model.InviteLink>>(emptyList())
+    }
+    var invitesLoading by remember(chatId) { mutableStateOf(false) }
+    var invitesFailed by remember(chatId) { mutableStateOf(false) }
+    var invitesReload by remember(chatId) { mutableIntStateOf(0) }
+    var inviteActionLink by remember(chatId) { mutableStateOf<String?>(null) }
+    var inviteActionError by remember(chatId) { mutableStateOf(false) }
+    var showCreateInvite by remember { mutableStateOf(false) }
+    var inviteTitleDraft by remember { mutableStateOf("") }
+    var inviteExpiryDraft by remember { mutableStateOf<Long?>(null) }
+    var inviteUsageDraft by remember { mutableStateOf<Long?>(null) }
+    var inviteCreateBusy by remember { mutableStateOf(false) }
+    var inviteCreateError by remember { mutableStateOf(false) }
+    var inviteRevokeTarget by remember {
+        mutableStateOf<com.ayurust.data.model.InviteLink?>(null)
+    }
+    var inviteRevokeBusy by remember { mutableStateOf(false) }
     var managedMember by remember { mutableStateOf<Participant?>(null) }
     var memberBusy by remember { mutableStateOf(false) }
     var exportBusy by remember { mutableStateOf(false) }
-    var showTitleDialog by remember { mutableStateOf(false) }
+    var showEditInfo by remember { mutableStateOf(false) }
     var titleDraft by remember { mutableStateOf("") }
-    var titleBusy by remember { mutableStateOf(false) }
+    var aboutDraft by remember { mutableStateOf("") }
+    var editInfoBusy by remember { mutableStateOf(false) }
+    var editInfoError by remember { mutableStateOf(false) }
     var showSlowMode by remember { mutableStateOf(false) }
     var slowModeBusy by remember { mutableStateOf(false) }
-    var soundOn by remember(chatId) {
-        mutableStateOf(container.chatNotifications.sound(chatId))
-    }
-    var vibrationOn by remember(chatId) {
-        mutableStateOf(container.chatNotifications.vibration(chatId))
-    }
+    var soundOn by remember(chatId) { mutableStateOf(true) }
+    var vibrationOn by remember(chatId) { mutableStateOf(true) }
+    var previewOn by remember(chatId) { mutableStateOf(true) }
     var ttlSeconds by remember(chatId) { mutableStateOf(0L) }
     var showTtl by remember(chatId) { mutableStateOf(false) }
     var ttlBusy by remember(chatId) { mutableStateOf(false) }
@@ -131,12 +182,50 @@ fun ChatInfoScreen(
     val strings = LocalUiStrings.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    // Expiry labels are relative; the screen is short-lived enough that a
+    // composition-time snapshot is accurate to the minute.
+    val nowSeconds = System.currentTimeMillis() / 1_000
+    val avatarPicker = rememberAvatarPhotoPicker(
+        container = container,
+        chatId = chatId,
+        onUploaded = {
+            onAvatarUpdated()
+            android.widget.Toast.makeText(
+                context,
+                strings.avatarUpdated,
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        },
+    )
+    LaunchedEffect(avatarPicker.error) {
+        avatarPicker.error?.let { message ->
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(chatId) {
+        // The info screen can be opened for a chat the list never rendered, so
+        // ask for its avatar when the cache has nothing to show yet.
+        if (avatarPath == null) onNeedAvatar(chatId)
+    }
 
     LaunchedEffect(chatId) {
         chat = container.chatRepository.state.value.chats.firstOrNull { it.id == chatId }
+        val prefs = container.chatNotifications.load(chatId)
+        soundOn = prefs.sound
+        vibrationOn = prefs.vibrate
+        previewOn = prefs.preview
     }
 
     val membersVisible = chat?.kind == ChatKind.GROUP || chat?.kind == ChatKind.CHANNEL
+    // Join requests and the admin log exist only for channels and megagroups
+    // (ChatKind.CHANNEL in this app); basic groups have neither.
+    val adminSectionsVisible = chat?.kind == ChatKind.CHANNEL
+    // Invite management follows the same gate as "edit chat info": channels
+    // need the admin probe, basic groups rely on the server to reject a
+    // non-admin. The list read then hides the section when it fails.
+    val canEditInfo = chat != null && membersVisible &&
+        (chat?.kind != ChatKind.CHANNEL || groupPermissions?.isAdmin != false)
+    val invitesVisible = canEditInfo
     LaunchedEffect(chatId) {
         ttlSeconds = container.telegramRepository.chatTtl(chatId).getOrDefault(0L)
     }
@@ -148,6 +237,52 @@ fun ChatInfoScreen(
             .onSuccess { members = it }
             .onFailure { membersFailed = true }
         membersLoading = false
+    }
+    LaunchedEffect(chatId, membersVisible) {
+        if (!membersVisible) return@LaunchedEffect
+        // A failed lookup leaves the section hidden: showing "No" for every
+        // action would claim restrictions that may not exist.
+        container.telegramRepository.groupPermissions(chatId)
+            .onSuccess { groupPermissions = it }
+            .onFailure { groupPermissions = null }
+    }
+    // Join requests and the admin log are admin-only reads. Telegram answers a
+    // non-admin with an error, so a failure keeps the section hidden instead of
+    // claiming there is nothing to review.
+    LaunchedEffect(chatId, adminSectionsVisible, joinRequestsReload) {
+        if (!adminSectionsVisible) return@LaunchedEffect
+        joinRequestsLoading = true
+        container.telegramRepository.joinRequests(chatId)
+            .onSuccess {
+                joinRequests = it
+                joinRequestsFailed = false
+            }
+            .onFailure { joinRequestsFailed = true }
+        joinRequestsLoading = false
+    }
+    LaunchedEffect(chatId, adminSectionsVisible, adminLogReload) {
+        if (!adminSectionsVisible) return@LaunchedEffect
+        adminLogLoading = true
+        container.telegramRepository.adminLog(chatId)
+            .onSuccess {
+                adminLog = it
+                adminLogFailed = false
+            }
+            .onFailure { adminLogFailed = true }
+        adminLogLoading = false
+    }
+    // Invite links are administrator data: a failed read hides the section
+    // instead of claiming the chat has no links.
+    LaunchedEffect(chatId, invitesVisible, invitesReload) {
+        if (!invitesVisible) return@LaunchedEffect
+        invitesLoading = true
+        container.telegramRepository.exportedInvites(chatId)
+            .onSuccess {
+                invites = it
+                invitesFailed = false
+            }
+            .onFailure { invitesFailed = true }
+        invitesLoading = false
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -181,11 +316,50 @@ fun ChatInfoScreen(
                 title = current?.displayTitle ?: strings.chat,
                 subtitle = kind,
             ) {
-                InitialsAvatar(
-                    title = current?.title ?: strings.chat,
-                    color = current?.avatarColor ?: 0xFF3390EC.toInt(),
-                    size = 96.dp,
-                )
+                // Basic groups have no admin probe (the server is the authority),
+                // channels hide the action for members, matching "edit info".
+                val canChangePhoto = membersVisible &&
+                    (current?.kind != ChatKind.CHANNEL || groupPermissions?.isAdmin != false)
+                Box(
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            enabled = canChangePhoto && !avatarPicker.busy,
+                            onClickLabel = strings.changePhoto,
+                            onClick = avatarPicker::open,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (avatarPath != null) {
+                        coil.compose.AsyncImage(
+                            model = coil.request.ImageRequest.Builder(context)
+                                .data(java.io.File(avatarPath))
+                                .memoryCacheKey("chat-avatar-$chatId-$avatarVersion")
+                                .build(),
+                            contentDescription = current?.displayTitle,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        InitialsAvatar(
+                            title = current?.title ?: strings.chat,
+                            color = current?.avatarColor ?: 0xFF3390EC.toInt(),
+                            size = 96.dp,
+                        )
+                    }
+                    if (avatarPicker.busy) {
+                        androidx.compose.material3.Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {}
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(32.dp),
+                            color = androidx.compose.ui.graphics.Color.White,
+                        )
+                    }
+                }
             }
             if (current != null) {
                 Row(
@@ -222,6 +396,12 @@ fun ChatInfoScreen(
                         onClick = { confirmDelete = true },
                     )
                 }
+                TelegramSectionGap()
+                SharedMediaSection(
+                    container = container,
+                    chatId = chatId,
+                    onOpenMessage = onOpenMessage,
+                )
                 if (membersVisible) {
                     TelegramSectionGap()
                     TelegramSectionHeader(
@@ -344,6 +524,287 @@ fun ChatInfoScreen(
                         },
                     )
                 }
+                // Megagroups are ChatKind.CHANNEL in this app; basic groups
+                // have no default member restrictions to report.
+                val permissions = groupPermissions
+                if (current.kind == ChatKind.CHANNEL && permissions != null) {
+                    TelegramSectionGap()
+                    TelegramSectionHeader(
+                        title = strings.groupPermissionsHeader,
+                        trailing = {
+                            if (permissions.isAdmin) {
+                                Text(
+                                    strings.groupPermissionsAdmin,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        },
+                    )
+                    PermissionRow(
+                        title = strings.groupPermissionsPost,
+                        allowed = permissions.canPost,
+                        strings = strings,
+                    )
+                    PermissionRow(
+                        title = strings.groupPermissionsMedia,
+                        allowed = permissions.canSendMedia,
+                        strings = strings,
+                    )
+                    PermissionRow(
+                        title = strings.groupPermissionsPolls,
+                        allowed = permissions.canCreatePolls,
+                        strings = strings,
+                        divider = false,
+                    )
+                }
+                if (invitesVisible &&
+                    (invitesLoading || !invitesFailed || invites.isNotEmpty())
+                ) {
+                    TelegramSectionGap()
+                    TelegramSectionHeader(
+                        title = strings.invitesHeader,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    enabled = !invitesLoading,
+                                    onClick = { invitesReload += 1 },
+                                ) { Text(strings.adminLogRefresh) }
+                                TextButton(
+                                    onClick = {
+                                        inviteCreateError = false
+                                        inviteTitleDraft = ""
+                                        inviteExpiryDraft = null
+                                        inviteUsageDraft = null
+                                        showCreateInvite = true
+                                    },
+                                ) { Text(strings.invitesCreate) }
+                            }
+                        },
+                    )
+                    when {
+                        invitesLoading && invites.isEmpty() -> Box(
+                            Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        }
+
+                        invites.isEmpty() -> TelegramSettingsRow(
+                            title = strings.invitesEmpty,
+                            divider = false,
+                        )
+
+                        else -> invites.forEachIndexed { index, invite ->
+                            InviteLinkRow(
+                                invite = invite,
+                                now = nowSeconds,
+                                busy = inviteActionLink == invite.link,
+                                divider = index != invites.lastIndex || invitesFailed,
+                                copyLabel = strings.copyLink,
+                                revokeLabel = strings.invitesRevoke,
+                                deleteLabel = strings.delete,
+                                onCopy = {
+                                    clipboard.setText(AnnotatedString(invite.link))
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        strings.linkCopied,
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                                onRevoke = {
+                                    inviteActionError = false
+                                    inviteRevokeTarget = invite
+                                },
+                                onDelete = {
+                                    inviteActionError = false
+                                    inviteActionLink = invite.link
+                                    scope.launch {
+                                        container.telegramRepository
+                                            .deleteRevokedInvite(chatId, invite.link)
+                                            .onSuccess {
+                                                invites = invites
+                                                    .filterNot { it.link == invite.link }
+                                            }
+                                            .onFailure { inviteActionError = true }
+                                        inviteActionLink = null
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    if (invitesFailed && invites.isNotEmpty()) {
+                        TelegramSettingsRow(
+                            title = strings.invitesUnavailable,
+                            subtitle = strings.retry,
+                            tone = TelegramTileTone.Red,
+                            divider = false,
+                            onClick = { invitesReload += 1 },
+                        )
+                    } else if (inviteActionError) {
+                        TelegramSettingsRow(
+                            title = strings.actionFailed,
+                            tone = TelegramTileTone.Red,
+                            divider = false,
+                        )
+                    }
+                }
+                // Statistics exist for broadcast channels and megagroups. In
+                // this app both are ChatKind.CHANNEL; basic groups have no
+                // statistics report, so the row stays hidden there.
+                if (invitesVisible && current.kind == ChatKind.CHANNEL) {
+                    TelegramSectionGap()
+                    TelegramSettingsRow(
+                        icon = Icons.Filled.BarChart,
+                        title = strings.chatStats,
+                        subtitle = strings.chatStatsSubtitle,
+                        divider = false,
+                        onClick = { onOpenStats(chatId, current.title) },
+                    )
+                }
+                // Admin-only sections: a failed read (not an admin, no rights)
+                // keeps them hidden unless rows from an earlier load remain.
+                val joinRequestsVisible = adminSectionsVisible &&
+                    (joinRequestsLoading || !joinRequestsFailed || joinRequests.isNotEmpty())
+                if (joinRequestsVisible) {
+                    TelegramSectionGap()
+                    TelegramSectionHeader(
+                        title = strings.joinRequestsHeader,
+                        trailing = {
+                            if (joinRequests.isNotEmpty()) {
+                                Text(
+                                    "${joinRequests.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                    )
+                    when {
+                        joinRequestsLoading && joinRequests.isEmpty() -> Box(
+                            Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        }
+
+                        joinRequests.isEmpty() -> TelegramSettingsRow(
+                            title = strings.joinRequestsEmpty,
+                            divider = false,
+                        )
+
+                        else -> {
+                            joinRequests.forEachIndexed { index, request ->
+                                JoinRequestRow(
+                                    name = request.name,
+                                    username = request.username,
+                                    bio = request.bio,
+                                    date = request.date,
+                                    approveLabel = strings.joinRequestApprove,
+                                    declineLabel = strings.joinRequestDecline,
+                                    busy = joinRequestBusy == request.userId,
+                                    divider = index != joinRequests.lastIndex || joinRequestsFailed,
+                                    onApprove = {
+                                        joinRequestError = false
+                                        joinRequestBusy = request.userId
+                                        scope.launch {
+                                            container.telegramRepository
+                                                .resolveJoinRequest(chatId, request.userId, true)
+                                                .onSuccess {
+                                                    // Handled rows are gone even
+                                                    // when another admin got there
+                                                    // first (false, not an error).
+                                                    joinRequests = joinRequests
+                                                        .filterNot { it.userId == request.userId }
+                                                }
+                                                .onFailure { joinRequestError = true }
+                                            joinRequestBusy = null
+                                        }
+                                    },
+                                    onDecline = {
+                                        joinRequestError = false
+                                        joinRequestBusy = request.userId
+                                        scope.launch {
+                                            container.telegramRepository
+                                                .resolveJoinRequest(chatId, request.userId, false)
+                                                .onSuccess {
+                                                    joinRequests = joinRequests
+                                                        .filterNot { it.userId == request.userId }
+                                                }
+                                                .onFailure { joinRequestError = true }
+                                            joinRequestBusy = null
+                                        }
+                                    },
+                                )
+                            }
+                            if (joinRequestsFailed) {
+                                TelegramSettingsRow(
+                                    title = strings.joinRequestsUnavailable,
+                                    subtitle = strings.retry,
+                                    tone = TelegramTileTone.Red,
+                                    divider = false,
+                                    onClick = { joinRequestsReload += 1 },
+                                )
+                            } else if (joinRequestError) {
+                                TelegramSettingsRow(
+                                    title = strings.actionFailed,
+                                    tone = TelegramTileTone.Red,
+                                    divider = false,
+                                )
+                            }
+                        }
+                    }
+                }
+                val adminLogVisible = adminSectionsVisible &&
+                    (adminLogLoading || !adminLogFailed || adminLog.isNotEmpty())
+                if (adminLogVisible) {
+                    TelegramSectionGap()
+                    TelegramSectionHeader(
+                        title = strings.adminLogHeader,
+                        trailing = {
+                            TextButton(
+                                enabled = !adminLogLoading,
+                                onClick = { adminLogReload += 1 },
+                            ) { Text(strings.adminLogRefresh) }
+                        },
+                    )
+                    when {
+                        adminLogLoading && adminLog.isEmpty() -> Box(
+                            Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        }
+
+                        adminLog.isEmpty() -> TelegramSettingsRow(
+                            title = strings.adminLogEmpty,
+                            divider = false,
+                        )
+
+                        else -> adminLog.forEachIndexed { index, entry ->
+                            TelegramSettingsRow(
+                                title = humanizeAdminAction(entry.action, strings),
+                                subtitle = adminLogSubtitle(entry),
+                                divider = index != adminLog.lastIndex || adminLogFailed,
+                            )
+                        }
+                    }
+                    if (adminLogFailed && adminLog.isNotEmpty()) {
+                        TelegramSettingsRow(
+                            title = strings.adminLogUnavailable,
+                            subtitle = strings.retry,
+                            tone = TelegramTileTone.Red,
+                            divider = false,
+                            onClick = { adminLogReload += 1 },
+                        )
+                    }
+                }
                 TelegramSectionGap()
                 TelegramSectionHeader(strings.chatInfo)
                 TelegramSettingsRow(
@@ -352,23 +813,47 @@ fun ChatInfoScreen(
                     subtitle = kind,
                 )
                 if (membersVisible) {
-                    TelegramSettingsRow(
-                        icon = Icons.Filled.Edit,
-                        title = strings.editChatTitle,
-                        subtitle = current.displayTitle,
-                        divider = true,
-                        onClick = {
-                            actionError = false
-                            titleDraft = current.title
-                            showTitleDialog = true
-                        },
-                    )
-                    TelegramSettingsRow(
-                        icon = Icons.Filled.Timer,
-                        title = strings.slowMode,
-                        divider = false,
-                        onClick = { showSlowMode = true },
-                    )
+                    // Channels know whether the account is an administrator from
+                    // the permissions probe; basic groups have no such probe, so
+                    // the row stays visible there and the server rejects a
+                    // non-admin edit, which the dialog reports without losing
+                    // the input.
+                    if (canEditInfo) {
+                        TelegramSettingsRow(
+                            icon = Icons.Filled.Edit,
+                            title = strings.editChatInfo,
+                            subtitle = current.displayTitle,
+                            divider = true,
+                            onClick = {
+                                editInfoError = false
+                                titleDraft = current.title
+                                aboutDraft = ""
+                                showEditInfo = true
+                            },
+                        )
+                        TelegramSettingsRow(
+                            icon = Icons.Filled.PhotoCamera,
+                            title = strings.changePhoto,
+                            subtitle = if (avatarPicker.busy) {
+                                strings.avatarUploading
+                            } else {
+                                strings.changePhotoSubtitle
+                            },
+                            enabled = !avatarPicker.busy,
+                            divider = current.kind == ChatKind.CHANNEL,
+                            onClick = avatarPicker::open,
+                        )
+                    }
+                    // Slow mode is a channel/megagroup setting; basic groups
+                    // (ChatKind.GROUP) are rejected by the Rust API.
+                    if (current.kind == ChatKind.CHANNEL) {
+                        TelegramSettingsRow(
+                            icon = Icons.Filled.Timer,
+                            title = strings.slowMode,
+                            divider = false,
+                            onClick = { showSlowMode = true },
+                        )
+                    }
                 }
                 TelegramSettingsRow(
                     icon = Icons.Filled.PushPin,
@@ -383,27 +868,59 @@ fun ChatInfoScreen(
                         }
                     },
                 )
+                TelegramSectionGap()
+                TelegramSectionHeader(strings.notificationsHeader)
                 TelegramSettingsRow(
                     icon = Icons.Filled.Notifications,
                     title = strings.chatSound,
-                    subtitle = if (soundOn) strings.stateOn else strings.stateOff,
+                    toggleState = soundOn,
                     divider = true,
-                    onClick = {
-                        soundOn = !soundOn
-                        container.chatNotifications.setSound(chatId, soundOn)
+                    onToggle = { enabled ->
+                        soundOn = enabled
+                        scope.launch {
+                            container.chatNotifications.setSound(chatId, enabled)
+                        }
                     },
+                    trailing = { Switch(checked = soundOn, onCheckedChange = null) },
                 )
                 TelegramSettingsRow(
-                    icon = Icons.Filled.Notifications,
+                    icon = Icons.Filled.Vibration,
                     title = strings.chatVibration,
-                    subtitle = if (vibrationOn) strings.stateOn else strings.stateOff,
+                    toggleState = vibrationOn,
                     divider = true,
                     tone = TelegramTileTone.Green,
-                    onClick = {
-                        vibrationOn = !vibrationOn
-                        container.chatNotifications.setVibration(chatId, vibrationOn)
+                    onToggle = { enabled ->
+                        vibrationOn = enabled
+                        scope.launch {
+                            container.chatNotifications.setVibrate(chatId, enabled)
+                        }
                     },
+                    trailing = { Switch(checked = vibrationOn, onCheckedChange = null) },
                 )
+                TelegramSettingsRow(
+                    icon = Icons.Filled.Visibility,
+                    title = strings.chatMessagePreview,
+                    toggleState = previewOn,
+                    divider = true,
+                    tone = TelegramTileTone.Coral,
+                    onToggle = { enabled ->
+                        previewOn = enabled
+                        scope.launch {
+                            container.chatNotifications.setPreview(chatId, enabled)
+                        }
+                    },
+                    trailing = { Switch(checked = previewOn, onCheckedChange = null) },
+                )
+                Text(
+                    strings.chatNotificationsHint,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TelegramSectionGap()
                 TelegramSettingsRow(
                     icon = Icons.Filled.DeleteSweep,
                     title = strings.clearHistory,
@@ -644,42 +1161,100 @@ fun ChatInfoScreen(
         )
     }
 
-    if (showTitleDialog) {
+    if (showEditInfo) {
+        val titleError = ChatInfoEditRules.titleError(titleDraft)
+        val aboutError = ChatInfoEditRules.aboutError(aboutDraft)
+        val titleProblem = when (titleError) {
+            ChatInfoEditError.TITLE_REQUIRED -> strings.chatTitleRequired
+            ChatInfoEditError.TITLE_TOO_LONG -> strings.chatTitleTooLong
+            else -> null
+        }
+        val aboutProblem = if (aboutError != null) strings.chatDescriptionTooLong else null
         AlertDialog(
-            onDismissRequest = { if (!titleBusy) showTitleDialog = false },
-            title = { Text(strings.editChatTitle) },
+            onDismissRequest = { if (!editInfoBusy) showEditInfo = false },
+            title = { Text(strings.editChatInfo) },
             text = {
-                OutlinedTextField(
-                    value = titleDraft,
-                    onValueChange = { titleDraft = it },
-                    label = { Text(strings.chatTitleHint) },
-                    singleLine = true,
-                    enabled = !titleBusy,
-                )
+                Column {
+                    OutlinedTextField(
+                        value = titleDraft,
+                        onValueChange = {
+                            titleDraft = it
+                            editInfoError = false
+                        },
+                        label = { Text(strings.chatTitleHint) },
+                        singleLine = true,
+                        isError = titleError != null,
+                        enabled = !editInfoBusy,
+                        supportingText = {
+                            Text(
+                                titleProblem ?: "${ChatInfoEditRules.titleLength(titleDraft)}/" +
+                                    "${ChatInfoEditRules.MAX_TITLE}",
+                            )
+                        },
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    OutlinedTextField(
+                        value = aboutDraft,
+                        onValueChange = {
+                            aboutDraft = it
+                            editInfoError = false
+                        },
+                        label = { Text(strings.chatDescriptionHint) },
+                        minLines = 2,
+                        maxLines = 4,
+                        isError = aboutError != null,
+                        enabled = !editInfoBusy,
+                        supportingText = {
+                            Text(
+                                aboutProblem ?: "${ChatInfoEditRules.aboutLength(aboutDraft)}/" +
+                                    "${ChatInfoEditRules.MAX_ABOUT}",
+                            )
+                        },
+                    )
+                    Text(
+                        strings.chatDescriptionHintEmpty,
+                        modifier = Modifier.padding(top = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (editInfoError) {
+                        Text(
+                            strings.actionFailed,
+                            modifier = Modifier.padding(top = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !titleBusy && titleDraft.isNotBlank(),
+                    enabled = !editInfoBusy && titleError == null && aboutError == null,
                     onClick = {
+                        val title = ChatInfoEditRules.normalizeTitle(titleDraft)
+                        val about = ChatInfoEditRules.normalizeAbout(aboutDraft)
                         scope.launch {
-                            titleBusy = true
-                            actionError = false
+                            editInfoBusy = true
+                            editInfoError = false
                             container.telegramRepository
-                                .editChatTitle(chatId, titleDraft)
+                                .updateChatInfo(chatId, title, about)
                                 .onSuccess {
                                     container.chatRepository.refresh()
                                     chat = container.chatRepository.state.value.chats
                                         .firstOrNull { it.id == chatId }
-                                    showTitleDialog = false
+                                        ?: chat?.copy(title = title)
+                                    onChatUpdated(title)
+                                    aboutDraft = ""
+                                    showEditInfo = false
                                 }
-                                .onFailure { actionError = true }
-                            titleBusy = false
+                                .onFailure { editInfoError = true }
+                            editInfoBusy = false
                         }
                     },
                 ) { Text(strings.save) }
             },
             dismissButton = {
-                TextButton(enabled = !titleBusy, onClick = { showTitleDialog = false }) {
+                TextButton(enabled = !editInfoBusy, onClick = { showEditInfo = false }) {
                     Text(strings.cancel)
                 }
             },
@@ -724,6 +1299,135 @@ fun ChatInfoScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showSlowMode = false }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    if (showCreateInvite) {
+        AlertDialog(
+            onDismissRequest = { if (!inviteCreateBusy) showCreateInvite = false },
+            title = { Text(strings.invitesCreate) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = inviteTitleDraft,
+                        onValueChange = {
+                            inviteTitleDraft = it
+                            inviteCreateError = false
+                        },
+                        singleLine = true,
+                        enabled = !inviteCreateBusy,
+                        label = { Text(strings.invitesTitleLabel) },
+                        placeholder = { Text(strings.invitesTitleHint) },
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        strings.invitesExpiryLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    InviteLinkRules.EXPIRY_OPTIONS.forEach { option ->
+                        InviteOptionRow(
+                            selected = inviteExpiryDraft == option,
+                            enabled = !inviteCreateBusy,
+                            label = InviteLinkRules.expiryOptionLabel(option, strings),
+                            onSelect = { inviteExpiryDraft = option },
+                        )
+                    }
+                    Text(
+                        strings.invitesUsageLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    InviteLinkRules.USAGE_OPTIONS.forEach { option ->
+                        InviteOptionRow(
+                            selected = inviteUsageDraft == option,
+                            enabled = !inviteCreateBusy,
+                            label = InviteLinkRules.usageOptionLabel(option, strings),
+                            onSelect = { inviteUsageDraft = option },
+                        )
+                    }
+                    if (inviteCreateError) {
+                        Text(
+                            strings.actionFailed,
+                            modifier = Modifier.padding(top = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !inviteCreateBusy,
+                    onClick = {
+                        inviteCreateBusy = true
+                        inviteCreateError = false
+                        scope.launch {
+                            container.telegramRepository.createInviteLink(
+                                chatId = chatId,
+                                title = InviteLinkRules.normalizeTitle(inviteTitleDraft),
+                                expireSeconds = InviteLinkRules
+                                    .expirySecondsForSend(inviteExpiryDraft),
+                                usageLimit = InviteLinkRules
+                                    .usageLimitForSend(inviteUsageDraft),
+                            )
+                                .onSuccess { created ->
+                                    invites = listOf(created) +
+                                        invites.filterNot { it.link == created.link }
+                                    showCreateInvite = false
+                                }
+                                .onFailure { inviteCreateError = true }
+                            inviteCreateBusy = false
+                        }
+                    },
+                ) { Text(strings.invitesCreate) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !inviteCreateBusy,
+                    onClick = { showCreateInvite = false },
+                ) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    inviteRevokeTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (!inviteRevokeBusy) inviteRevokeTarget = null },
+            title = { Text(strings.invitesRevokeQuestion) },
+            text = { Text(strings.invitesRevokeText) },
+            confirmButton = {
+                TextButton(
+                    enabled = !inviteRevokeBusy,
+                    onClick = {
+                        inviteRevokeBusy = true
+                        scope.launch {
+                            container.telegramRepository
+                                .revokeInviteLink(chatId, target.link)
+                                .onSuccess { revoked ->
+                                    invites = invites.map {
+                                        if (it.link == revoked.link) revoked else it
+                                    }
+                                    inviteRevokeTarget = null
+                                    // Revoking the primary link makes Telegram
+                                    // issue a new one; reload to show it.
+                                    invitesReload += 1
+                                }
+                                .onFailure {
+                                    inviteActionError = true
+                                    inviteRevokeTarget = null
+                                }
+                            inviteRevokeBusy = false
+                        }
+                    },
+                ) {
+                    Text(strings.invitesRevoke, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !inviteRevokeBusy,
+                    onClick = { inviteRevokeTarget = null },
+                ) { Text(strings.cancel) }
             },
         )
     }
@@ -793,6 +1497,130 @@ fun ChatInfoScreen(
 }
 
 @Composable
+private fun InviteOptionRow(
+    selected: Boolean,
+    enabled: Boolean,
+    label: String,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onSelect)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Spacer(Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * One invite link with its usage/lifetime line and the actions its state
+ * allows: revoke for active rows, delete for revoked ones.
+ */
+@Composable
+private fun InviteLinkRow(
+    invite: com.ayurust.data.model.InviteLink,
+    now: Long,
+    busy: Boolean,
+    divider: Boolean,
+    copyLabel: String,
+    revokeLabel: String,
+    deleteLabel: String,
+    onCopy: () -> Unit,
+    onRevoke: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val strings = LocalUiStrings.current
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.Link,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    InviteLinkRules.rowTitle(invite),
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    InviteLinkRules.statusLabel(invite, now, strings),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                invite.createdBy?.takeIf { it.isNotBlank() }?.let { creator ->
+                    Text(
+                        creator,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(enabled = !busy, onClick = onCopy) { Text(copyLabel) }
+            if (InviteLinkRules.canRevoke(invite)) {
+                TextButton(enabled = !busy, onClick = onRevoke) {
+                    Text(revokeLabel, color = MaterialTheme.colorScheme.error)
+                }
+            }
+            if (InviteLinkRules.canDelete(invite)) {
+                TextButton(enabled = !busy, onClick = onDelete) {
+                    Text(deleteLabel, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        if (divider) {
+            HorizontalDivider(modifier = Modifier.padding(start = 52.dp), thickness = 0.5.dp)
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    title: String,
+    allowed: Boolean,
+    strings: com.ayurust.ui.strings.UiStrings,
+    divider: Boolean = true,
+) {
+    TelegramSettingsRow(
+        title = title,
+        divider = divider,
+        trailing = {
+            Text(
+                if (allowed) strings.groupPermissionsYes else strings.groupPermissionsNo,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (allowed) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+            )
+        },
+    )
+}
+
+@Composable
 private fun MemberRow(
     name: String,
     username: String?,
@@ -835,6 +1663,82 @@ private fun MemberRow(
                         contentDescription = "Member actions",
                     )
                 }
+            }
+        }
+        if (divider) {
+            HorizontalDivider(modifier = Modifier.padding(start = 70.dp), thickness = 0.5.dp)
+        }
+    }
+}
+
+/** `Name · 14:05` under a journal event; either half may be missing. */
+private fun adminLogSubtitle(entry: com.ayurust.data.model.AdminLogEntry): String? {
+    val parts = listOfNotNull(
+        entry.userName.takeIf { it.isNotBlank() },
+        entry.date.takeIf { it > 0 }?.let { formatListTimestamp(it) },
+    )
+    return parts.joinToString(" · ").ifEmpty { null }
+}
+
+/** One pending join request with its accept/decline actions. */
+@Composable
+private fun JoinRequestRow(
+    name: String,
+    username: String?,
+    bio: String?,
+    date: Long,
+    approveLabel: String,
+    declineLabel: String,
+    busy: Boolean,
+    divider: Boolean,
+    onApprove: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            InitialsAvatar(title = name, color = 0xFF3390EC.toInt(), size = 42.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val meta = listOfNotNull(
+                    username?.takeIf { it.isNotBlank() }?.let { "@$it" },
+                    date.takeIf { it > 0 }?.let { formatListTimestamp(it) },
+                ).joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Text(
+                        meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                bio?.takeIf { it.isNotBlank() }?.let { text ->
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(enabled = !busy, onClick = onApprove) { Text(approveLabel) }
+            TextButton(enabled = !busy, onClick = onDecline) {
+                Text(declineLabel, color = MaterialTheme.colorScheme.error)
             }
         }
         if (divider) {

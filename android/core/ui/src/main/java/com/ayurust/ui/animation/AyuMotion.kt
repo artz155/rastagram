@@ -46,6 +46,15 @@ fun rememberAyuMotionEnabled(): Boolean {
     return enabled
 }
 
+/**
+ * The app-wide toggle can only reduce motion. Android's animator scale still
+ * wins when it is disabled, so the app can never re-enable that animation.
+ */
+fun effectiveAyuMotionEnabled(
+    systemAnimationEnabled: Boolean,
+    reduceAyuMotion: Boolean,
+): Boolean = systemAnimationEnabled && !reduceAyuMotion
+
 /** Shared timings and reusable lazy-item specs for short, non-spring motion. */
 object AyuMotion {
     const val Quick = 120

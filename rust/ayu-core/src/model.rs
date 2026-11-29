@@ -195,6 +195,15 @@ pub struct MediaRef {
     pub file_name: Option<String>,
     /// Photo/video is a spoiler: the UI blurs it until the user taps.
     pub spoiler: bool,
+    /// Voice/audio waveform: 5-bit amplitudes (`0..=31`), one per sample, as
+    /// Telegram ships them in `documentAttributeAudio.waveform`. `None` for
+    /// every kind without one and for files whose server payload omitted it.
+    ///
+    /// `#[serde(default)]` keeps JSON that predates schema v18 — cached
+    /// fixtures, exports and old edit payloads — deserialisable; those decode
+    /// to `None`.
+    #[serde(default)]
+    pub waveform: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,6 +264,13 @@ pub struct MessageEntity {
     pub length: u32,
     /// Target of a [EntityKind::TextUrl].
     pub url: Option<String>,
+    /// Telegram document id of a [EntityKind::CustomEmoji]; the UI downloads
+    /// the animated image with `telegram_load_custom_emoji`.
+    ///
+    /// Older rows were stored before the id was kept, so the field is optional
+    /// and serde defaults it to `None` when the JSON column omits it.
+    #[serde(default)]
+    pub document_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,7 +297,53 @@ pub struct InlineButton {
     pub kind: InlineButtonKind,
 }
 
+/// Link preview ("web page") attached to a text message by the server.
+///
+/// Only the fields the bubble renders are kept: the title, a short
+/// description, the target URL and the site name. Every field is optional
+/// because Telegram omits what the page did not publish.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPagePreview {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub url: Option<String>,
+    pub site_name: Option<String>,
+}
+
+/// Phone card shared as `messageMediaContact`.
+///
+/// Telegram also ships a vCard body, but the bubble only renders the name and
+/// the phone number, so the field is not persisted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactCard {
+    pub phone: String,
+    pub first_name: String,
+    pub last_name: String,
+    /// Telegram account id of the contact; `0` when the sender is not a user.
+    pub user_id: i64,
+}
+
+/// Result of a dice/roulette/slot throw (`messageMediaDice`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiceRoll {
+    /// Emoticon of the die (`🎲`, `🎯`, `🏀`, `⚽`, …).
+    pub emoticon: String,
+    /// Face value the server rolled.
+    pub value: i32,
+}
+
+/// Point or named place shared in a chat.
+///
+/// `title`/`address` are only filled for venues; a plain geo pin has neither.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeoPlace {
+    pub lat: f64,
+    pub long: f64,
+    pub title: Option<String>,
+    pub address: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub id: i64,
     pub chat_id: i64,
@@ -312,10 +374,22 @@ pub struct Message {
     pub forward_from_name: Option<String>,
     /// Source user/chat id of a forwarded message, used when no name is given.
     pub forward_from_id: Option<i64>,
+    /// Sender name reported with the message; survives in the local cache so
+    /// group authors stay visible offline.
+    pub sender_name: Option<String>,
+    /// Link preview for a text message; `None` for plain text and for bubbles
+    /// that already own the space with media or a poll.
+    pub web_page: Option<WebPagePreview>,
+    /// Shared phone card (`messageMediaContact`).
+    pub contact: Option<ContactCard>,
+    /// Dice throw (`messageMediaDice`).
+    pub dice: Option<DiceRoll>,
+    /// Pin or named place (`messageMediaGeo`/`messageMediaVenue`).
+    pub location: Option<GeoPlace>,
 }
 
 /// One page of history, ordered newest first (`messages[0]` is the newest).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MessagePage {
     pub messages: Vec<Message>,
     /// Id to pass as `before_id` for the next older page; `None` at the end of
@@ -381,5 +455,76 @@ mod tests {
             avatar_color: 0xFF54_9BE8,
         };
         assert_eq!(chat.display_title(), "(untitled)");
+    }
+
+    #[test]
+    fn custom_emoji_document_id_roundtrips_and_old_json_still_decodes() {
+        let entity = MessageEntity {
+            kind: EntityKind::CustomEmoji,
+            offset: 1,
+            length: 2,
+            url: None,
+            document_id: Some(536_000_000_000_000_001),
+        };
+        let json = serde_json::to_string(&entity).unwrap();
+        assert_eq!(
+            entity,
+            serde_json::from_str::<MessageEntity>(&json).unwrap()
+        );
+
+        // Rows written before the field existed omit it entirely.
+        let old = r#"{"kind":"CustomEmoji","offset":1,"length":2,"url":null}"#;
+        let decoded: MessageEntity = serde_json::from_str(old).unwrap();
+        assert_eq!(EntityKind::CustomEmoji, decoded.kind);
+        assert_eq!(None, decoded.document_id);
+
+        // A plain span keeps `None` on the way out too.
+        let plain = MessageEntity {
+            kind: EntityKind::Bold,
+            offset: 0,
+            length: 4,
+            url: None,
+            document_id: None,
+        };
+        let json = serde_json::to_string(&plain).unwrap();
+        assert_eq!(plain, serde_json::from_str::<MessageEntity>(&json).unwrap());
+    }
+
+    fn voice_media() -> MediaRef {
+        MediaRef {
+            id: "55".into(),
+            kind: MediaKind::Voice,
+            size_bytes: 2048,
+            mime_type: "audio/ogg".into(),
+            width: None,
+            height: None,
+            duration_secs: Some(4),
+            file_name: None,
+            spoiler: false,
+            waveform: Some(vec![0, 5, 31]),
+        }
+    }
+
+    #[test]
+    fn media_ref_waveform_roundtrips_and_old_json_decodes_to_none() {
+        let media = voice_media();
+        let json = serde_json::to_string(&media).unwrap();
+        assert!(json.contains("\"waveform\":[0,5,31]"));
+        assert_eq!(media, serde_json::from_str::<MediaRef>(&json).unwrap());
+
+        // Rows/payloads written before the field existed omit it entirely.
+        let old = r#"{"id":"55","kind":"voice","size_bytes":2048,"mime_type":"audio/ogg","width":null,"height":null,"duration_secs":4,"file_name":null,"spoiler":false}"#;
+        let decoded: MediaRef = serde_json::from_str(old).unwrap();
+        assert_eq!(MediaKind::Voice, decoded.kind);
+        assert_eq!(None, decoded.waveform);
+
+        // A kind without a waveform keeps `None` on the way out too.
+        let mut photo = voice_media();
+        photo.kind = MediaKind::Photo;
+        photo.mime_type = "image/jpeg".into();
+        photo.waveform = None;
+        let json = serde_json::to_string(&photo).unwrap();
+        assert!(json.contains("\"waveform\":null"));
+        assert_eq!(photo, serde_json::from_str::<MediaRef>(&json).unwrap());
     }
 }

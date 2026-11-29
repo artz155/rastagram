@@ -50,6 +50,9 @@ class StartupCoordinator(
             }
             chats.refresh()
             ghost.load()
+            // Retention is applied at startup: recalled rows outside the window
+            // are dropped once per launch instead of on every delete.
+            ghost.pruneRetention()
             _state.update {
                 it.copy(
                     phase = StartupPhase.SyncDeferred,

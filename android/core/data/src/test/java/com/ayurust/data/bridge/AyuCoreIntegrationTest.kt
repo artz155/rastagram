@@ -100,6 +100,15 @@ class AyuCoreIntegrationTest {
                 replyKeyboard = null,
                 forwardFromName = null,
                 forwardFromId = null,
+                senderName = null,
+                anonymousAdmin = false,
+                webTitle = null,
+                webDescription = null,
+                webUrl = null,
+                webSite = null,
+                contact = null,
+                dice = null,
+                location = null,
             ),
         )
         val hits = core.searchMessages("needle", 10u)
@@ -121,10 +130,24 @@ class AyuCoreIntegrationTest {
                 hideTyping = false,
                 hideReadReceipts = true,
                 hideStoryViews = false,
+                markReadAfterSend = false,
             ),
             nowUnixMs = 1_700_000_000_000,
         )
         assertTrue(updated.hideReadReceipts)
+        val receipt = core.updateGhostSettings(
+            FfiGhostSettingsPatch(
+                hideOnlineStatus = null,
+                hideTyping = null,
+                hideReadReceipts = null,
+                hideStoryViews = null,
+                markReadAfterSend = true,
+            ),
+            nowUnixMs = 1_700_000_000_002,
+        )
+        assertTrue(receipt.markReadAfterSend)
+        // The new switch is a patch field, not a reset of the other flags.
+        assertTrue(receipt.hideReadReceipts)
         val decision = core.ghostDecide(
             uniffi.ayu_ffi.FfiGhostAction.ReadHistory,
             1_700_000_000_001,

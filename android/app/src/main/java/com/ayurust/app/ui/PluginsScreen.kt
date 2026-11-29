@@ -2,6 +2,7 @@ package com.ayurust.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -23,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -38,11 +41,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ayurust.app.AppContainer
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
+import com.ayurust.data.model.PluginRunOutput
+import com.ayurust.data.model.PluginSettingRow
 import com.ayurust.ui.components.formatByteSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -84,6 +90,21 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
                 actions = {
                     IconButton(
                         onClick = {
+                            scope.launch {
+                                val names = listOf("ping", "server_status", "settings_demo")
+                                for (name in names) {
+                                    val path = withContext(Dispatchers.IO) {
+                                        copyBundledPlugin(context, name)
+                                    } ?: continue
+                                    viewModel.installBundled(path)
+                                }
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = strings.installExamples)
+                    }
+                    IconButton(
+                        onClick = {
                             picker.launch(arrayOf("application/zip", "application/octet-stream", "text/x-python", "*/*"))
                         },
                     ) {
@@ -103,6 +124,13 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
                     strings.pluginsIntro,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            item(key = "safe-mode") {
+                SafeModeCard(
+                    checked = state.safeMode,
+                    busy = state.busy,
+                    onCheckedChange = viewModel::setSafeMode,
                 )
             }
             state.error?.let { error ->
@@ -139,6 +167,7 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
             items(state.plugins, key = { it.id }) { plugin ->
                 PluginCard(
                     plugin = plugin,
+                    run = state.runs[plugin.id],
                     busy = state.busy,
                     onToggle = { enabled -> viewModel.setEnabled(plugin.id, enabled) },
                     onGrant = { permission, granted ->
@@ -146,6 +175,8 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
                     },
                     onUninstall = { viewModel.uninstall(plugin.id) },
                     onTest = { viewModel.test(plugin.id) },
+                    onMenuClick = { itemId -> viewModel.runMenuItem(plugin.id, itemId) },
+                    onSetting = { key, value -> viewModel.updateSetting(plugin.id, key, value) },
                 )
             }
         }
@@ -163,15 +194,51 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
 }
 
 @Composable
-private fun PluginCard(
+private fun SafeModeCard(
+    checked: Boolean,
+    busy: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val strings = LocalUiStrings.current
+    Card {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    strings.safeMode,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    enabled = !busy,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                strings.safeModeDescription,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PluginCard(
     plugin: PluginInfo,
+    run: PluginRunOutput?,
     busy: Boolean,
     onToggle: (Boolean) -> Unit,
     onGrant: (String, Boolean) -> Unit,
     onUninstall: () -> Unit,
     onTest: () -> Unit,
+    onMenuClick: (String) -> Unit,
+    onSetting: (String, Any?) -> Unit,
 ) {
     val strings = LocalUiStrings.current
+    var editingRow by remember(plugin.id) { mutableStateOf<PluginSettingRow?>(null) }
+    var inputValue by remember(plugin.id) { mutableStateOf("") }
     Card {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -199,6 +266,56 @@ private fun PluginCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+            if (plugin.crashCount > 0) {
+                Text(
+                    strings.pluginCrashCount.format(plugin.crashCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (run != null && (run.settings.isNotEmpty() || run.menu.isNotEmpty())) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                run.settings.forEach { row ->
+                    PluginSettingRowView(
+                        row = row,
+                        busy = busy,
+                        onToggle = { checked ->
+                            row.key?.let { onSetting(it, checked) }
+                        },
+                        onEdit = {
+                            editingRow = row
+                            inputValue = row.displayValue.orEmpty()
+                        },
+                    )
+                }
+                if (run.menu.isNotEmpty()) {
+                    Text(
+                        strings.pluginsMenu,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    run.menu.forEach { item ->
+                        TextButton(
+                            onClick = { onMenuClick(item.id) },
+                            enabled = !busy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("plugin-menu-${item.id}"),
+                        ) {
+                            Column(horizontalAlignment = Alignment.Start) {
+                                Text(item.text)
+                                item.subtext?.let {
+                                    Text(
+                                        it,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (plugin.permissions.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -229,13 +346,141 @@ private fun PluginCard(
                 }
             }
             Row(modifier = Modifier.align(Alignment.End)) {
-                TextButton(onClick = onTest, enabled = !busy && plugin.enabled) {
+                TextButton(
+                    onClick = onTest,
+                    enabled = !busy && plugin.enabled,
+                    modifier = Modifier.testTag("plugin-test"),
+                ) {
                     Text(strings.test)
                 }
-                TextButton(onClick = onUninstall, enabled = !busy) {
+                TextButton(
+                    onClick = onUninstall,
+                    enabled = !busy,
+                    modifier = Modifier.testTag("plugin-uninstall"),
+                ) {
                     Text(strings.uninstall)
                 }
             }
+        }
+    }
+    editingRow?.let { row ->
+        val key = row.key
+        if (key != null && row.isSelector && row.options.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { editingRow = null },
+                title = { Text(row.title ?: row.kind) },
+                text = {
+                    Column {
+                        row.options.forEach { option ->
+                            TextButton(
+                                onClick = {
+                                    editingRow = null
+                                    onSetting(key, option.value)
+                                },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    option.text,
+                                    fontWeight = if (option.value == row.value) {
+                                        FontWeight.SemiBold
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { editingRow = null }) {
+                        Text(strings.cancel)
+                    }
+                },
+            )
+        } else if (key != null && row.isEditable) {
+            AlertDialog(
+                onDismissRequest = { editingRow = null },
+                title = { Text(row.title ?: row.kind) },
+                text = {
+                    OutlinedTextField(
+                        value = inputValue,
+                        onValueChange = { inputValue = it },
+                        singleLine = true,
+                        label = { Text(row.subtitle ?: row.kind) },
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            editingRow = null
+                            onSetting(key, inputValue)
+                        },
+                        enabled = !busy,
+                    ) {
+                        Text(strings.save)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editingRow = null }) {
+                        Text(strings.cancel)
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PluginSettingRowView(
+    row: PluginSettingRow,
+    busy: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+) {
+    val editable = row.isEditable && row.key != null
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (editable && !row.isSwitch) {
+                    Modifier.clickable(enabled = !busy, onClick = onEdit)
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (row.key != null) Modifier.testTag("plugin-row-${row.key}") else Modifier,
+            )
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                row.title?.let { "${row.kind}: $it" } ?: row.kind,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            row.subtitle?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        when {
+            row.isSwitch && editable -> Switch(
+                checked = row.value?.toBoolean() == true,
+                onCheckedChange = onToggle,
+                enabled = !busy,
+                modifier = Modifier.testTag("plugin-switch-${row.key}"),
+            )
+            editable -> Text(
+                "${row.optionText()}  ›",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }
@@ -356,6 +601,20 @@ private fun riskLabel(risk: String, strings: UiStrings): String = when (risk) {
     "medium" -> strings.riskMedium
     "low" -> strings.riskLow
     else -> risk
+}
+
+/** Copies one of the built-in example plugins out of the APK assets. */
+private fun copyBundledPlugin(context: android.content.Context, name: String): String? {
+    return try {
+        val directory = File(context.filesDir, "plugins").apply { mkdirs() }
+        val target = File(directory, "$name.py")
+        context.assets.open("plugins/$name.py").use { input ->
+            target.outputStream().use { output -> input.copyTo(output) }
+        }
+        target.absolutePath
+    } catch (error: Throwable) {
+        null
+    }
 }
 
 private fun copyPlugin(context: android.content.Context, uri: android.net.Uri): String? {

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AyuRust</string>
+    <string name="update_channel_name">Обновления приложения</string>
+    <string name="update_channel_description">Проверка новых сборок AyuRust</string>
+    <string name="update_notification_title">Доступна версия AyuRust %1$s</string>
+    <string name="update_notification_title_generic">Доступно обновление AyuRust</string>
+    <string name="update_notification_body">Откройте AyuRust, чтобы проверить обновления.</string>
+</resources>

@@ -394,4 +394,35 @@ __name__ = "Real"
         let metadata = parse_metadata(source);
         assert_eq!(metadata.name.as_deref(), Some("say \"hi\""));
     }
+
+    /// The bundled examples must stay installable: the parser reads them without
+    /// executing code and the resulting manifest has the expected runtime.
+    #[test]
+    fn bundled_examples_parse() {
+        let ping = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../android/app/src/main/assets/plugins/ping.py"
+        ));
+        let status = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../android/app/src/main/assets/plugins/server_status.py"
+        ));
+        let settings = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../android/app/src/main/assets/plugins/settings_demo.py"
+        ));
+        for (source, id) in [
+            (ping, "ping"),
+            (status, "server_status"),
+            (settings, "settings_demo"),
+        ] {
+            let metadata = parse_metadata(source);
+            assert_eq!(metadata.id.as_deref(), Some(id));
+            assert!(metadata.name.is_some(), "name missing for {id}");
+            let manifest = metadata.to_manifest(format!("{id}.py"), source).unwrap();
+            assert_eq!(manifest.runtime, crate::manifest::PluginRuntime::Python);
+            assert!(manifest.permission_set().is_empty());
+            assert_eq!(manifest.entry_point, format!("{id}.py"));
+        }
+    }
 }

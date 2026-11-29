@@ -2,13 +2,16 @@ package com.ayurust.feature.chats
 
 import android.content.ContentResolver
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ayurust.data.cache.MediaCache
 import com.ayurust.data.cache.MediaCacheSettings
+import com.ayurust.data.model.CallbackAnswer
+import com.ayurust.data.model.Contact
+import com.ayurust.data.model.ContactCard
+import com.ayurust.data.model.EntityKind
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.MediaRef
 import com.ayurust.data.model.InlineButton
@@ -18,10 +21,24 @@ import com.ayurust.data.model.MessageStatus
 import com.ayurust.data.model.Poll
 import com.ayurust.data.model.PollOption
 import com.ayurust.data.model.Reaction
+import com.ayurust.data.model.Sticker
+import com.ayurust.data.model.StickerPreview
+import com.ayurust.data.model.StickerSet
+import com.ayurust.data.repository.GhostRepository
 import com.ayurust.data.repository.MessageRepository
 import com.ayurust.data.repository.TelegramRepository
+import com.ayurust.feature.chats.media.AutoDownloadPolicy
+import com.ayurust.feature.chats.media.AutoDownloadSettings as AutoDownloadConfig
+import com.ayurust.feature.chats.media.AutoDownloadTracker
+import com.ayurust.feature.chats.media.NetworkKind
+import com.ayurust.feature.chats.media.StickerThumbCache
 import com.ayurust.feature.chats.media.ThumbnailStore
+import com.ayurust.feature.chats.media.VoicePlaybackState
 import com.ayurust.feature.chats.media.hasPreview
+import com.ayurust.feature.chats.translate.OfflineTranslator
+import com.ayurust.feature.chats.translate.TranslationConfig
+import com.ayurust.feature.chats.translate.TranslationMode
+import com.ayurust.feature.chats.translate.TranslationPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,8 +48,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
 
@@ -72,6 +91,16 @@ data class VoicePlayback(
     val speed: Float = 1f,
 )
 
+/**
+ * How a translated bubble was produced: the detected source and requested
+ * target language, plus whether the on-device engine handled it.
+ */
+data class TranslationOrigin(
+    val sourceTag: String,
+    val targetTag: String,
+    val offline: Boolean,
+)
+
 data class ChatUiState(
     val messages: List<Message> = emptyList(),
     val loading: Boolean = true,
@@ -103,6 +132,12 @@ data class ChatUiState(
     val typing: com.ayurust.data.model.TypingKind? = null,
     /** Display names of chat participants, keyed by user id (groups only). */
     val senderNames: Map<Long, String> = emptyMap(),
+    /**
+     * Whether the account may post here. Channels hide the composer when the
+     * server says the account is only a subscriber; the default keeps private
+     * chats and groups writable until the check returns.
+     */
+    val canPost: Boolean = true,
     /** Slash commands advertised by a bot in this chat. */
     val botCommands: List<com.ayurust.data.model.BotCommand> = emptyList(),
     /** Full-file playback opened from a video bubble. */
@@ -117,8 +152,16 @@ data class ChatUiState(
     val editHistoryMessageId: Long? = null,
     /** Multi-select mode; empty means normal browsing. */
     val selectedIds: Set<Long> = emptySet(),
-    /** Regex filters from settings; matching messages are collapsed. */
+    /** A multi-select "forward without author" pass is running. */
+    val anonymousForwarding: Boolean = false,
+    /**
+     * Rules that apply to this chat; matching messages are collapsed. Empty when
+     * `filters.in_chats` is off or the chat is outside `filters.chats`, so no
+     * message is filtered.
+     */
     val filterRegexes: List<Regex> = emptyList(),
+    /** Configured filter scope; kept for the settings UI. */
+    val filterConfig: FilterConfig = FilterConfig(),
     /** Filtered messages the user chose to reveal in this session. */
     val revealedFiltered: Set<Long> = emptySet(),
     /** Pinned message shown above the history, when the chat has one. */
@@ -129,8 +172,12 @@ data class ChatUiState(
     val scheduledOpen: Boolean = false,
     val scheduledLoading: Boolean = false,
     val scheduledError: String? = null,
-    /** Server translations keyed by message id. */
+    /** Server or on-device translations keyed by message id. */
     val translations: Map<Long, String> = emptyMap(),
+    /** Provenance of each translation, used for the "offline · EN → RU" hint. */
+    val translationOrigins: Map<Long, TranslationOrigin> = emptyMap(),
+    /** Cached custom-emoji images keyed by Telegram document id. */
+    val customEmojiPaths: Map<Long, String> = emptyMap(),
     /** Accounts behind a message's reactions; `null` when the dialog is closed. */
     val reactionActors: List<com.ayurust.data.model.ReactionActor>? = null,
     val reactionActorsLoading: Boolean = false,
@@ -153,7 +200,95 @@ data class ChatUiState(
     val stickerPanelOpen: Boolean = false,
     val stickersLoading: Boolean = false,
     val stickerError: String? = null,
+    /** Installed sticker sets shown by the manager opened from the panel. */
+    val stickerSets: StickerSetsUiState = StickerSetsUiState(),
+    /** Recently used emoji, newest first; drives the picker's first row. */
+    val recentEmojis: List<String> = emptyList(),
+    /** Recently sent stickers, newest first; drives the panel's top row. */
+    val recentStickers: List<RecentSticker> = emptyList(),
+    /** Modal text from a bot's callback answer; the screen shows it until OK. */
+    val callbackAlert: String? = null,
+    /**
+     * Allow-listed link requested by a bot callback. The screen opens it and
+     * clears it, so the ViewModel never touches the platform `Intent` layer.
+     */
+    val externalUrl: String? = null,
+    /** Inline callback keys (`messageId:index`) whose request is still in flight. */
+    val pendingInlineKeys: Set<String> = emptySet(),
 )
+
+/** One-shot effects of a bot's callback answer, already filtered by the allowlist. */
+internal data class CallbackEffects(
+    /** Modal text shown in an `AlertDialog` instead of a toast. */
+    val alert: String? = null,
+    /** Transient text for the existing notice/toast path. */
+    val toast: String? = null,
+    /** Link that passed the same scheme allowlist as inline URL buttons. */
+    val url: String? = null,
+)
+
+/**
+ * Maps a callback answer onto UI effects. Alerts are modal and must not also
+ * appear as a toast; links are dropped unless they use an allowed scheme.
+ */
+internal fun callbackEffects(answer: CallbackAnswer): CallbackEffects {
+    val message = answer.message?.trim()?.takeIf { it.isNotEmpty() }
+    return CallbackEffects(
+        alert = message?.takeIf { answer.alert },
+        toast = message?.takeIf { !answer.alert },
+        url = answer.url?.trim()?.takeIf { ExternalLinks.isAllowedExternalScheme(it) },
+    )
+}
+
+/**
+ * Stable identity of an inline button: its message id plus its flattened row
+ * position (the order Telegram renders). Identity wins so two buttons with the
+ * same text stay distinct; the content fallback covers copies made by reloads.
+ */
+internal fun inlineButtonKey(
+    messageId: Long,
+    rows: List<List<InlineButton>>,
+    button: InlineButton,
+): String? {
+    val flat = rows.flatten()
+    val index = flat.indexOfFirst { it === button }
+        .takeIf { it >= 0 }
+        ?: flat.indexOfFirst { sameInlineButton(it, button) }
+    return if (index >= 0) "$messageId:$index" else null
+}
+
+private fun sameInlineButton(left: InlineButton, right: InlineButton): Boolean {
+    if (left.text != right.text) return false
+    val leftCallback = left.kind as? InlineButtonKind.Callback
+    val rightCallback = right.kind as? InlineButtonKind.Callback
+    return if (leftCallback != null && rightCallback != null) {
+        leftCallback.data.contentEquals(rightCallback.data)
+    } else {
+        left.kind == right.kind
+    }
+}
+
+/**
+ * Reserves a pending key for a press. Returns `null` when the same request is
+ * already in flight, which callers treat as "ignore this tap".
+ */
+internal fun beginInlinePress(pending: Set<String>, key: String?): Set<String>? {
+    if (key == null) return pending
+    if (key in pending) return null
+    return pending + key
+}
+
+/**
+ * Restores the composer after a failed edit: the original text and edit mode
+ * stay available, while the failure is reported separately.
+ */
+internal fun ChatUiState.afterFailedEdit(target: Message, error: Throwable): ChatUiState =
+    copy(
+        editing = target,
+        draft = target.text,
+        sending = false,
+        sendError = error.message ?: "message was not edited",
+    )
 
 /**
  * Holds one bounded page window per open chat. Messages are stored newest-first
@@ -173,6 +308,19 @@ class ChatViewModel(
     private val initialMessageId: Long? = null,
     private val pageSize: Int = 50,
     private val maxInMemory: Int = 5_000,
+    /** Ghost settings for the post-send receipt; null disables the option. */
+    private val ghost: GhostRepository? = null,
+    /** Plugin send-hook chain; null means no hooks or an unavailable runtime. */
+    private val applySendHooks: suspend (String) -> com.ayurust.data.repository.SendHookOutcome? =
+        { null },
+    /** Current auto-download rules; read every time a page is applied. */
+    private val autoDownloadSettings: () -> AutoDownloadConfig = { AutoDownloadConfig() },
+    /** Current Wi-Fi/mobile/offline state for the auto-download policy. */
+    private val currentNetwork: () -> NetworkKind = { NetworkKind.OFFLINE },
+    /** On-device translator; null disables the offline modes. */
+    private val offlineTranslator: OfflineTranslator? = null,
+    /** Live translation preferences; read for every manual/automatic request. */
+    private val translationConfig: () -> TranslationConfig = { TranslationConfig() },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ChatUiState())
@@ -183,13 +331,39 @@ class ChatViewModel(
     private var voiceTicker: Job? = null
     private var voicePlayer: android.media.MediaPlayer? = null
     private var voiceProgressJob: Job? = null
-    private val mediaFileJobs = mutableMapOf<Long, Job>()
+    private val mediaDownloads = MediaDownloadQueue(viewModelScope)
+
+    /** Message ids already claimed by the auto-downloader in this session. */
+    private val autoDownloadTracker = AutoDownloadTracker()
+
+    /** Caps simultaneous background full-file downloads so pages do not burst. */
+    private val autoDownloadPermits = Semaphore(AutoDownloadPolicy.MAX_CONCURRENT)
+
+    /** Message ids already sent to automatic translation in this session. */
+    private val autoTranslated = mutableSetOf<Long>()
+
+    /** Custom-emoji documents already requested from the native core. */
+    private val requestedCustomEmoji = mutableSetOf<Long>()
+    private val customEmojiDir = File(cacheDir, "custom_emoji")
+    private val anonymousForwarder = AnonymousForwarder(
+        gateway = TelegramAnonymousForwardGateway(telegram),
+        cacheDir = cacheDir,
+        sourceChatId = chatId,
+    )
     private var lastTypingAtMs = 0L
+    private var anonymousForwardJob: Job? = null
 
     private var nextBeforeId: Long? = null
     private var loadingOlder = false
     private var initialLoaded = false
     private var draftJob: Job? = null
+    /** Pending `messages.saveDraft`; every further keystroke cancels it. */
+    private var draftSyncJob: Job? = null
+    /**
+     * Body already stored for this chat (local or server copy). Used only to
+     * skip no-op uploads; a failed save is never shown to the user.
+     */
+    private var lastServerDraft: String? = null
     private var searchJob: Job? = null
 
     /** Message ids already queued for a thumbnail download in this session. */
@@ -218,57 +392,28 @@ class ChatViewModel(
         fetch = { messageId, path -> telegram.downloadThumbnail(chatId, messageId, path) },
     )
 
+    /** Preview cache shared by every panel open of this conversation and by older sessions. */
+    private val stickerCache = StickerThumbCache(
+        cacheDir = cacheDir,
+        fetch = { stickerId, path -> telegram.downloadStickerThumb(stickerId, path) },
+    )
+
+    private val appVisibility = AppVisibility.fromActivityManager
+
+    private var stickerListJob: Job? = null
+    private var stickerPrefetchJob: Job? = null
+    private var stickerSetsJob: Job? = null
+    private var secondaryMetadataJob: Job? = null
+    private var typingJob: Job? = null
+
     init {
+        // Critical path: the history and the composer permission start with the
+        // screen. Everything else only decorates it (see ChatStartupPolicy).
         viewModelScope.launch {
-            loadFilters()
-        }
-        viewModelScope.launch {
-            val names = telegram.participants(chatId)
-                .getOrDefault(emptyList())
-                .associate { participant -> participant.userId to participant.name }
-            if (names.isNotEmpty()) {
-                _state.update { it.copy(senderNames = names) }
-            }
-        }
-        viewModelScope.launch {
-            while (true) {
-                delay(1_500)
-                val kind = telegram.typing(chatId)
-                if (kind != _state.value.typing) {
-                    _state.update { it.copy(typing = kind) }
-                }
-            }
-        }
-        viewModelScope.launch {
-            val silent = repository.setting("silent.$chatId") == "true"
-            _state.update { it.copy(silentSend = silent) }
-        }
-        viewModelScope.launch {
-            val commands = telegram.botCommands(chatId).getOrDefault(emptyList())
-            if (commands.isNotEmpty()) {
-                _state.update { it.copy(botCommands = commands) }
-            }
-        }
-        viewModelScope.launch {
-            val pinned = telegram.pinnedMessage(chatId).getOrNull()
-            if (pinned != null) {
-                _state.update { it.copy(pinned = pinned) }
-            }
-        }
-        viewModelScope.launch {
-            repository.draft(chatId)?.let { draft ->
-                _state.update { current ->
-                    if (current.draft.isEmpty()) current.copy(draft = draft) else current
-                }
-            }
-        }
-        viewModelScope.launch {
-            initialMessageId?.let { id ->
-                val message = telegram.fetchMessage(chatId, id).getOrNull()
-                if (message != null) {
-                    while (_state.value.loading) delay(50)
-                    jumpToMessage(message)
-                }
+            // Read-only channels keep the history visible but hide the composer.
+            // A failed check leaves the last known value alone.
+            telegram.canPost(chatId).getOrNull()?.let { allowed ->
+                _state.update { it.copy(canPost = allowed) }
             }
         }
         viewModelScope.launch {
@@ -282,10 +427,193 @@ class ChatViewModel(
             rememberGroups(fetched)
             loadInitial(remoteExhausted = fetched.size < pageSize)
         }
+        // Local reads: cheap, but they must not delay the history above.
+        viewModelScope.launch {
+            loadFilters()
+        }
+        viewModelScope.launch {
+            val silent = repository.setting("silent.$chatId") == "true"
+            _state.update { it.copy(silentSend = silent) }
+        }
+        viewModelScope.launch {
+            // The local draft is what the user left on this device and always
+            // wins; only a missing one costs a `messages.getAllDrafts` round
+            // trip. Text typed while that request is in flight is never
+            // replaced (checked again inside the state update).
+            val local = repository.draft(chatId)
+            val server = if (local.isNullOrEmpty()) {
+                telegram.drafts().getOrNull()?.get(chatId)
+            } else {
+                null
+            }
+            val restored = DraftSyncPolicy.restoredDraft(local, server, _state.value.draft)
+                ?: return@launch
+            lastServerDraft = DraftSyncPolicy.payload(restored)
+            _state.update { current ->
+                if (current.draft.isEmpty()) current.copy(draft = restored) else current
+            }
+        }
+        viewModelScope.launch {
+            val recent = EmojiRecents.parse(repository.setting(EmojiRecents.KEY))
+            if (recent.isNotEmpty()) {
+                _state.update { it.copy(recentEmojis = recent) }
+            }
+        }
+        viewModelScope.launch {
+            val stored = StickerRecents.parse(repository.setting(StickerRecents.KEY))
+            if (stored.isEmpty()) return@launch
+            _state.update { it.copy(recentStickers = stored) }
+            // Previews are a cache: entries whose file was evicted are dropped
+            // now instead of rendering a broken tile.
+            pruneStickerRecents()
+        }
+        viewModelScope.launch {
+            initialMessageId?.let { id ->
+                val message = telegram.fetchMessage(chatId, id).getOrNull()
+                if (message != null) {
+                    while (_state.value.loading) delay(50)
+                    jumpToMessage(message)
+                }
+            }
+        }
+        secondaryMetadataJob = viewModelScope.launch {
+            // Wait for the first page (bounded, so a stuck load cannot block the
+            // pinned bar forever), then run the optional requests one by one
+            // instead of firing them alongside the history.
+            withTimeoutOrNull(ChatStartupPolicy.FIRST_PAGE_WAIT_MS) {
+                while (_state.value.loading) delay(ChatStartupPolicy.TYPING_GATE_POLL_MS)
+            }
+            ChatStartupPolicy.deferred.forEachIndexed { index, load ->
+                delay(ChatStartupPolicy.secondaryDelay(index))
+                runSecondaryLoad(load)
+            }
+        }
+        typingJob = viewModelScope.launch {
+            // Typing only decorates the title: it starts after the history is on
+            // screen and pauses while the app is in the background, instead of
+            // polling through the first page.
+            while (_state.value.loading) delay(ChatStartupPolicy.TYPING_GATE_POLL_MS)
+            while (true) {
+                val polling = ChatStartupPolicy.pollTyping(
+                    firstPageLoaded = !_state.value.loading,
+                    appInForeground = appVisibility.isForeground(),
+                )
+                if (polling) {
+                    val kind = fetchTypingKind()
+                    if (kind != _state.value.typing) {
+                        _state.update { it.copy(typing = kind) }
+                    }
+                } else if (_state.value.typing != null) {
+                    // Nothing is shown for a chat that is not visible; drop the
+                    // stale "typing…" label instead of freezing it.
+                    _state.update { it.copy(typing = null) }
+                }
+                delay(ChatStartupPolicy.TYPING_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    /** One deferred chat-open request; see [ChatStartupPolicy.deferred]. */
+    private suspend fun runSecondaryLoad(load: ChatStartupLoad) {
+        when (load) {
+            ChatStartupLoad.PARTICIPANTS -> {
+                val names = telegram.participants(chatId)
+                    .getOrDefault(emptyList())
+                    .associate { participant -> participant.userId to participant.name }
+                if (names.isNotEmpty()) {
+                    _state.update { it.copy(senderNames = names) }
+                }
+            }
+
+            ChatStartupLoad.BOT_COMMANDS -> {
+                val commands = telegram.botCommands(chatId).getOrDefault(emptyList())
+                if (commands.isNotEmpty()) {
+                    _state.update { it.copy(botCommands = commands) }
+                }
+            }
+            ChatStartupLoad.PINNED_MESSAGE -> {
+                telegram.pinnedMessage(chatId).getOrNull()?.let { pinned ->
+                    _state.update { it.copy(pinned = pinned) }
+                }
+            }
+
+            // Started directly by `init`, never reached from here.
+            ChatStartupLoad.HISTORY, ChatStartupLoad.CAN_POST -> Unit
+        }
+    }
+
+    /** Typing state; a failed poll keeps the previous value to retry next tick. */
+    private suspend fun fetchTypingKind(): com.ayurust.data.model.TypingKind? =
+        try {
+            telegram.typing(chatId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            _state.value.typing
+        }
+
+    /** Explicit "read until": sends the receipt even when Ghost hides reads. */
+    fun readUntil(message: Message) {
+        if (message.id <= 0) return
+        viewModelScope.launch {
+            try {
+                telegram.readUntil(chatId, message.id).getOrThrow()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(sendError = error.message ?: "read receipt was not sent")
+                }
+            }
+        }
+    }
+
+    /**
+     * Remembers an emoji picked from the palette: it moves to the front of the
+     * recent row and is persisted in the settings KV.
+     */
+    fun rememberEmoji(emoji: String) {
+        val updated = EmojiRecents.add(_state.value.recentEmojis, emoji)
+        if (updated == _state.value.recentEmojis) return
+        _state.update { it.copy(recentEmojis = updated) }
+        viewModelScope.launch {
+            runCatching { repository.saveSetting(EmojiRecents.KEY, EmojiRecents.encode(updated)) }
+        }
+    }
+
+    /**
+     * Deletes every message up to and including [message]. The server call runs
+     * first; the local cache is pruned by the same bridge call, so the in-memory
+     * window is filtered here without a second round trip.
+     */
+    fun clearHistoryUntil(message: Message) {
+        if (!HistoryDeletionPolicy.canDeleteUntil(message)) return
+        viewModelScope.launch {
+            try {
+                telegram.clearHistoryUntil(chatId, message.id).getOrThrow()
+                val cutoff = message.id
+                _state.update { current ->
+                    current.copy(
+                        messages = current.messages.filterNot { it.id in 1..cutoff },
+                        thumbnails = current.thumbnails.filterKeys { it !in 1..cutoff },
+                        notice = "History cleared",
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(sendError = error.message ?: "history was not cleared")
+                }
+            }
+        }
     }
 
     fun loadInitial(remoteExhausted: Boolean = _state.value.remoteExhausted) {
         initialLoaded = false
+        // The page reset closes the sticker panel; stop work that belonged to it.
+        stickerListJob?.cancel()
+        cancelStickerPrefetch()
         // Thumbnails and the open viewer outlive a page reload: resending a
         // message reloads the page and must not blank already decoded previews.
         _state.value = ChatUiState(
@@ -295,14 +623,24 @@ class ChatViewModel(
             thumbnails = _state.value.thumbnails,
             viewer = _state.value.viewer,
             filterRegexes = _state.value.filterRegexes,
+            filterConfig = _state.value.filterConfig,
             voicePlayback = _state.value.voicePlayback,
             translations = _state.value.translations,
+            translationOrigins = _state.value.translationOrigins,
+            customEmojiPaths = _state.value.customEmojiPaths,
             stickers = _state.value.stickers,
             stickerThumbs = _state.value.stickerThumbs,
             scheduled = _state.value.scheduled,
             scheduledOpen = _state.value.scheduledOpen,
             scheduledLoading = _state.value.scheduledLoading,
             scheduledError = _state.value.scheduledError,
+            canPost = _state.value.canPost,
+            senderNames = _state.value.senderNames,
+            recentEmojis = _state.value.recentEmojis,
+            recentStickers = _state.value.recentStickers,
+            callbackAlert = _state.value.callbackAlert,
+            externalUrl = _state.value.externalUrl,
+            pendingInlineKeys = _state.value.pendingInlineKeys,
         )
         viewModelScope.launch {
             try {
@@ -319,16 +657,28 @@ class ChatViewModel(
                     thumbnails = _state.value.thumbnails,
                     viewer = _state.value.viewer,
                     filterRegexes = _state.value.filterRegexes,
+                    filterConfig = _state.value.filterConfig,
                     voicePlayback = _state.value.voicePlayback,
                     translations = _state.value.translations,
+                    translationOrigins = _state.value.translationOrigins,
+                    customEmojiPaths = _state.value.customEmojiPaths,
                     stickers = _state.value.stickers,
                     stickerThumbs = _state.value.stickerThumbs,
                     scheduled = _state.value.scheduled,
                     scheduledOpen = _state.value.scheduledOpen,
                     scheduledLoading = _state.value.scheduledLoading,
                     scheduledError = _state.value.scheduledError,
+                    canPost = _state.value.canPost,
+                    senderNames = _state.value.senderNames,
+                    recentEmojis = _state.value.recentEmojis,
+                    recentStickers = _state.value.recentStickers,
+                    callbackAlert = _state.value.callbackAlert,
+                    externalUrl = _state.value.externalUrl,
+                    pendingInlineKeys = _state.value.pendingInlineKeys,
                 )
                 prefetchThumbnails(page.messages)
+                autoTranslateIncoming(messages)
+                loadCustomEmoji(messages)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -397,7 +747,52 @@ class ChatViewModel(
             delay(250)
             repository.setDraft(chatId, text)
         }
+        scheduleDraftSave(text)
         if (text.isNotBlank()) notifyTyping()
+    }
+
+    /**
+     * Debounced cloud copy of the composer. Each keystroke restarts the timer,
+     * so only a pause of [DraftSyncPolicy.DEBOUNCE_MS] reaches Telegram. The
+     * outcome is intentionally not reported: a draft is background state and a
+     * network blip must not interrupt the conversation or clear the composer.
+     */
+    private fun scheduleDraftSave(text: String) {
+        draftSyncJob?.cancel()
+        if (!DraftSyncPolicy.shouldSave(text, editing = false, lastSaved = lastServerDraft)) {
+            return
+        }
+        draftSyncJob = viewModelScope.launch {
+            delay(DraftSyncPolicy.DEBOUNCE_MS)
+            val body = DraftSyncPolicy.payload(text)
+            if (telegram.saveDraft(chatId, body).getOrDefault(false)) {
+                lastServerDraft = body
+            }
+        }
+    }
+
+    /**
+     * Forgets the composer draft after a send, an edit or an explicit reset.
+     *
+     * Telegram drops the cloud draft itself when a message is sent, so no extra
+     * request is made here; the marker must only stop the sent body from being
+     * re-uploaded when the same text is typed again.
+     */
+    private suspend fun clearLocalDraft() {
+        draftJob?.cancel()
+        draftSyncJob?.cancel()
+        lastServerDraft = ""
+        repository.setDraft(chatId, "")
+    }
+
+    /**
+     * Drops the composer draft locally and on Telegram. Used when the composer
+     * is emptied without sending, because the server only clears a draft by
+     * itself when a message is sent.
+     */
+    private suspend fun dropDraft() {
+        clearLocalDraft()
+        telegram.saveDraft(chatId, "").getOrNull()
     }
 
     /** Throttled typing pulse; the Rust side applies the Ghost Mode policy. */
@@ -413,6 +808,9 @@ class ChatViewModel(
     fun startEdit(message: Message) {
         if (!message.outgoing || message.id <= 0 || message.deleted) return
         draftJob?.cancel()
+        // A pending upload still holds the pre-edit composer; the edit body is
+        // a message, not a draft, so it must never reach `messages.saveDraft`.
+        draftSyncJob?.cancel()
         _state.update {
             it.copy(editing = message, draft = message.text, replyingTo = null)
         }
@@ -420,8 +818,7 @@ class ChatViewModel(
 
     fun cancelEdit() {
         _state.update { it.copy(editing = null, draft = "") }
-        draftJob?.cancel()
-        draftJob = viewModelScope.launch { repository.setDraft(chatId, "") }
+        viewModelScope.launch { dropDraft() }
     }
 
     fun saveEdit(text: String) {
@@ -444,16 +841,11 @@ class ChatViewModel(
                         notice = "Изменено",
                     )
                 }
-                repository.setDraft(chatId, "")
+                dropDraft()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                _state.update {
-                    it.copy(
-                        sending = false,
-                        sendError = error.message ?: "message was not edited",
-                    )
-                }
+                _state.update { it.afterFailedEdit(target, error) }
             }
         }
     }
@@ -573,7 +965,8 @@ class ChatViewModel(
         return result.values.filterNotNull().sortedByDescending { it.count }
     }
 
-    fun forward(message: Message, toChatId: Long) {        if (message.id <= 0) return
+    fun forward(message: Message, toChatId: Long) {
+        if (message.id <= 0) return
         viewModelScope.launch {
             try {
                 val count = telegram
@@ -588,6 +981,69 @@ class ChatViewModel(
                 _state.update {
                     it.copy(sendError = error.message ?: "message was not forwarded")
                 }
+            }
+        }
+    }
+
+    /**
+     * AyuGram-style forward without the original author: the content is re-sent
+     * as a new message, so the target chat has no "Forwarded from" header.
+     * Text is copied directly; media is downloaded (or taken from the media
+     * cache) and uploaded again. Routes that this client cannot reproduce yet
+     * are refused with a reason instead of silently becoming a server forward.
+     * The UI stays interactive while the upload runs.
+     */
+    fun forwardAnonymously(message: Message, toChatId: Long) {
+        val plan = anonymousForwardPlan(message)
+        val refusal = plan.refusal
+        if (refusal != null) {
+            _state.update { it.copy(notice = refusal) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                anonymousForwarder.forward(message, toChatId)
+                _state.update { it.copy(notice = "Переслано без автора") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(notice = error.message ?: "message was not forwarded")
+                }
+            }
+        }
+    }
+
+    /**
+     * Multi-select "forward without author": re-sends the selected messages
+     * into [toChatId] in send order, one at a time, applying
+     * [anonymousForwardPlan] to each of them. Albums, stickers, deleted rows and
+     * unfinished media are skipped and counted; at most
+     * [ANONYMOUS_FORWARD_LIMIT] messages are sent per pass, so a huge selection
+     * cannot turn into an unbounded upload. The job lives in `viewModelScope`
+     * and is cancelled with the screen.
+     */
+    fun forwardSelectedAnonymously(ids: Set<Long>, toChatId: Long) {
+        if (ids.isEmpty() || toChatId <= 0L) return
+        if (anonymousForwardJob?.isActive == true) return
+        val batch = anonymousForwardBatch(_state.value.messages, ids)
+        if (batch.isEmpty) return
+
+        _state.update { it.copy(anonymousForwarding = true) }
+        anonymousForwardJob = viewModelScope.launch {
+            try {
+                val outcome = deliverAnonymousBatch(batch, toChatId) { message, target ->
+                    anonymousForwarder.forward(message, target)
+                }
+                val skipped = batch.skipped + batch.truncated + outcome.failed
+                _state.update {
+                    it.copy(
+                        selectedIds = emptySet(),
+                        notice = "Переслано ${outcome.sent}, пропущено $skipped",
+                    )
+                }
+            } finally {
+                _state.update { it.copy(anonymousForwarding = false) }
             }
         }
     }
@@ -632,12 +1088,16 @@ class ChatViewModel(
             openMedia(message)
             return
         }
-        viewModelScope.launch {
+        val downloadTitle = media.fileName?.takeIf { it.isNotBlank() }
+            ?: message.text.trim().take(48).ifBlank { media.kind.name.lowercase() }
+        DownloadRegistry.started(chatId, message.id, downloadTitle, media.kind)
+        val started = mediaDownloads.start(message.id) {
             try {
                 val directory = java.io.File(cacheDir, chatId.toString()).apply { mkdirs() }
                 val target = java.io.File(directory, "${message.id}.${extensionFor(media.kind)}")
                 val size = telegram.downloadMedia(chatId, message.id, target.absolutePath)
                     .getOrThrow()
+                DownloadRegistry.finished(chatId, message.id, target.absolutePath, size)
                 _state.update {
                     it.copy(
                         downloaded = DownloadedMedia(
@@ -645,6 +1105,9 @@ class ChatViewModel(
                             mimeType = media.mimeType.ifBlank { "application/octet-stream" },
                             sizeBytes = size,
                         ),
+                        // The file now sits in the cache; the message menu may
+                        // offer "Save to gallery" without downloading it again.
+                        mediaFiles = it.mediaFiles + (message.id to target.absolutePath),
                         error = null,
                     )
                 }
@@ -652,11 +1115,13 @@ class ChatViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
+                DownloadRegistry.failed(chatId, message.id, error.message)
                 _state.update {
                     it.copy(error = error.message ?: "failed to download media")
                 }
             }
         }
+        if (!started) return
     }
 
     /** Clears the pending external open and closes the in-app photo viewer. */
@@ -792,16 +1257,69 @@ class ChatViewModel(
     }
 
     /**
-     * Warms previews for the media of a freshly loaded page. The page size is
-     * small (the whole in-memory window is capped), and [ThumbnailStore] limits
-     * concurrency to three downloads, so a media-heavy chat fills in gradually
-     * without blocking the UI. Already requested ids are skipped.
+     * Warms previews for the media of a freshly loaded page and lets the
+     * auto-downloader claim the full files it is allowed to fetch. The page size
+     * is small (the whole in-memory window is capped), and [ThumbnailStore]
+     * limits concurrency to three downloads, so a media-heavy chat fills in
+     * gradually without blocking the UI. Already requested ids are skipped.
      */
     private fun prefetchThumbnails(messages: List<Message>) {
         val candidates = messages.filter { message ->
             message.id > 0 && message.media?.kind?.hasPreview == true
         }
         if (candidates.isNotEmpty()) requestThumbnails(candidates)
+        autoDownloadMedia(messages)
+    }
+
+    /**
+     * Queues full files for the media that the current auto-download rules
+     * allow. Runs after a page is applied (initial load, older page and the
+     * foreground poll), never blocks the UI and shares [MediaDownloadQueue] with
+     * the manual download button, so tapping a file that is already fetching
+     * does not start a second request.
+     *
+     * Only [AutoDownloadPolicy.MAX_CONCURRENT] background jobs exist at a time:
+     * candidates wait on [autoDownloadPermits] before claiming a queue slot, so
+     * a media-heavy page cannot push a tapped file behind dozens of downloads.
+     *
+     * Voice messages and stickers are skipped by
+     * [AutoDownloadPolicy.kindOf]; voice has its own on-demand player and
+     * stickers use the panel prefetch. Outgoing copies are local already.
+     */
+    private fun autoDownloadMedia(messages: List<Message>) {
+        if (messages.isEmpty()) return
+        val network = currentNetwork()
+        if (network == NetworkKind.OFFLINE) return
+        val settings = autoDownloadSettings()
+        for (message in messages) {
+            val media = message.media ?: continue
+            if (message.id <= 0 || message.outgoing) continue
+            if (AutoDownloadPolicy.kindOf(media.kind) == null) continue
+            if (_state.value.mediaFiles.containsKey(message.id)) continue
+            val size = media.sizeBytes.takeIf { it > 0L }
+            if (!AutoDownloadPolicy.shouldDownload(media.kind, size, network, settings)) continue
+            if (!autoDownloadTracker.claim(message.id)) continue
+            viewModelScope.launch {
+                try {
+                    autoDownloadPermits.withPermit {
+                        val started = mediaDownloads.start(message.id) {
+                            ensureFullFile(message)
+                        }
+                        // A manual tap may already own this id; the file is
+                        // either being fetched by it or already on disk.
+                        if (started) mediaDownloads.job(message.id)?.join()
+                    }
+                } catch (cancelled: CancellationException) {
+                    // Cancellation (screen cleared) must not spend the id
+                    // forever; a fresh session retries.
+                    autoDownloadTracker.release(message.id)
+                    throw cancelled
+                }
+                // A failed attempt keeps the claim: the foreground refresh runs
+                // often and must not retry the same broken file on every tick.
+                // The manual tap still works and a new chat session retries.
+            }
+        }
     }
 
     /**
@@ -818,13 +1336,30 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Runs an interactive open through [MediaDownloadQueue]. When the
+     * auto-downloader already owns the id, the open waits for that download
+     * instead of writing the same path concurrently; after it lands the file is
+     * reused. Auto-download jobs are gated by [autoDownloadPermits], so only the
+     * media that is actually downloading can delay a tap.
+     */
+    private fun startMediaOpen(messageId: Long, block: suspend () -> Unit) {
+        if (mediaDownloads.start(messageId, block)) return
+        viewModelScope.launch {
+            while (!mediaDownloads.start(messageId, block)) {
+                val running = mediaDownloads.job(messageId) ?: break
+                running.join()
+            }
+        }
+    }
+
     private fun openPhotoViewer(message: Message) {
         val media = message.media ?: return
-        viewModelScope.launch {
+        startMediaOpen(message.id) {
             try {
-                val directory = File(cacheDir, "full/$chatId").apply { mkdirs() }
-                val target = File(directory, "${message.id}.${extensionFor(media.kind)}")
-                if (!target.isFile || target.length() == 0L) {
+                File(cacheDir, "full/$chatId").mkdirs()
+                val target = fullMediaTarget(message)
+                if (cachedFullFile(message) == null) {
                     telegram.downloadMedia(chatId, message.id, target.absolutePath).getOrThrow()
                 }
                 _state.update {
@@ -836,6 +1371,7 @@ class ChatViewModel(
                             width = media.width,
                             height = media.height,
                         ),
+                        mediaFiles = it.mediaFiles + (message.id to target.absolutePath),
                         error = null,
                     )
                 }
@@ -853,14 +1389,34 @@ class ChatViewModel(
         _state.update { it.copy(viewer = null) }
     }
 
+    /** Cache target of the full file for a media message. */
+    private fun fullMediaTarget(message: Message): File {
+        val media = message.media
+        val extension = if (media == null) "bin" else extensionFor(media.kind)
+        return File(File(cacheDir, "full/$chatId"), "${message.id}.$extension")
+    }
+
+    /**
+     * The cached file, or null when it is missing or shorter than the server
+     * size (a download interrupted by cancellation). A longer file is accepted
+     * so a server/client size mismatch cannot cause a download loop.
+     */
+    private fun cachedFullFile(message: Message): File? {
+        val target = fullMediaTarget(message)
+        if (!target.isFile || target.length() == 0L) return null
+        val expected = message.media?.sizeBytes ?: 0L
+        if (expected > 0L && target.length() < expected) return null
+        return target
+    }
+
     /** Downloads the full file for a media message; cached under `full/<chatId>`. */
     private suspend fun ensureFullFile(message: Message): File? {
-        val media = message.media ?: return null
-        val directory = File(cacheDir, "full/$chatId").apply { mkdirs() }
-        val target = File(directory, "${message.id}.${extensionFor(media.kind)}")
-        if (target.isFile && target.length() > 0L) {
-            _state.update { it.copy(mediaFiles = it.mediaFiles + (message.id to target.absolutePath)) }
-            return target
+        File(cacheDir, "full/$chatId").mkdirs()
+        val target = fullMediaTarget(message)
+        val cached = cachedFullFile(message)
+        if (cached != null) {
+            _state.update { it.copy(mediaFiles = it.mediaFiles + (message.id to cached.absolutePath)) }
+            return cached
         }
         val file = try {
             telegram.downloadMedia(chatId, message.id, target.absolutePath).getOrThrow()
@@ -888,11 +1444,11 @@ class ChatViewModel(
 
     private fun openVideoViewer(message: Message) {
         val media = message.media ?: return
-        viewModelScope.launch {
+        startMediaOpen(message.id) {
             val file = ensureFullFile(message)
             if (file == null) {
                 _state.update { it.copy(error = "video could not be downloaded") }
-                return@launch
+                return@startMediaOpen
             }
             _state.update {
                 it.copy(
@@ -928,6 +1484,16 @@ class ChatViewModel(
         _state.update {
             it.copy(voicePlayback = it.voicePlayback?.copy(speed = voiceSpeed))
         }
+    }
+
+    /** Seeks the inline voice player; ignored until the file is loaded. */
+    fun seekVoiceTo(message: Message, positionMs: Long) {
+        val current = _state.value.voicePlayback ?: return
+        if (current.messageId != message.id) return
+        val player = voicePlayer ?: return
+        val target = VoicePlaybackState.clampSeek(positionMs, current.durationMs)
+        runCatching { player.seekTo(target.toInt()) }
+        _state.update { it.copy(voicePlayback = it.voicePlayback?.copy(positionMs = target)) }
     }
 
     fun toggleVoice(message: Message) {
@@ -998,18 +1564,26 @@ class ChatViewModel(
     }
 
     private suspend fun loadFilters() {
-        val raw = repository.filters()
-        android.util.Log.d("AyuFilters", "raw=${raw?.length ?: -1}")
-        if (raw == null) return
-        val regexes = raw.lineSequence()
-            .map(String::trim)
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .mapNotNull { pattern ->
-                runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
-            }
-            .toList()
-        _state.update { it.copy(filterRegexes = regexes) }
-        android.util.Log.d("AyuFilters", "compiled=${regexes.size}")
+        val config = parseFilterConfig(
+            inChatsRaw = repository.setting(FILTER_IN_CHATS_KEY),
+            chatIdsRaw = repository.setting(FILTER_CHATS_KEY),
+        )
+        val regexes = filterRulesForChat(repository.filters(), config, chatId)
+        _state.update { current ->
+            // Revealed ids belong to the previous rules; re-reading the settings
+            // must not leave a message expanded under a rule that no longer exists.
+            val changed = current.filterRegexes != regexes || current.filterConfig != config
+            current.copy(
+                filterRegexes = regexes,
+                filterConfig = config,
+                revealedFiltered = if (changed) emptySet() else current.revealedFiltered,
+            )
+        }
+    }
+
+    /** Re-reads the filter settings after they were edited outside the chat. */
+    fun refreshFilters() {
+        viewModelScope.launch { loadFilters() }
     }
 
     fun revealFiltered(message: Message) {
@@ -1064,17 +1638,37 @@ class ChatViewModel(
         }
     }
 
-    fun forwardSelected(toChatId: Long) {
+    fun forwardSelected(toChatIds: List<Long>) {
         val ids = _state.value.selectedIds
-        if (ids.isEmpty()) return
+        if (ids.isEmpty() || toChatIds.isEmpty()) return
         viewModelScope.launch {
             try {
-                telegram.forwardMessages(chatId, toChatId, ids.toList()).getOrThrow()
-                _state.update { it.copy(selectedIds = emptySet(), notice = "Переслано") }
+                val outcome = MultiForward().execute(toChatIds) { target ->
+                    telegram.forwardMessages(chatId, target, ids.toList()).map { }
+                }
+                _state.update {
+                    it.copy(
+                        selectedIds = emptySet(),
+                        notice = if (outcome.failed == 0) "Forwarded" else null,
+                        sendError = if (outcome.failed == 0) {
+                            null
+                        } else {
+                            "Forwarded to ${outcome.sent}; ${outcome.failed} failed: " +
+                                (outcome.firstError ?: "unknown error")
+                        },
+                    )
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                _state.update { it.copy(sendError = error.message ?: "forward failed") }
+                _state.update {
+                    it.copy(
+                        selectedIds = emptySet(),
+                        sendError = error.message ?: "forward failed",
+                    )
+                }
+            } finally {
+                _state.update { it.copy(selectedIds = emptySet()) }
             }
         }
     }
@@ -1132,8 +1726,10 @@ class ChatViewModel(
     }
 
     /**
-     * Downloads the media and publishes it to the system gallery through
-     * MediaStore. Available on Android 10+ without storage permissions.
+     * Publishes an already downloaded media file to the system gallery through
+     * MediaStore. Available on Android 10+ without storage permissions. Never
+     * starts a download: the context menu offers this action only for cached
+     * files, so a missing file is reported instead of being fetched silently.
      */
     fun saveToGallery(message: Message) {
         val media = message.media ?: return
@@ -1142,55 +1738,75 @@ class ChatViewModel(
             _state.update { it.copy(error = "saving to the gallery needs Android 10 or newer") }
             return
         }
+        val file = cachedMediaFile(message)
+        if (file == null) {
+            _state.update { it.copy(error = "download the file before saving it to the gallery") }
+            return
+        }
         viewModelScope.launch {
             try {
-                val file = ensureFullFile(message)
-                if (file == null) {
-                    _state.update { it.copy(error = "media could not be downloaded") }
-                    return@launch
-                }
-                val isVideo = media.kind == MediaKind.VIDEO ||
-                    media.kind == MediaKind.VIDEO_NOTE ||
-                    media.kind == MediaKind.ANIMATION
-                val isVisual = isVideo || media.kind == MediaKind.PHOTO
-                val collection = when {
-                    isVideo -> android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                    isVisual -> android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                    else -> android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                }
-                val mime = media.mimeType.ifBlank {
-                    when {
-                        isVideo -> "video/mp4"
-                        isVisual -> "image/jpeg"
-                        else -> "application/octet-stream"
-                    }
-                }
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
-                    put(
-                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                        when {
-                            isVideo -> "Movies/AyuRust"
-                            isVisual -> "Pictures/AyuRust"
-                            else -> "Download/AyuRust"
-                        },
-                    )
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(collection, values)
-                    ?: throw IllegalStateException("MediaStore rejected the file")
-                resolver.openOutputStream(uri)?.use { output ->
-                    file.inputStream().use { input -> input.copyTo(output) }
-                } ?: throw IllegalStateException("MediaStore output stream is unavailable")
-                _state.update {
-                    it.copy(notice = if (isVisual) "Saved to gallery" else "Saved to Downloads")
-                }
+                publishToGallery(media, file)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
                 _state.update { it.copy(error = error.message ?: "could not save to the gallery") }
             }
+        }
+    }
+
+    /** The full-size file on this device, or `null` when it was never downloaded. */
+    private fun cachedMediaFile(message: Message): File? =
+        cachedFullFile(message)
+            ?: _state.value.mediaFiles[message.id]
+                ?.let(::File)
+                ?.takeIf { it.isFile && it.length() > 0L }
+
+    /** Copies [file] into the gallery/downloads collection that matches [media]. */
+    private fun publishToGallery(media: MediaRef, file: File) {
+        val isVideo = media.kind == MediaKind.VIDEO ||
+            media.kind == MediaKind.VIDEO_NOTE ||
+            media.kind == MediaKind.ANIMATION
+        val isVisual = isVideo || media.kind == MediaKind.PHOTO
+        val collection = when {
+            isVideo -> android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            isVisual -> android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            // Downloads exists from API 29; older releases index the file with
+            // the generic external collection instead.
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q ->
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            else -> android.provider.MediaStore.Files.getContentUri("external")
+        }
+        val mime = media.mimeType.ifBlank {
+            when {
+                isVideo -> "video/mp4"
+                isVisual -> "image/jpeg"
+                else -> "application/octet-stream"
+            }
+        }
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            // Relative paths are only honoured from API 29; older releases put
+            // the file at the root of the selected collection.
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                put(
+                    android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                    when {
+                        isVideo -> "Movies/AyuRust"
+                        isVisual -> "Pictures/AyuRust"
+                        else -> "Download/AyuRust"
+                    },
+                )
+            }
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(collection, values)
+            ?: throw IllegalStateException("MediaStore rejected the file")
+        resolver.openOutputStream(uri)?.use { output ->
+            file.inputStream().use { input -> input.copyTo(output) }
+        } ?: throw IllegalStateException("MediaStore output stream is unavailable")
+        _state.update {
+            it.copy(notice = if (isVisual) "Saved to gallery" else "Saved to Downloads")
         }
     }
 
@@ -1202,7 +1818,7 @@ class ChatViewModel(
         viewModelScope.launch {
             try {
                 telegram.scheduleMessage(chatId, body, null, sendAt).getOrThrow()
-                repository.setDraft(chatId, "")
+                clearLocalDraft()
                 _state.update {
                     it.copy(draft = "", replyingTo = null, notice = "Scheduled")
                 }
@@ -1295,7 +1911,7 @@ class ChatViewModel(
                             notice = "Will be sent when online",
                         )
                     }
-                    repository.setDraft(chatId, "")
+                    clearLocalDraft()
                 }
                 .onFailure { error ->
                     _state.update { it.copy(sendError = error.message ?: "send failed") }
@@ -1348,68 +1964,219 @@ class ChatViewModel(
         }
     }
 
-    /** Translates a message into the system language (or English). */
+    /**
+     * Translates a message into the configured target language (the system
+     * language when unset). [TranslationMode.OFFLINE] uses only the downloaded
+     * on-device models and works without a network or a premium account;
+     * [TranslationMode.AUTO] prefers those models and falls back to Telegram when
+     * no model is available.
+     */
     fun translate(message: Message) {
         if (message.id <= 0 || message.text.isBlank()) return
-        val target = java.util.Locale.getDefault().language.ifBlank { "en" }
         viewModelScope.launch {
-            try {
-                val translated = telegram.translateMessage(chatId, message.id, target)
-                    .getOrThrow()
-                _state.update {
-                    it.copy(translations = it.translations + (message.id to translated))
+            val config = translationConfig()
+            val target = targetLanguage(config)
+            when (val result = resolveTranslation(message, target, config.mode)) {
+                is TranslationResult.Success -> {
+                    val origin = result.origin
+                    if (origin != null && origin.sourceTag == origin.targetTag) {
+                        // Already in the target language: do not duplicate the text.
+                        return@launch
+                    }
+                    _state.update {
+                        it.copy(
+                            translations = it.translations + (message.id to result.text),
+                            translationOrigins = origin?.let { value ->
+                                it.translationOrigins + (message.id to value)
+                            } ?: it.translationOrigins,
+                        )
+                    }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                _state.update {
-                    it.copy(error = error.message ?: "translation failed")
+                is TranslationResult.Failure -> _state.update {
+                    it.copy(error = result.message ?: "translation failed")
                 }
             }
+        }
+    }
+
+    private fun targetLanguage(config: TranslationConfig): String =        TranslationPolicy.effectiveTarget(
+            config.targetTag,
+            Locale.getDefault().toLanguageTag(),
+        )
+
+    private sealed interface TranslationResult {
+        data class Success(val text: String, val origin: TranslationOrigin?) : TranslationResult
+        data class Failure(val message: String?) : TranslationResult
+    }
+
+    private suspend fun resolveTranslation(
+        message: Message,
+        target: String,
+        mode: TranslationMode,
+    ): TranslationResult {
+        var offlineFailure: String? = null
+        val translator = offlineTranslator
+        if (mode != TranslationMode.SERVER && translator != null) {
+            translator.translate(message.text, target).fold(
+                onSuccess = { result ->
+                    return TranslationResult.Success(
+                        result.text,
+                        TranslationOrigin(
+                            sourceTag = result.sourceTag,
+                            targetTag = result.targetTag,
+                            offline = true,
+                        ),
+                    )
+                },
+                onFailure = { error -> offlineFailure = error.message },
+            )
+            if (mode == TranslationMode.OFFLINE) {
+                return TranslationResult.Failure(
+                    offlineFailure ?: "Offline translation is not available",
+                )
+            }
+        }
+        if (mode == TranslationMode.OFFLINE) {
+            return TranslationResult.Failure("Offline translation is not available")
+        }
+        val server = telegram.translateMessage(chatId, message.id, target)
+        return server.fold(
+            onSuccess = { translated ->
+                TranslationResult.Success(translated, origin = null)
+            },
+            onFailure = { error ->
+                TranslationResult.Failure(error.message ?: offlineFailure)
+            },
+        )
+    }
+
+    /**
+     * Translates the newest incoming messages after a page update when the user
+     * enabled automatic translation. Stops at [AUTO_TRANSLATE_BATCH] per page so
+     * opening a busy chat cannot queue dozens of on-device requests at once.
+     */
+    private fun autoTranslateIncoming(messages: List<Message>) {
+        val config = translationConfig()
+        if (!config.autoTranslateIncoming) return
+        if (offlineTranslator == null) return
+        val target = targetLanguage(config)
+        if (autoTranslated.size > AUTO_TRANSLATE_SEEN_LIMIT) {
+            val visible = messages.mapTo(HashSet()) { it.id }
+            autoTranslated.retainAll(visible)
+        }
+        val known = _state.value.translations.keys
+        val pending = messages.asSequence()
+            .sortedByDescending { it.id }
+            .filter { message ->
+                message.id > 0 && !message.outgoing && message.text.isNotBlank() &&
+                    !message.deleted && message.id !in known &&
+                    autoTranslated.add(message.id)
+            }
+            .take(AUTO_TRANSLATE_BATCH)
+            .toList()
+        if (pending.isEmpty()) return
+        viewModelScope.launch {
+            pending.forEach { message ->
+                val result = offlineTranslator.translate(message.text, target).getOrNull()
+                    ?: return@forEach
+                if (result.sourceTag == result.targetTag) return@forEach
+                _state.update {
+                    it.copy(
+                        translations = it.translations + (message.id to result.text),
+                        translationOrigins = it.translationOrigins + (
+                            message.id to TranslationOrigin(
+                                sourceTag = result.sourceTag,
+                                targetTag = result.targetTag,
+                                offline = true,
+                            )
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Ensures the images of custom emoji visible in [messages] are on disk.
+     *
+     * Telegram sends only the document id inside the text, so the native core
+     * fetches the documents and downloads their tiny image files. Missing files
+     * fall back to the original emoji character, and a failed request is not
+     * retried for the lifetime of this chat view model.
+     */
+    private fun loadCustomEmoji(messages: List<Message>) {
+        val cached = _state.value.customEmojiPaths
+        if (cached.isNotEmpty()) {
+            val existing = cached.filterValues { File(it).isFile }
+            if (existing.size != cached.size) {
+                _state.update { it.copy(customEmojiPaths = existing) }
+            }
+        }
+        val pending = LinkedHashSet<Long>()
+        for (message in messages) {
+            for (entity in message.entities) {
+                if (entity.kind != EntityKind.CUSTOM_EMOJI) continue
+                val id = entity.documentId ?: continue
+                if (id != 0L && id !in _state.value.customEmojiPaths) pending += id
+            }
+        }
+        val ids = pending
+            .take(CUSTOM_EMOJI_BATCH)
+            .filter { requestedCustomEmoji.add(it) }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val files = telegram.loadCustomEmoji(ids, customEmojiDir).getOrNull().orEmpty()
+            val additions = files
+                .filter { file ->
+                    // Coil can only decode still images; animated .tgs/.webm
+                    // emoji keep the plain character until a static thumb exists.
+                    file.mimeType.startsWith("image/") && File(file.path).isFile
+                }
+                .associate { it.documentId to it.path }
+            if (additions.isEmpty()) return@launch
+            _state.update { it.copy(customEmojiPaths = it.customEmojiPaths + additions) }
         }
     }
 
     fun toggleStickerPanel() {
         val opening = !_state.value.stickerPanelOpen
         _state.update { it.copy(stickerPanelOpen = opening) }
-        if (opening && _state.value.stickers.isEmpty() && !_state.value.stickersLoading) {
-            loadStickers()
+        if (!opening) {
+            cancelStickerPrefetch()
+            return
+        }
+        // The preview cache may have been evicted since the row was built.
+        pruneStickerRecents()
+        if (_state.value.stickers.isEmpty()) {
+            if (!_state.value.stickersLoading) loadStickers()
+        } else {
+            // The list survives page reloads; only its previews can be missing.
+            prefetchStickerThumbs(_state.value.stickers)
         }
     }
 
-    /** Loads recent stickers once and fetches static previews with a small pool. */
+    /**
+     * Loads the recent-sticker list once, reuses every preview already on disk
+     * and prefetches the missing ones with a bounded pool.
+     */
     private fun loadStickers() {
         _state.update { it.copy(stickersLoading = true, stickerError = null) }
-        viewModelScope.launch {
+        stickerListJob?.cancel()
+        stickerListJob = viewModelScope.launch {
             try {
-                val stickers = telegram.recentStickers().getOrThrow()
-                _state.update { it.copy(stickers = stickers, stickersLoading = false) }
-                val directory = File(cacheDir, "stickers").apply { mkdirs() }
-                val permits = kotlinx.coroutines.sync.Semaphore(4)
-                stickers.forEach { sticker ->
-                    val target = File(directory, "${sticker.id}.webp")
-                    if (target.isFile && target.length() > 0) {
-                        _state.update {
-                            it.copy(stickerThumbs = it.stickerThumbs + (sticker.id to target.absolutePath))
-                        }
-                    } else if (!sticker.animated) {
-                        viewModelScope.launch {
-                            permits.withPermit {
-                                val downloaded = telegram
-                                    .downloadStickerThumb(sticker.id, target.absolutePath)
-                                    .isSuccess
-                                if (downloaded) {
-                                    _state.update {
-                                        it.copy(
-                                            stickerThumbs = it.stickerThumbs +
-                                                (sticker.id to target.absolutePath),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                val stickers = telegram.recentStickers().getOrThrow().distinctBy { it.id }
+                // Directory listing is small but it is still disk I/O.
+                val cached = withContext(Dispatchers.IO) { stickerCache.cachedPaths() }
+                _state.update { current ->
+                    current.copy(
+                        stickers = stickers,
+                        stickersLoading = false,
+                        stickerThumbs = current.stickerThumbs + stickers.mapNotNull { sticker ->
+                            cached[sticker.id]?.let { path -> sticker.id to path }
+                        },
+                    )
                 }
+                if (_state.value.stickerPanelOpen) prefetchStickerThumbs(stickers)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -1423,12 +2190,55 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Downloads missing previews in the background: the first grid screen first,
+     * the rest only when the panel stays open. Cancelled by closing the panel,
+     * by a page reload, or together with the ViewModel.
+     */
+    private fun prefetchStickerThumbs(stickers: List<Sticker>) {
+        if (stickers.isEmpty()) return
+        stickerPrefetchJob?.cancel()
+        stickerPrefetchJob = viewModelScope.launch {
+            // The cache scan is disk I/O; keep it off the frame that opens the panel.
+            val plan = withContext(Dispatchers.IO) {
+                stickerPrefetchPlan(stickers, stickerCache.cachedPaths().keys)
+            }
+            if (plan.isEmpty) return@launch
+            downloadStickerThumbs(plan.visible)
+            if (plan.deferred.isNotEmpty()) {
+                delay(StickerPrefetchPolicy.DEFERRED_BATCH_DELAY_MS)
+                downloadStickerThumbs(plan.deferred)
+            }
+        }
+    }
+
+    /** One bounded batch; each finished preview lands in the grid immediately. */
+    private suspend fun downloadStickerThumbs(batch: List<Sticker>) {
+        prefetchWithLimit(
+            items = batch,
+            maxParallel = StickerPrefetchPolicy.MAX_PARALLEL,
+            worker = { sticker -> stickerCache.ensure(sticker.id) },
+            onResult = { sticker, path ->
+                _state.update { current ->
+                    current.copy(stickerThumbs = current.stickerThumbs + (sticker.id to path))
+                }
+            },
+        )
+    }
+
+    private fun cancelStickerPrefetch() {
+        stickerPrefetchJob?.cancel()
+        stickerPrefetchJob = null
+    }
+
     fun sendSticker(sticker: com.ayurust.data.model.Sticker) {
         if (_state.value.sending) return
+        cancelStickerPrefetch()
         _state.update { it.copy(sending = true, stickerPanelOpen = false, sendError = null) }
         viewModelScope.launch {
             try {
                 telegram.sendSticker(chatId, sticker.id).getOrThrow()
+                rememberSticker(sticker)
                 loadInitial()
                 _state.update { it.copy(sending = false) }
             } catch (cancelled: CancellationException) {
@@ -1436,6 +2246,215 @@ class ChatViewModel(
             } catch (error: Throwable) {
                 _state.update {
                     it.copy(sending = false, sendError = error.message ?: "sticker was not sent")
+                }
+            }
+        }
+    }
+
+    /** Drops [id] from the recent row; long-press in the panel calls this. */
+    fun removeStickerRecent(id: Long) {
+        val updated = StickerRecents.remove(_state.value.recentStickers, id)
+        if (updated == _state.value.recentStickers) return
+        _state.update { it.copy(recentStickers = updated) }
+        saveStickerRecents(updated)
+    }
+
+    /**
+     * Records a successfully sent sticker at the front of the recent row,
+     * persisting the list in the core settings KV. The cached preview path is
+     * optional: when the panel only ever rendered the emoji, the entry keeps an
+     * empty path and still shows up.
+     */
+    private suspend fun rememberSticker(sticker: com.ayurust.data.model.Sticker) {
+        val knownPath = _state.value.stickerThumbs[sticker.id]
+        val filePath = knownPath ?: withContext(Dispatchers.IO) {
+            stickerCache.cachedPath(sticker.id).orEmpty()
+        }
+        val entry = RecentSticker(
+            id = sticker.id,
+            emoji = sticker.emoji,
+            filePath = filePath,
+            usedAt = System.currentTimeMillis(),
+        )
+        val updated = StickerRecents.add(_state.value.recentStickers, entry)
+        if (updated == _state.value.recentStickers) return
+        _state.update { it.copy(recentStickers = updated) }
+        saveStickerRecents(updated)
+    }
+
+    /**
+     * Lazily forgets entries whose cached preview no longer exists. Runs when
+     * the panel opens and after the stored list is restored; the disk check
+     * happens off the main thread and only ids of missing files are applied, so
+     * a sticker sent while this runs is never dropped.
+     */
+    private fun pruneStickerRecents() {
+        val snapshot = _state.value.recentStickers
+        if (snapshot.isEmpty()) return
+        viewModelScope.launch {
+            val missing = withContext(Dispatchers.IO) {
+                snapshot.mapNotNull { entry ->
+                    entry.filePath.takeIf { it.isNotBlank() && !File(it).isFile }
+                }.toSet()
+            }
+            if (missing.isEmpty()) return@launch
+            val before = _state.value.recentStickers
+            _state.update { current ->
+                val pruned = StickerRecents.prune(current.recentStickers) { it !in missing }
+                if (pruned == current.recentStickers) current
+                else current.copy(recentStickers = pruned)
+            }
+            if (_state.value.recentStickers != before) {
+                saveStickerRecents(_state.value.recentStickers)
+            }
+        }
+    }
+
+    private fun saveStickerRecents(entries: List<RecentSticker>) {
+        viewModelScope.launch {
+            runCatching { repository.saveSetting(StickerRecents.KEY, StickerRecents.encode(entries)) }
+        }
+    }
+
+    /**
+     * Refreshes the installed sticker sets for the manager screen. A failure
+     * keeps the previously loaded list visible and only reports the problem.
+     */
+    /** Loads the metadata preview for a sticker set opened from the manager. */
+    suspend fun stickerPreview(set: StickerSet): Result<StickerPreview> =
+        telegram.stickerSetPreview(set.id, set.accessHash)
+
+    /** Loads a set preview from a `t.me/addstickers/...` link or short name. */
+    suspend fun stickerPreviewByLink(raw: String): Result<StickerPreview> {
+        val name = StickerSetLink.parse(raw)
+            ?: return Result.failure(IllegalArgumentException("invalid sticker set link"))
+        return telegram.stickerSetPreviewByName(name)
+    }
+
+    /** Installs a previewed set and refreshes the manager list on success. */
+    suspend fun installSticker(set: StickerSet): Result<Boolean> {
+        val result = telegram.installStickerSet(set.id, set.accessHash)
+        if (result.getOrNull() == true) loadStickerSets()
+        return result
+    }
+
+    fun loadStickerSets() {
+        if (_state.value.stickerSets.loading) return
+        _state.update {
+            it.copy(stickerSets = it.stickerSets.copy(loading = true, failure = null))
+        }
+        stickerSetsJob?.cancel()
+        stickerSetsJob = viewModelScope.launch {
+            try {
+                val sets = telegram.stickerSets().getOrThrow()
+                _state.update { current ->
+                    current.copy(
+                        stickerSets = current.stickerSets.copy(
+                            sets = sets,
+                            loading = false,
+                            failure = null,
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        stickerSets = current.stickerSets.copy(
+                            loading = false,
+                            failure = StickerSetErrors.classify(error),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Removes one set after the confirmation in the manager screen. */
+    fun uninstallStickerSet(set: StickerSet) {
+        if (_state.value.stickerSets.busy || _state.value.stickerSets.loading) return
+        _state.update {
+            it.copy(stickerSets = it.stickerSets.copy(busy = true, failure = null))
+        }
+        viewModelScope.launch {
+            try {
+                val removed = telegram.uninstallStickerSet(set.id, set.accessHash).getOrThrow()
+                _state.update { current ->
+                    current.copy(
+                        stickerSets = if (removed) {
+                            current.stickerSets.copy(
+                                sets = current.stickerSets.sets.filterNot { it.id == set.id },
+                                busy = false,
+                            )
+                        } else {
+                            current.stickerSets.copy(
+                                busy = false,
+                                failure = StickerSetsFailure.UNKNOWN,
+                            )
+                        },
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        stickerSets = current.stickerSets.copy(
+                            busy = false,
+                            failure = StickerSetErrors.classify(error),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Swaps a set with its neighbour and persists the complete order. The list
+     * moves immediately; a failed call restores the previous order.
+     */
+    fun moveStickerSet(index: Int, delta: Int) {
+        val current = _state.value.stickerSets
+        if (current.busy || current.loading) return
+        val reordered = StickerSetOrder.move(current.sets, index, delta)
+        if (reordered === current.sets) return
+        _state.update {
+            it.copy(stickerSets = it.stickerSets.copy(sets = reordered, busy = true, failure = null))
+        }
+        viewModelScope.launch {
+            try {
+                val saved = telegram.reorderStickerSets(reordered.map { it.id }).getOrThrow()
+                _state.update { state ->
+                    val sets = if (saved || state.stickerSets.sets != reordered) {
+                        state.stickerSets.sets
+                    } else {
+                        current.sets
+                    }
+                    state.copy(
+                        stickerSets = state.stickerSets.copy(
+                            sets = sets,
+                            busy = false,
+                            failure = if (saved) null else StickerSetsFailure.UNKNOWN,
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { state ->
+                    val sets = if (state.stickerSets.sets == reordered) {
+                        current.sets
+                    } else {
+                        state.stickerSets.sets
+                    }
+                    state.copy(
+                        stickerSets = state.stickerSets.copy(
+                            sets = sets,
+                            busy = false,
+                            failure = StickerSetErrors.classify(error),
+                        ),
+                    )
                 }
             }
         }
@@ -1630,7 +2649,7 @@ class ChatViewModel(
                     height = height,
                     mimeType = mime,
                 ).getOrThrow()
-                repository.setDraft(chatId, "")
+                clearLocalDraft()
                 _state.update { it.copy(draft = "", notice = "File sent") }
                 loadInitial()
                 _state.update { it.copy(sending = false) }
@@ -1660,8 +2679,14 @@ class ChatViewModel(
     }
 
     override fun onCleared() {
+        stickerListJob?.cancel()
+        cancelStickerPrefetch()
+        secondaryMetadataJob?.cancel()
+        typingJob?.cancel()
+        anonymousForwardJob?.cancel()
         stopVoicePlayback()
         voiceRecorder.cancel()
+        mediaDownloads.cancelAll()
         super.onCleared()
     }
 
@@ -1690,7 +2715,7 @@ class ChatViewModel(
                 if (caption.isNotEmpty()) {
                     draftJob?.cancel()
                     _state.update { it.copy(draft = "") }
-                    repository.setDraft(chatId, "")
+                    clearLocalDraft()
                 }
                 loadInitial()
                 _state.update { it.copy(sending = false) }
@@ -1750,7 +2775,7 @@ class ChatViewModel(
                 if (trimmedCaption.isNotEmpty()) {
                     draftJob?.cancel()
                     _state.update { it.copy(draft = "") }
-                    repository.setDraft(chatId, "")
+                    clearLocalDraft()
                 }
                 loadInitial()
                 _state.update { it.copy(sending = false) }
@@ -1849,49 +2874,102 @@ class ChatViewModel(
         else -> "jpg"
     }
 
-    fun send(text: String) {
+    fun send(text: String, markdown: Boolean = false) {
         val body = text.trim()
         if (body.isEmpty() || _state.value.sending) return
         draftJob?.cancel()
+        // Claim the send synchronously: a second tap or an in-flight plugin hook
+        // must not start a duplicate, and clearing the draft here keeps the next
+        // keystrokes from being wiped by the later state update.
         val replyTo = _state.value.replyingTo?.id
-        val temporaryId = -System.currentTimeMillis()
-        val optimistic = Message(
-            id = temporaryId,
-            chatId = chatId,
-            senderId = null,
-            sentAt = System.currentTimeMillis() / 1_000,
-            text = body,
-            outgoing = true,
-            status = MessageStatus.SENDING,
-            replyTo = replyTo,
-            media = null,
-        )
+        val previousReply = _state.value.replyingTo
         _state.update {
-            it.copy(
-                messages = (listOf(optimistic) + it.messages).take(maxInMemory),
-                sending = true,
-                sendError = null,
-                draft = "",
-                replyingTo = null,
+            it.copy(sending = true, sendError = null, draft = "", replyingTo = null)
+        }
+        viewModelScope.launch {
+            val outcome = try {
+                applySendHooks(body)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
+            if (outcome?.cancelled == true) {
+                _state.update {
+                    it.copy(
+                        sending = false,
+                        draft = body,
+                        replyingTo = previousReply,
+                        notice = "Плагин отменил отправку",
+                    )
+                }
+                return@launch
+            }
+            val hookErrors = outcome?.errors.orEmpty()
+            if (hookErrors.isNotEmpty()) {
+                // The message still goes out: a broken optional hook must not
+                // block sending. The plugin card also receives the registry
+                // failure through PluginRepository; this toast is the immediate
+                // feedback in the chat where the hook ran.
+                _state.update {
+                    it.copy(notice = "Плагин: ${hookErrors.first()}")
+                }
+            }
+            val finalBody = outcome?.text?.takeIf { it.isNotBlank() } ?: body
+            val temporaryId = -System.currentTimeMillis()
+            val optimistic = Message(
+                id = temporaryId,
+                chatId = chatId,
+                senderId = null,
+                sentAt = System.currentTimeMillis() / 1_000,
+                text = finalBody,
+                outgoing = true,
+                status = MessageStatus.SENDING,
+                replyTo = replyTo,
+                media = null,
             )
-        }
-        viewModelScope.launch {
-            repository.setDraft(chatId, "")
-        }
-        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    messages = (listOf(optimistic) + it.messages).take(maxInMemory),
+                    sending = true,
+                    sendError = null,
+                )
+            }
+            clearLocalDraft()
             try {
-                telegram.sendText(chatId, body, replyTo, _state.value.silentSend).getOrThrow()
+                val sent = telegram
+                    .sendText(
+                        chatId,
+                        finalBody,
+                        replyTo,
+                        _state.value.silentSend,
+                        formatted = markdown,
+                    )
+                    .getOrThrow()
                 loadInitial()
                 _state.update { it.copy(sending = false) }
+                // The user explicitly asked for this receipt, so it is sent even
+                // while ordinary read receipts are hidden. A failed receipt must
+                // not turn a delivered message into a failed send.
+                if (sent.id > 0 && ghost?.settings?.value?.markReadAfterSend == true) {
+                    try {
+                        telegram.readUntil(chatId, sent.id).getOrThrow()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        // A missing receipt must not turn a delivered message
+                        // into a failed send.
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
                 _state.update { current ->
                     current.copy(
-                        messages = current.messages.map {
-                            if (it.id == temporaryId) it.copy(status = MessageStatus.FAILED) else it
-                        },
+                        messages = current.messages.filterNot { it.id == temporaryId },
                         sending = false,
+                        draft = body,
+                        replyingTo = previousReply,
                         sendError = error.message ?: "message was not sent",
                     )
                 }
@@ -1967,35 +3045,64 @@ class ChatViewModel(
      * Registers a vote and reloads the page. The bubble switches immediately;
      * a failure restores the previous counts.
      */
-    /** Presses an inline keyboard button; callback answers surface as a notice. */
+    /**
+     * Presses an inline keyboard button. Callback answers become a modal alert,
+     * a toast or an allow-listed link, and the button stays disabled until the
+     * request finishes so a double tap sends the callback only once.
+     */
     fun pressInlineButton(message: Message, button: InlineButton) {
         val callback = button.kind as? InlineButtonKind.Callback ?: return
         if (message.id <= 0) return
+        val key = inlineButtonKey(message.id, message.markup, button)
+        var accepted = false
+        _state.update { current ->
+            val pending = beginInlinePress(current.pendingInlineKeys, key)
+            if (pending == null) {
+                current
+            } else {
+                accepted = true
+                current.copy(pendingInlineKeys = pending)
+            }
+        }
+        if (!accepted) return
         viewModelScope.launch {
-            telegram.pressCallback(chatId, message.id, callback.data)
-                .onSuccess { answer ->
-                    answer.url?.let(::openExternalUrl)
-                    val text = answer.message
-                    if (!text.isNullOrBlank()) {
-                        _state.update { it.copy(notice = text) }
+            try {
+                telegram.pressCallback(chatId, message.id, callback.data)
+                    .onSuccess { answer ->
+                        val effects = callbackEffects(answer)
+                        effects.url?.let { url ->
+                            _state.update { it.copy(externalUrl = url) }
+                        }
+                        effects.alert?.let { text ->
+                            _state.update { it.copy(callbackAlert = text) }
+                        }
+                        effects.toast?.let { text ->
+                            _state.update { it.copy(notice = text) }
+                        }
                     }
-                }
-                .onFailure { error ->
+                    .onFailure { error ->
+                        _state.update {
+                            it.copy(notice = error.message ?: "Button is unavailable")
+                        }
+                    }
+            } finally {
+                if (key != null) {
                     _state.update {
-                        it.copy(notice = error.message ?: "Button is unavailable")
+                        it.copy(pendingInlineKeys = it.pendingInlineKeys - key)
                     }
                 }
+            }
         }
     }
 
-    private fun openExternalUrl(url: String) {
-        if (url.isBlank()) return
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
+    /** Closes the modal alert produced by a bot callback. */
+    fun dismissCallbackAlert() {
+        _state.update { it.copy(callbackAlert = null) }
+    }
+
+    /** Marks the allow-listed link from a callback as handled by the screen. */
+    fun onExternalUrlHandled() {
+        _state.update { it.copy(externalUrl = null) }
     }
 
     fun votePoll(message: Message, optionIndex: Int) {
@@ -2089,9 +3196,65 @@ class ChatViewModel(
         }
     }
 
+    /** Contacts offered by the "Share contact" picker; failures show an empty list. */
+    suspend fun loadContacts(): List<Contact> =
+        telegram.contacts().getOrDefault(emptyList())
+
+    /**
+     * Shares one of the local contacts as a Telegram contact card.
+     *
+     * Telegram stores separate first and last names while the address book keeps
+     * one display name, so the first word becomes the first name.
+     */
+    fun sendContact(contact: Contact) {
+        val phone = contact.phone?.trim().orEmpty()
+        if (phone.isEmpty()) {
+            _state.update { it.copy(sendError = "Contact has no phone number") }
+            return
+        }
+        if (_state.value.sending) return
+        val (first, last) = ContactPickerLogic.splitName(contact.name)
+        _state.update { it.copy(sending = true, sendError = null) }
+        viewModelScope.launch {
+            try {
+                telegram.sendContact(
+                    chatId = chatId,
+                    phone = phone,
+                    firstName = first.ifBlank { phone },
+                    lastName = last,
+                ).getOrThrow()
+                loadInitial()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(sending = false, sendError = error.message ?: "contact was not sent")
+                }
+            }
+        }
+    }
+
+    /** Adds the author of a received contact card to the address book. */
+    fun addContact(card: ContactCard) {
+        viewModelScope.launch {
+            val result = if (card.userId != 0L) {
+                telegram.addContact(card.userId, card.firstName, card.lastName, card.phone)
+            } else {
+                telegram.importContact(card.phone, card.firstName, card.lastName).map { }
+            }
+            result.fold(
+                onSuccess = {
+                    _state.update { it.copy(notice = "Contact added") }
+                },
+                onFailure = { error ->
+                    _state.update { it.copy(error = error.message ?: "could not add contact") }
+                },
+            )
+        }
+    }
+
     /** Merges the newest local page after the foreground update poller ran. */
-    fun refreshLocal() {
-        if (_state.value.loading) return
+    fun refreshLocal() {        if (_state.value.loading) return
         viewModelScope.launch {
             try {
                 val page = repository.loadPage(chatId, null, pageSize)
@@ -2133,6 +3296,8 @@ class ChatViewModel(
                     current.copy(messages = merged)
                 }
                 prefetchThumbnails(page.messages)
+                autoTranslateIncoming(page.messages)
+                loadCustomEmoji(page.messages)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -2173,6 +3338,8 @@ class ChatViewModel(
                     )
                 }
                 prefetchThumbnails(page.messages)
+                autoTranslateIncoming(page.messages)
+                loadCustomEmoji(page.messages)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -2192,13 +3359,42 @@ class ChatViewModel(
         private val cacheDir: java.io.File,
         private val context: android.content.Context,
         private val initialMessageId: Long? = null,
+        private val ghost: GhostRepository? = null,
+        private val applySendHooks:
+            suspend (String) -> com.ayurust.data.repository.SendHookOutcome? = { null },
+        private val autoDownloadSettings: () -> AutoDownloadConfig = { AutoDownloadConfig() },
+        private val currentNetwork: () -> NetworkKind = { NetworkKind.OFFLINE },
+        private val offlineTranslator: OfflineTranslator? = null,
+        private val translationConfig: () -> TranslationConfig = { TranslationConfig() },
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ChatViewModel(repository, telegram, chatId, cacheDir, context, initialMessageId) as T
+            ChatViewModel(
+                repository,
+                telegram,
+                chatId,
+                cacheDir,
+                context,
+                initialMessageId,
+                ghost = ghost,
+                applySendHooks = applySendHooks,
+                autoDownloadSettings = autoDownloadSettings,
+                currentNetwork = currentNetwork,
+                offlineTranslator = offlineTranslator,
+                translationConfig = translationConfig,
+            ) as T
     }
 
     private companion object {
         const val TYPING_INTERVAL_MS = 4_000L
+
+        /** Automatic translation covers only the newest few rows of a page. */
+        const val AUTO_TRANSLATE_BATCH = 5
+
+        /** Bound on remembered ids so long sessions do not grow forever. */
+        const val AUTO_TRANSLATE_SEEN_LIMIT = 2_000
+
+        /** Custom-emoji images fetched in one native round-trip. */
+        const val CUSTOM_EMOJI_BATCH = 80
     }
 }

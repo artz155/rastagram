@@ -1,9 +1,11 @@
 package com.ayurust.data.repository
 
 import com.ayurust.data.bridge.AyuBridgeProvider
+import com.ayurust.data.model.ChatStats
+import com.ayurust.data.model.CustomEmojiFile
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.PrivacyValue
-import com.ayurust.data.model.QrLoginState
+import com.ayurust.data.model.QrLoginCode
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
 import kotlinx.coroutines.CancellationException
@@ -28,7 +30,7 @@ class TelegramRepository(
     private val provider: AyuBridgeProvider,
     private val sessionFile: File,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-) {
+) : StoriesGateway {
     private val _state = MutableStateFlow(TelegramAuthState())
     val state: StateFlow<TelegramAuthState> = _state.asStateFlow()
 
@@ -72,12 +74,27 @@ class TelegramRepository(
     }
 
     /**
-     * One poll of the QR login. The screen calls it every ~2 seconds while the
-     * code is visible; the result becomes authorized after the phone confirms.
+     * Re-reads the native login state without a network round. Used after a QR
+     * confirmation (signed in) and after Telegram asks for the 2FA password.
      */
-    suspend fun qrLogin(exceptIds: List<Long> = emptyList()): Result<QrLoginState> = callResult {
-        it.telegramQrLogin(exceptIds)
+    suspend fun refreshState(): Result<TelegramAuthState> = call { it.telegramState() }
+
+    /**
+     * Exports a QR code for "link a desktop device". The code stays valid until
+     * [QrLoginCode.expiresAt]; call it again shortly before that to refresh.
+     */
+    suspend fun qrStart(): Result<QrLoginCode> = callResult {
+        it.telegramQrStart()
     }
+
+    /**
+     * One poll of the QR login. Returns the wire status: `"waiting"`,
+     * `"success"`, `"migrate:<dc>"`, `"password"` or `"expired"`.
+     */
+    suspend fun qrPoll(token: ByteArray): Result<String> = callResult {
+        it.telegramQrPoll(token)
+    }
+
     suspend fun logout(): Result<TelegramAuthState> = call { it.telegramLogout() }
 
     /** Pulls dialogs into SQLite. Returns how many were applied. */
@@ -100,6 +117,19 @@ class TelegramRepository(
         it.telegramSendTyping(chatId)
     }
 
+    /**
+     * Saves the composer draft on the server; an empty [text] removes it. The
+     * core mirrors a successful save into the local draft setting.
+     */
+    suspend fun saveDraft(chatId: Long, text: String): Result<Boolean> = callResult {
+        it.telegramSaveDraft(chatId, text)
+    }
+
+    /** Cloud drafts (`messages.getAllDrafts`) as chat id to composer text. */
+    suspend fun drafts(): Result<Map<Long, String>> = callResult {
+        it.telegramDrafts().associate { draft -> draft.chatId to draft.text }
+    }
+
     /** Online/offline pulse, suppressed by Ghost Mode when configured. */
     suspend fun setOnline(online: Boolean): Result<Boolean> = callResult {
         it.telegramSetOnline(online)
@@ -108,6 +138,55 @@ class TelegramRepository(
     /** Server-side read receipt, suppressed by Ghost Mode when configured. */
     suspend fun markRead(chatId: Long): Result<Boolean> = callResult {
         it.telegramMarkRead(chatId)
+    }
+
+    /**
+     * Explicit "read until": marks the chat read up to [messageId] and always
+     * sends the receipt, even when Ghost Mode hides ordinary read receipts.
+     */
+    suspend fun readUntil(chatId: Long, messageId: Long): Result<Boolean> = callResult {
+        it.telegramReadUntil(chatId, messageId)
+    }
+
+    /**
+     * Moves a chat into the archive or back on the server. Archive state is
+     * server-side (folder 1), so the change survives restarts and other devices
+     * see it after the next dialog sync.
+     */
+    suspend fun setArchived(chatId: Long, archived: Boolean): Result<Boolean> = callResult {
+        it.telegramSetArchived(chatId, archived)
+    }
+
+    /**
+     * Sets Telegram's server-side "mark as unread" flag. The chat list applies
+     * the badge optimistically; this call is the authoritative half.
+     */
+    suspend fun setDialogUnread(chatId: Long, unread: Boolean): Result<Boolean> = callResult {
+        it.telegramSetDialogUnread(chatId, unread)
+    }
+
+    /** Folder rules straight from the server, for the folder editor. */
+    suspend fun dialogFolders(): Result<List<com.ayurust.data.model.DialogFolder>> = callResult {
+        it.telegramDialogFolders()
+    }
+
+    /**
+     * Creates a folder when [id] is 0, updates it otherwise. The returned id is
+     * the folder the server stored, which the editor remembers after a create.
+     */
+    suspend fun saveFolder(
+        id: Long,
+        title: String,
+        emoticon: String?,
+        includeIds: List<Long>,
+        excludeIds: List<Long>,
+    ): Result<Long> = callResult {
+        it.telegramSaveFolder(id, title, emoticon, includeIds, excludeIds)
+    }
+
+    /** Deletes a dialog folder; folder 0 and the archive are rejected. */
+    suspend fun deleteFolder(id: Long): Result<Unit> = callResult {
+        it.telegramDeleteFolder(id)
     }
 
     suspend fun fetchHistory(
@@ -123,8 +202,13 @@ class TelegramRepository(
         text: String,
         replyTo: Long? = null,
         silent: Boolean = false,
+        formatted: Boolean = false,
     ): Result<Message> = callResult {
-        it.telegramSendText(chatId, text, replyTo, silent)
+        if (formatted) {
+            it.telegramSendTextFormatted(chatId, text, replyTo, silent)
+        } else {
+            it.telegramSendText(chatId, text, replyTo, silent)
+        }
     }
 
     suspend fun deleteMessage(chatId: Long, messageId: Long): Result<Unit> = callResult {
@@ -147,6 +231,14 @@ class TelegramRepository(
 
     suspend fun downloadAvatar(chatId: Long, path: String): Result<Boolean> = callResult {
         it.telegramDownloadAvatar(chatId, path)
+    }
+
+    /** Downloads custom-emoji images into [directory], reusing existing files. */
+    suspend fun loadCustomEmoji(
+        documentIds: List<Long>,
+        directory: File,
+    ): Result<List<CustomEmojiFile>> = callResult {
+        it.loadCustomEmoji(documentIds, directory.absolutePath)
     }
 
     /** Uploads a recorded voice note and returns the stored server message. */
@@ -241,6 +333,14 @@ class TelegramRepository(
         it.telegramClearHistory(chatId)
     }
 
+    /**
+     * Deletes every message up to and including [messageId] on the server and
+     * drops the same rows from the local cache.
+     */
+    suspend fun clearHistoryUntil(chatId: Long, messageId: Long): Result<Unit> = callResult {
+        it.telegramDeleteHistory(chatId, messageId)
+    }
+
     /** Adds a user to the contact list. */
     suspend fun addContact(
         chatId: Long,
@@ -249,10 +349,29 @@ class TelegramRepository(
         phone: String,
     ): Result<Unit> = callResult { it.telegramAddContact(chatId, firstName, lastName, phone) }
 
-    /** Removes a user from the contact list. */
-    suspend fun deleteContact(chatId: Long): Result<Unit> = callResult {
-        it.telegramDeleteContact(chatId)
+    /**
+     * Imports a phone number into the contact list. The result has
+     * [com.ayurust.data.model.Contact.imported] set to false when Telegram has
+     * no account for that number.
+     */
+    suspend fun importContact(
+        phone: String,
+        firstName: String,
+        lastName: String,
+    ): Result<com.ayurust.data.model.Contact> = callResult {
+        it.telegramImportContact(phone, firstName, lastName)
     }
+
+    /** Removes a user from the contact list; [accessHash] 0 uses the peer cache. */
+    suspend fun deleteContact(userId: Long, accessHash: Long = 0L): Result<Boolean> = callResult {
+        it.telegramDeleteContact(userId, accessHash)
+    }
+
+    /** Contacts matching [query]; blank returns the whole saved list. */
+    suspend fun searchContacts(query: String): Result<List<com.ayurust.data.model.Contact>> =
+        callResult {
+            it.telegramSearchContacts(query)
+        }
 
     suspend fun pinnedMessage(chatId: Long): Result<Message?> = callResult {
         it.telegramPinnedMessage(chatId)
@@ -277,6 +396,21 @@ class TelegramRepository(
             it.telegramUpdateProfile(firstName, lastName, about)
         }
 
+    /** Changes the public username; `null` clears it. Returns the new value. */
+    suspend fun updateUsername(username: String?): Result<String?> = callResult {
+        it.telegramUpdateUsername(username?.trim()?.trimStart('@')?.takeIf(String::isNotEmpty))
+    }
+
+    /** Uploads a validated JPEG/PNG/WebP file as the account's profile photo. */
+    suspend fun setOwnPhoto(path: String): Result<Boolean> = callResult {
+        it.telegramSetOwnPhoto(path)
+    }
+
+    /** Uploads a validated JPEG/PNG/WebP file as a group's or channel's photo. */
+    suspend fun setChatPhoto(chatId: Long, path: String): Result<Boolean> = callResult {
+        it.telegramSetChatPhoto(chatId, path)
+    }
+
     suspend fun contacts(): Result<List<com.ayurust.data.model.Contact>> = callResult {
         it.telegramContacts()
     }
@@ -287,6 +421,18 @@ class TelegramRepository(
         limit: Int = 200,
     ): Result<List<com.ayurust.data.model.Participant>> = callResult {
         it.telegramParticipants(chatId, limit)
+    }
+
+    /** Whether the account may post a new message to the chat. */
+    suspend fun canPost(chatId: Long): Result<Boolean> = callResult {
+        it.telegramCanPost(chatId)
+    }
+
+    /** Default member rights of a group plus the account's own admin flag. */
+    suspend fun groupPermissions(
+        chatId: Long,
+    ): Result<com.ayurust.data.model.GroupPermissions> = callResult {
+        it.telegramGroupPermissions(chatId)
     }
 
     /** Invites a public username and returns the new member. */
@@ -330,9 +476,73 @@ class TelegramRepository(
         it.telegramEditChatTitle(chatId, title.trim())
     }
 
+    /**
+     * Renames a group or channel and, when [about] is not blank, replaces its
+     * description. The core trims both values and validates the limits; the
+     * local chat row keeps the new title after a successful call.
+     */
+    suspend fun updateChatInfo(chatId: Long, title: String, about: String): Result<Unit> =
+        callResult {
+            it.telegramUpdateChatInfo(chatId, title.trim(), about.trim())
+        }
+
     /** Sets the slow-mode interval (seconds; 0 disables it). */
     suspend fun setSlowMode(chatId: Long, seconds: Long): Result<Unit> = callResult {
         it.telegramSetSlowMode(chatId, seconds)
+    }
+
+    /**
+     * Pending join requests of a channel or megagroup.
+     *
+     * Fails when the account is not an administrator: callers must hide the
+     * section on failure instead of showing "no requests".
+     */
+    suspend fun joinRequests(chatId: Long): Result<List<com.ayurust.data.model.JoinRequest>> =
+        callResult { it.telegramJoinRequests(chatId) }
+
+    /** Approves or declines one request; `false` means it was handled already. */
+    suspend fun resolveJoinRequest(
+        chatId: Long,
+        userId: Long,
+        approve: Boolean,
+    ): Result<Boolean> = callResult { it.telegramResolveJoinRequest(chatId, userId, approve) }
+
+    /** Last 50 administrator actions, newest first. Fails for non-admins. */
+    suspend fun adminLog(chatId: Long): Result<List<com.ayurust.data.model.AdminLogEntry>> =
+        callResult { it.telegramAdminLog(chatId) }
+
+    /**
+     * All invite links of a group or channel, active first.
+     *
+     * Fails when the account cannot manage invites: callers hide the section on
+     * failure instead of showing "no links".
+     */
+    suspend fun exportedInvites(
+        chatId: Long,
+    ): Result<List<com.ayurust.data.model.InviteLink>> =
+        callResult { it.telegramExportedInvites(chatId) }
+
+    /** Creates a link; null [expireSeconds]/[usageLimit] mean no restriction. */
+    suspend fun createInviteLink(
+        chatId: Long,
+        title: String,
+        expireSeconds: Long?,
+        usageLimit: Long?,
+    ): Result<com.ayurust.data.model.InviteLink> = callResult {
+        it.telegramCreateInviteLink(chatId, title.trim(), expireSeconds, usageLimit)
+    }
+
+    /** Revokes one link and returns its new revoked state. */
+    suspend fun revokeInviteLink(
+        chatId: Long,
+        link: String,
+    ): Result<com.ayurust.data.model.InviteLink> = callResult {
+        it.telegramRevokeInviteLink(chatId, link)
+    }
+
+    /** Removes a revoked link from the chat's list. */
+    suspend fun deleteRevokedInvite(chatId: Long, link: String): Result<Unit> = callResult {
+        it.telegramDeleteRevokedInvite(chatId, link)
     }
 
     suspend fun startChat(username: String): Result<com.ayurust.data.model.Chat> = callResult {
@@ -364,6 +574,11 @@ class TelegramRepository(
 
     /** Auto-delete period of a chat in seconds; `0` means off. */
     suspend fun chatTtl(chatId: Long): Result<Long> = callResult { it.telegramChatTtl(chatId) }
+
+    /** Statistics of a channel or megagroup for the latest reporting period. */
+    suspend fun chatStats(chatId: Long): Result<ChatStats> = callResult {
+        it.telegramChatStats(chatId)
+    }
 
     /** Turns the auto-delete timer of a chat on or off. */
     suspend fun setChatTtl(chatId: Long, periodSecs: Long): Result<Unit> = callResult {
@@ -439,21 +654,21 @@ class TelegramRepository(
         it.telegramCreateChannel(title.trim(), about.trim())
     }
 
-    suspend fun stories(): Result<List<com.ayurust.data.model.StoryPeer>> = callResult {
+    override suspend fun stories(): Result<List<com.ayurust.data.model.StoryPeer>> = callResult {
         it.telegramStories()
     }
 
-    suspend fun downloadStoryMedia(peerId: Long, storyId: Long, path: String): Result<Long> =
+    override suspend fun downloadStoryMedia(peerId: Long, storyId: Long, path: String): Result<Long> =
         callResult {
             it.telegramDownloadStoryMedia(peerId, storyId, path)
         }
 
     /** Returns false when Ghost Mode suppressed the read receipt. */
-    suspend fun readStories(peerId: Long, maxId: Long): Result<Boolean> = callResult {
+    override suspend fun readStories(peerId: Long, maxId: Long): Result<Boolean> = callResult {
         it.telegramReadStories(peerId, maxId)
     }
 
-    suspend fun storyViewers(peerId: Long, storyId: Long): Result<List<com.ayurust.data.model.StoryViewer>> =
+    override suspend fun storyViewers(peerId: Long, storyId: Long): Result<List<com.ayurust.data.model.StoryViewer>> =
         callResult {
             it.telegramStoryViewers(peerId, storyId)
         }
@@ -470,13 +685,63 @@ class TelegramRepository(
         it.telegramSendSticker(chatId, stickerId)
     }
 
-    suspend fun reactToStory(peerId: Long, storyId: Long, emoticon: String?): Result<Unit> =
+    /** Installed sticker sets in display order. */
+    suspend fun stickerSets(): Result<List<com.ayurust.data.model.StickerSet>> = callResult {
+        it.stickerSets()
+    }
+
+    suspend fun uninstallStickerSet(
+        id: ULong,
+        accessHash: Long,
+    ): Result<Boolean> = callResult {
+        it.uninstallStickerSet(id, accessHash)
+    }
+
+    /** Persists the full display order; [ids] must contain every installed set. */
+    suspend fun reorderStickerSets(ids: List<ULong>): Result<Boolean> = callResult {
+        it.reorderStickerSets(ids)
+    }
+
+    /** Loads one set for the preview grid; metadata only, no bytes. */
+    suspend fun stickerSetPreview(
+        id: ULong,
+        accessHash: Long,
+    ): Result<com.ayurust.data.model.StickerPreview> = callResult {
+        it.stickerSetPreview(id, accessHash)
+    }
+
+    /** Previews a set by its `t.me/addstickers/<name>` short name. */
+    suspend fun stickerSetPreviewByName(
+        shortName: String,
+    ): Result<com.ayurust.data.model.StickerPreview> = callResult {
+        it.stickerSetPreviewByName(shortName)
+    }
+
+    /** Installs one set. Repeating the call is harmless. */
+    suspend fun installStickerSet(
+        id: ULong,
+        accessHash: Long,
+        archived: Boolean = false,
+    ): Result<Boolean> = callResult {
+        it.installStickerSet(id, accessHash, archived)
+    }
+
+    override suspend fun reactToStory(peerId: Long, storyId: Long, emoticon: String?): Result<Unit> =
         callResult {
             it.telegramReactStory(peerId, storyId, emoticon)
         }
 
+    /** Sends a text reply to a story in the author's chat. */
+    override suspend fun replyToStory(
+        peerId: Long,
+        storyId: Long,
+        text: String,
+    ): Result<Boolean> = callResult {
+        it.telegramReplyToStory(peerId, storyId, text)
+    }
+
     /** Publishes a photo or video story on the signed-in account. */
-    suspend fun sendStory(
+    override suspend fun sendStory(
         path: String,
         isVideo: Boolean,
         caption: String,
@@ -485,6 +750,16 @@ class TelegramRepository(
         height: Int,
     ): Result<Unit> = callResult {
         it.telegramSendStory(path, isVideo, caption, durationSecs, width, height)
+    }
+
+    /** Publishes a story with a caption and privacy; returns its server id. */
+    override suspend fun postStory(
+        kind: String,
+        path: String,
+        caption: String,
+        privacy: String,
+    ): Result<Long> = callResult {
+        it.telegramPostStory(kind, path, caption, privacy)
     }
 
     suspend fun forwardMessages(
@@ -563,6 +838,16 @@ class TelegramRepository(
         longitude: Double,
     ): Result<Message> = callResult {
         it.telegramSendLocation(chatId, latitude, longitude)
+    }
+
+    /** Shares a phone contact card in [chatId]. */
+    suspend fun sendContact(
+        chatId: Long,
+        phone: String,
+        firstName: String,
+        lastName: String,
+    ): Result<Message> = callResult {
+        it.telegramSendContact(chatId, phone, firstName, lastName)
     }
 
     private suspend fun call(

@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -22,10 +23,12 @@ class AvatarStore(
     private val directory: File,
     private val scope: CoroutineScope,
     private val fetch: suspend (chatId: Long, path: String) -> Boolean?,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val mutex = Mutex()
     private val inFlight = mutableSetOf<Long>()
-    private val failed = mutableSetOf<Long>()
+    private val failedUntil = mutableMapOf<Long, Long>()
+    private val permits = kotlinx.coroutines.sync.Semaphore(AvatarRetryPolicy.MAX_CONCURRENT)
 
     fun pathFor(chatId: Long): File = File(directory, "$chatId.jpg")
 
@@ -42,7 +45,7 @@ class AvatarStore(
         }
         scope.launch {
             val shouldFetch = mutex.withLock {
-                if (chatId in inFlight || chatId in failed) {
+                if (!AvatarRetryPolicy.shouldAttempt(chatId in inFlight, failedUntil[chatId], now())) {
                     false
                 } else {
                     inFlight += chatId
@@ -55,8 +58,10 @@ class AvatarStore(
                 val target = pathFor(chatId)
                 var attempt = 0
                 while (attempt < 3) {
-                    val downloaded = withContext(Dispatchers.IO) {
-                        fetch(chatId, target.absolutePath)
+                    val downloaded = permits.withPermit {
+                        withContext(Dispatchers.IO) {
+                            fetch(chatId, target.absolutePath)
+                        }
                     }
                     when (downloaded) {
                         true -> {
@@ -68,7 +73,9 @@ class AvatarStore(
                         false -> {
                             // The peer exists but has no profile photo.
                             target.delete()
-                            mutex.withLock { failed += chatId }
+                            mutex.withLock {
+                                failedUntil[chatId] = AvatarRetryPolicy.nextAttemptAt(now())
+                            }
                             return@launch
                         }
                         null -> {
@@ -77,12 +84,16 @@ class AvatarStore(
                         }
                     }
                 }
-                mutex.withLock { failed += chatId }
+                mutex.withLock {
+                    failedUntil[chatId] = AvatarRetryPolicy.nextAttemptAt(now())
+                }
                 Log.w("AyuAvatars", "avatar $chatId unavailable after retries")
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                mutex.withLock { failed += chatId }
+                mutex.withLock {
+                    failedUntil[chatId] = AvatarRetryPolicy.nextAttemptAt(now())
+                }
                 Log.w("AyuAvatars", "avatar $chatId failed: ${error.message}")
             } finally {
                 mutex.withLock { inFlight -= chatId }

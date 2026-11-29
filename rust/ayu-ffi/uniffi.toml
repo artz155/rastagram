@@ -1,0 +1,6 @@
+# The Kotlin bindings in `android/core/data` are compiled into an Android app
+# with minSdk 26. `android = true` makes UniFFI emit the API-gated
+# (Build.VERSION.SDK_INT >= 34) SystemCleaner variant instead of the reflective
+# `java.lang.ref.Cleaner` one, which needs API 33 and trips lint's NewApi check.
+[bindings.kotlin]
+android = true

@@ -10,8 +10,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontFamily
+import com.ayurust.app.account.AccountSlots
+import com.ayurust.app.fonts.loadFontFamily
+import com.ayurust.app.update.UpdateScheduler
 import com.ayurust.ui.theme.AyuTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
 
@@ -22,6 +29,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        DisplayRefresh.requestHighest(this)
+        UpdateScheduler.schedule(this)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -29,14 +38,39 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         consumeNotificationIntent(intent)
-        val container = (application as AyuApplication).container
+        val container = (application as AyuApplication).containerFor(
+            AccountSlots(this).activeSlot,
+        )
         setContent {
             val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
             val darkTheme = container.appearance.isDark(systemDark)
+            val fontPath = if (container.appearance.useSystemFonts) {
+                null
+            } else {
+                container.appearance.customFontPath
+            }
+            // Reading the file happens off the main thread and only when the
+            // path or the stored copy changes; a broken font quietly falls back
+            // to the system one. The producer assigns `value`; the checker
+            // misfires under K2 UAST resolution (b/349411310).
+            @Suppress("ProduceStateDoesNotAssignValue")
+            val fontFamily by produceState<FontFamily?>(
+                initialValue = null,
+                key1 = fontPath,
+                key2 = container.appearance.customFontVersion,
+            ) {
+                value = fontPath?.let { path ->
+                    withContext(Dispatchers.IO) { loadFontFamily(path) }
+                }
+            }
             AyuTheme(
                 darkTheme = darkTheme,
                 textScale = container.appearance.textScale,
                 accent = container.appearance.accent,
+                importedTheme = container.appearance.importedTheme?.let { imported ->
+                    com.ayurust.ui.theme.telegramThemePalette(imported.theme)
+                },
+                fontFamily = fontFamily,
             ) {
                 com.ayurust.app.ui.ProvideUiStrings(
                     language = container.language.language.collectAsState().value,
@@ -104,7 +138,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val chatId = intent?.getLongExtra(UpdateService.EXTRA_CHAT_ID, 0L) ?: 0L
         if (chatId == 0L) return
         openChatId = chatId
-        openChatTitle = intent?.getStringExtra(UpdateService.EXTRA_CHAT_TITLE).orEmpty()
+        // Never trust a title supplied by an external intent; the real title is
+        // resolved from the local chat repository in AyuApp.
+        openChatTitle = ""
         openNonce += 1
         intent?.removeExtra(UpdateService.EXTRA_CHAT_ID)
         intent?.removeExtra(UpdateService.EXTRA_CHAT_TITLE)

@@ -150,11 +150,20 @@ impl FileSession {
         if let Some(key) = &self.key {
             bytes = encrypt(&bytes, key)?;
         }
-        let temporary = self.path.with_extension("tmp");
+        let temporary = self.path.with_file_name(format!(
+            ".{}.{}.tmp",
+            self.path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("session"),
+            std::process::id(),
+        ));
         fs::write(&temporary, bytes)?;
-        // Windows cannot atomically replace an existing file with rename, so
-        // remove first; a crash between the two leaves the .tmp file and the
-        // previous session missing, which correctly forces a re-login.
+        // Unix/Android rename atomically replaces the destination. On Windows
+        // rename does not replace an existing file, so keep the old fallback
+        // only there; the unique temporary name above prevents two writers
+        // from truncating each other's file.
+        #[cfg(windows)]
         if self.path.exists() {
             fs::remove_file(&self.path)?;
         }
@@ -299,6 +308,17 @@ mod tests {
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ))
+    }
+
+    #[test]
+    fn missing_session_opens_empty_and_creates_no_file() {
+        let path = temp_path();
+        assert!(!path.exists());
+        let session = FileSession::open(&path, Some([9u8; 32])).unwrap();
+        assert!(session.home_dc_id().is_ok());
+        // Opening the login gate must not fabricate an authorized session or
+        // even a file: the first write happens only after a real login.
+        assert!(!path.exists());
     }
 
     #[test]

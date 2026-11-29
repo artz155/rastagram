@@ -7,6 +7,18 @@
 
 use crate::RemoteDialog;
 
+/// Longest folder title Telegram accepts, in characters.
+pub const MAX_FOLDER_TITLE: usize = 32;
+/// Longest emoticon Telegram accepts, in characters (emoji are code points).
+pub const MAX_FOLDER_EMOTICON: usize = 8;
+/// Telegram caps both the include and the exclude list at 100 peers.
+pub const MAX_FOLDER_PEERS: usize = 100;
+/// Folder `0` is "All chats" and folder `1` is the archive; the first real
+/// dialog filter starts at 2.
+pub const FIRST_FOLDER_ID: i64 = 2;
+/// Dialog filter ids are one byte wide on the wire.
+pub const LAST_FOLDER_ID: i64 = 255;
+
 /// One folder as defined by the account owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteFolder {
@@ -74,6 +86,85 @@ pub fn folder_ids_for(folders: &[RemoteFolder], dialog: &RemoteDialog) -> Vec<i6
         .filter(|folder| folder.matches(dialog))
         .map(|folder| folder.id)
         .collect()
+}
+
+/// User input for creating or updating a folder.
+///
+/// `id == 0` means "create": the session allocates the next free id. Any id in
+/// `2..=255` updates that folder in place. `1` (the archive) and out-of-range
+/// values are rejected by [`FolderDraft::validate`]; folder `0` is never an
+/// existing folder, it is only this create sentinel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderDraft {
+    pub id: i64,
+    pub title: String,
+    pub emoticon: Option<String>,
+    /// Dialog ids (Bot API style, like everywhere else in the crate).
+    pub include_peers: Vec<i64>,
+    /// Dialog ids that always stay out, even when a type switch matches.
+    pub exclude_peers: Vec<i64>,
+}
+
+/// Why a [`FolderDraft`] cannot be sent to Telegram.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FolderError {
+    #[error("folder title must be 1..={MAX_FOLDER_TITLE} characters")]
+    TitleLength,
+    #[error("folder emoticon must be at most {MAX_FOLDER_EMOTICON} characters")]
+    EmoticonLength,
+    #[error("folder cannot include more than {MAX_FOLDER_PEERS} chats")]
+    TooManyIncludePeers,
+    #[error("folder cannot exclude more than {MAX_FOLDER_PEERS} chats")]
+    TooManyExcludePeers,
+    #[error("folder {0} is reserved")]
+    ReservedId(i64),
+    #[error("no free folder id left")]
+    NoFreeId,
+}
+
+impl FolderDraft {
+    /// Validates and normalises the draft: trims the title, drops an empty
+    /// emoticon and removes duplicate peer ids while keeping the input order.
+    /// Returns a normalised copy so the caller keeps its input untouched.
+    pub fn validate(&self) -> Result<Self, FolderError> {
+        let mut draft = self.clone();
+        draft.title = draft.title.trim().to_string();
+        let title_len = draft.title.chars().count();
+        if title_len == 0 || title_len > MAX_FOLDER_TITLE {
+            return Err(FolderError::TitleLength);
+        }
+        draft.emoticon = draft
+            .emoticon
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        if let Some(emoticon) = &draft.emoticon {
+            if emoticon.chars().count() > MAX_FOLDER_EMOTICON {
+                return Err(FolderError::EmoticonLength);
+            }
+        }
+        dedupe_peers(&mut draft.include_peers);
+        dedupe_peers(&mut draft.exclude_peers);
+        if draft.include_peers.len() > MAX_FOLDER_PEERS {
+            return Err(FolderError::TooManyIncludePeers);
+        }
+        if draft.exclude_peers.len() > MAX_FOLDER_PEERS {
+            return Err(FolderError::TooManyExcludePeers);
+        }
+        if draft.id != 0 && !(FIRST_FOLDER_ID..=LAST_FOLDER_ID).contains(&draft.id) {
+            return Err(FolderError::ReservedId(draft.id));
+        }
+        Ok(draft)
+    }
+}
+
+fn dedupe_peers(peers: &mut Vec<i64>) {
+    let mut seen = std::collections::BTreeSet::new();
+    peers.retain(|peer| seen.insert(*peer));
+}
+
+/// Smallest id a new folder may use, or `None` when all 2..=255 are taken.
+pub fn next_folder_id(existing: &[i64]) -> Option<i64> {
+    (FIRST_FOLDER_ID..=LAST_FOLDER_ID).find(|id| !existing.contains(id))
 }
 
 #[cfg(test)]
@@ -199,5 +290,94 @@ mod tests {
         let folders = vec![a, b, c];
         assert_eq!(folder_ids_for(&folders, &dialog(70)), vec![5, 6]);
         assert_eq!(folder_ids_for(&folders, &dialog(71)), vec![5]);
+    }
+
+    fn draft() -> FolderDraft {
+        FolderDraft {
+            id: 0,
+            title: "Work".into(),
+            emoticon: None,
+            include_peers: Vec::new(),
+            exclude_peers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_valid_draft_is_trimmed_and_deduplicated() {
+        let mut value = draft();
+        value.title = "  Work  ".into();
+        value.emoticon = Some("   ".into());
+        value.include_peers = vec![10, 10, 20, 10];
+        value.exclude_peers = vec![-100_123, -100_123];
+        let validated = value.validate().unwrap();
+        assert_eq!(validated.title, "Work");
+        assert_eq!(validated.emoticon, None);
+        assert_eq!(validated.include_peers, vec![10, 20]);
+        assert_eq!(validated.exclude_peers, vec![-100_123]);
+    }
+
+    #[test]
+    fn title_and_emoticon_limits_are_measured_in_characters() {
+        let mut value = draft();
+        value.title = "я".repeat(MAX_FOLDER_TITLE);
+        assert!(value.validate().is_ok());
+
+        value.title = "я".repeat(MAX_FOLDER_TITLE + 1);
+        assert_eq!(value.validate(), Err(FolderError::TitleLength));
+
+        let mut value = draft();
+        value.title = "   ".into();
+        assert_eq!(value.validate(), Err(FolderError::TitleLength));
+
+        let mut value = draft();
+        value.emoticon = Some("💼💼💼💼💼💼💼💼".into());
+        assert!(value.validate().is_ok());
+        value.emoticon = Some("💼💼💼💼💼💼💼💼💼".into());
+        assert_eq!(value.validate(), Err(FolderError::EmoticonLength));
+    }
+
+    #[test]
+    fn peer_lists_are_capped_at_one_hundred() {
+        let mut value = draft();
+        value.include_peers = (1..=MAX_FOLDER_PEERS as i64).collect();
+        assert!(value.validate().is_ok());
+
+        // Duplicates are normalised before the cap, exactly like the editor.
+        value.include_peers = (1..=MAX_FOLDER_PEERS as i64).chain([1]).collect();
+        assert!(value.validate().is_ok());
+
+        let mut value = draft();
+        value.include_peers = (1..=MAX_FOLDER_PEERS as i64 + 1).collect();
+        assert_eq!(value.validate(), Err(FolderError::TooManyIncludePeers));
+
+        let mut value = draft();
+        value.exclude_peers = (1..=MAX_FOLDER_PEERS as i64 + 1).collect();
+        assert_eq!(value.validate(), Err(FolderError::TooManyExcludePeers));
+    }
+
+    #[test]
+    fn all_chats_and_the_archive_cannot_be_saved() {
+        for id in [1, -1, LAST_FOLDER_ID + 1, 1000] {
+            let mut value = draft();
+            value.id = id;
+            assert_eq!(value.validate(), Err(FolderError::ReservedId(id)));
+        }
+        let mut value = draft();
+        value.id = FIRST_FOLDER_ID;
+        assert!(value.validate().is_ok());
+        let mut value = draft();
+        value.id = LAST_FOLDER_ID;
+        assert!(value.validate().is_ok());
+        // 0 is the "create" sentinel, not a folder id.
+        assert!(draft().validate().is_ok());
+    }
+
+    #[test]
+    fn new_folders_take_the_lowest_free_id_above_the_reserved_ones() {
+        assert_eq!(next_folder_id(&[]), Some(2));
+        assert_eq!(next_folder_id(&[2, 4]), Some(3));
+        assert_eq!(next_folder_id(&[0, 1]), Some(2));
+        let full: Vec<i64> = (FIRST_FOLDER_ID..=LAST_FOLDER_ID).collect();
+        assert_eq!(next_folder_id(&full), None);
     }
 }

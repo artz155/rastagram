@@ -1,20 +1,23 @@
 package com.ayurust.data.bridge
 
 import com.ayurust.data.model.Chat
+import com.ayurust.data.model.ChatStats
 import com.ayurust.data.model.CoreLifecycleState
 import com.ayurust.data.model.CoreStats
+import com.ayurust.data.model.CustomEmojiFile
 import com.ayurust.data.model.GhostAction
 import com.ayurust.data.model.GhostAuditEntry
 import com.ayurust.data.model.GhostDecision
 import com.ayurust.data.model.GhostSettings
 import com.ayurust.data.model.GhostSettingsPatch
+import com.ayurust.data.model.GroupPermissions
 import com.ayurust.data.model.LifecycleEffect
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
 import com.ayurust.data.model.MessageSearchHit
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
-import com.ayurust.data.model.QrLoginState
+import com.ayurust.data.model.QrLoginCode
 import com.ayurust.data.model.TelegramAuthState
 
 /**
@@ -36,6 +39,25 @@ interface AyuBridge {
         limit: Int = 50,
     ): List<Chat>
     suspend fun folders(): List<com.ayurust.data.model.Folder>
+    /**
+     * Folder rules straight from the server (title, emoticon, include/exclude
+     * peers). Bridges without Telegram data throw so the editor can show an
+     * error instead of an empty account.
+     */
+    suspend fun telegramDialogFolders(): List<com.ayurust.data.model.DialogFolder> =
+        throw UnsupportedOperationException("dialog folders are not available")
+    /** Creates a folder when [id] is 0, updates it otherwise; returns the id. */
+    suspend fun telegramSaveFolder(
+        id: Long,
+        title: String,
+        emoticon: String?,
+        includeIds: List<Long>,
+        excludeIds: List<Long>,
+    ): Long = throw UnsupportedOperationException("dialog folders are not available")
+    /** Deletes a dialog folder. Folder 0 and the archive are rejected. */
+    suspend fun telegramDeleteFolder(id: Long) {
+        throw UnsupportedOperationException("dialog folders are not available")
+    }
     suspend fun chat(id: Long): Chat?
     suspend fun upsertChat(chat: Chat, updatedAt: Long)
     suspend fun setUnread(chatId: Long, unread: Int): Boolean
@@ -65,6 +87,11 @@ interface AyuBridge {
     suspend fun clearGhostAudit()
     suspend fun antiRecallEnabled(): Boolean
     suspend fun setAntiRecall(enabled: Boolean, nowUnixMs: Long): Boolean
+    /** Retention window for recalled messages in days; 0 means unlimited. */
+    suspend fun antiRecallRetentionDays(): Int = 0
+    suspend fun setAntiRecallRetention(days: Int, nowUnixMs: Long): Int = days
+    /** Deletes recalled rows older than the window; returns the removed count. */
+    suspend fun pruneAntiRecall(nowUnixMs: Long): Int = 0
 
     suspend fun lifecycleState(): CoreLifecycleState
     suspend fun onVisible(nowMs: Long): List<LifecycleEffect>
@@ -85,13 +112,44 @@ interface AyuBridge {
     suspend fun telegramRequestCode(phone: String): TelegramAuthState
     suspend fun telegramSubmitCode(code: String): TelegramAuthState
     suspend fun telegramSubmitPassword(password: String): TelegramAuthState
-    suspend fun telegramQrLogin(exceptIds: List<Long>): QrLoginState
+    /** Exports a `tg://login?token=...` code for the QR login. */
+    suspend fun telegramQrStart(): QrLoginCode =
+        throw UnsupportedOperationException("QR login is not available")
+
+    /**
+     * One poll of the QR login: `"waiting"`, `"success"`, `"migrate:<dc>"`,
+     * `"password"` or `"expired"`.
+     */
+    suspend fun telegramQrPoll(token: ByteArray): String =
+        throw UnsupportedOperationException("QR login is not available")
+
+    /** Accepts a code on the signed-in device (`auth.acceptLoginToken`). */
+    suspend fun telegramQrAccept(token: ByteArray): Boolean =
+        throw UnsupportedOperationException("QR login is not available")
     suspend fun telegramLogout(): TelegramAuthState
     suspend fun telegramSyncDialogs(limit: Int = 200): Int
     suspend fun telegramSyncWarnings(): List<String>
     suspend fun telegramPollUpdates(): Int
     suspend fun telegramMarkRead(chatId: Long): Boolean
+    /** Moves a chat into the archive (folder 1) or back on the server. */
+    suspend fun telegramSetArchived(chatId: Long, archived: Boolean): Boolean = false
+    /**
+     * Sets Telegram's server-side "mark as unread" flag (and clears it with
+     * [unread] = `false`). Saved messages have no dialog peer and are rejected
+     * by the server, so callers check the chat kind first.
+     */
+    suspend fun telegramSetDialogUnread(peerId: Long, unread: Boolean): Boolean = false
+    /** Marks the chat read up to a message, ignoring Ghost read suppression. */
+    suspend fun telegramReadUntil(chatId: Long, messageId: Long): Boolean = false
     suspend fun telegramSendTyping(chatId: Long): Boolean
+    /**
+     * Saves (or, with an empty [text], removes) the chat's cloud draft through
+     * `messages.saveDraft`. The core mirrors a successful save into the local
+     * draft setting; the result is the server verdict.
+     */
+    suspend fun telegramSaveDraft(chatId: Long, text: String): Boolean = false
+    /** Cloud drafts (`messages.getAllDrafts`) as chat id to composer text. */
+    suspend fun telegramDrafts(): List<uniffi.ayu_ffi.FfiDraft> = emptyList()
     suspend fun telegramSetOnline(online: Boolean): Boolean
     suspend fun telegramFetchHistory(chatId: Long, beforeId: Long? = null, limit: Int = 50): List<Message>
     suspend fun telegramSendText(
@@ -100,6 +158,18 @@ interface AyuBridge {
         replyTo: Long? = null,
         silent: Boolean = false,
     ): Message
+
+    /**
+     * Sends Markdown text after the core converts the markers into Telegram
+     * entities. Bridges that do not implement formatting fall back to plain
+     * text so older fakes and builds keep working.
+     */
+    suspend fun telegramSendTextFormatted(
+        chatId: Long,
+        text: String,
+        replyTo: Long? = null,
+        silent: Boolean = false,
+    ): Message = telegramSendText(chatId, text, replyTo, silent)
     suspend fun telegramDeleteMessage(chatId: Long, messageId: Long)
     suspend fun telegramDownloadMedia(chatId: Long, messageId: Long, path: String): Long
     suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean
@@ -120,6 +190,21 @@ interface AyuBridge {
     suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile
     suspend fun telegramUserProfile(chatId: Long): com.ayurust.data.model.UserProfile
     suspend fun telegramUpdateProfile(firstName: String, lastName: String, about: String)
+    /**
+     * Uploads a JPEG/PNG/WebP file as the account's profile photo. Bridges
+     * without Telegram data keep the default failure.
+     */
+    suspend fun telegramSetOwnPhoto(path: String): Boolean =
+        throw UnsupportedOperationException("profile photo upload is not available")
+    /** Uploads a JPEG/PNG/WebP file as a group's or channel's photo (admin only). */
+    suspend fun telegramSetChatPhoto(chatId: Long, path: String): Boolean =
+        throw UnsupportedOperationException("chat photo upload is not available")
+    /**
+     * Changes the public username; `null` or a blank value clears it. Returns
+     * the username that is now set (`null` when cleared).
+     */
+    suspend fun telegramUpdateUsername(username: String?): String? =
+        throw UnsupportedOperationException("username change is not available")
     suspend fun telegramSearchMessages(chatId: Long, query: String, limit: Int = 50): List<Message>
     suspend fun telegramSearchMedia(
         chatId: Long,
@@ -131,10 +216,22 @@ interface AyuBridge {
     suspend fun telegramPinnedMessage(chatId: Long): Message?
     suspend fun telegramFetchMessage(chatId: Long, messageId: Long): Message
     suspend fun telegramClearHistory(chatId: Long)
+    /** Deletes every message up to and including [maxId] on the server and locally. */
+    suspend fun telegramDeleteHistory(chatId: Long, maxId: Long) {
+        throw UnsupportedOperationException("history deletion is not available")
+    }
     suspend fun telegramReportSpam(chatId: Long)
     suspend fun telegramSendTextWhenOnline(chatId: Long, text: String, replyTo: Long? = null): Message
     suspend fun telegramAddContact(chatId: Long, firstName: String, lastName: String, phone: String)
-    suspend fun telegramDeleteContact(chatId: Long)
+    /** Imports a phone number; `imported` is false when Telegram has no such user. */
+    suspend fun telegramImportContact(
+        phone: String,
+        firstName: String,
+        lastName: String,
+    ): com.ayurust.data.model.Contact
+    suspend fun telegramDeleteContact(userId: Long, accessHash: Long): Boolean
+    /** Contacts matching a name or username; an empty query returns the whole saved list. */
+    suspend fun telegramSearchContacts(query: String): List<com.ayurust.data.model.Contact>
     suspend fun telegramPinMessage(chatId: Long, messageId: Long, pinned: Boolean): Message?
     suspend fun telegramTranslateMessage(chatId: Long, messageId: Long, toLang: String): String
     suspend fun telegramTranscribeAudio(chatId: Long, messageId: Long): String
@@ -143,6 +240,13 @@ interface AyuBridge {
     suspend fun telegramBotCallback(chatId: Long, messageId: Long, data: ByteArray): com.ayurust.data.model.CallbackAnswer
     suspend fun telegramSetBlocked(chatId: Long, blocked: Boolean)
     suspend fun telegramChatTtl(chatId: Long): Long
+    /**
+     * Channel or megagroup statistics for the last reporting period. Bridges
+     * without statistics keep the default failure so the UI can hide the entry
+     * instead of inventing values.
+     */
+    suspend fun telegramChatStats(chatId: Long): ChatStats =
+        throw UnsupportedOperationException("chat statistics are not available")
     suspend fun telegramSetChatTtl(chatId: Long, periodSecs: Long)
     suspend fun telegramSessions(): List<com.ayurust.data.model.Session>
     suspend fun telegramTerminateSession(hash: Long)
@@ -157,6 +261,15 @@ interface AyuBridge {
     suspend fun telegramContacts(): List<com.ayurust.data.model.Contact>
     /** Recent members of a group, megagroup or channel. */
     suspend fun telegramParticipants(chatId: Long, limit: Int = 200): List<com.ayurust.data.model.Participant>
+    /** Whether the account may post a new message to the chat. */
+    suspend fun telegramCanPost(chatId: Long): Boolean = true
+    /**
+     * Default member rights of a group plus the account's own admin flag.
+     * Bridges without Telegram data leave the default failure so callers hide
+     * the section instead of inventing values.
+     */
+    suspend fun telegramGroupPermissions(chatId: Long): GroupPermissions =
+        throw UnsupportedOperationException("group permissions are not available")
     /** Invites a public username and returns the new member. */
     suspend fun telegramInviteToGroup(chatId: Long, username: String): com.ayurust.data.model.Participant
     /** Leaves a group or channel and drops its local chat row. */
@@ -165,7 +278,56 @@ interface AyuBridge {
     suspend fun telegramSetAdmin(chatId: Long, userId: Long, admin: Boolean)
     suspend fun telegramExportInviteLink(chatId: Long): String
     suspend fun telegramEditChatTitle(chatId: Long, title: String)
+    /**
+     * Renames a group or channel and, when [about] is not blank, replaces its
+     * description. Returns true on success; a permission failure surfaces as an
+     * exception so the dialog can keep the input and show the error. Bridges
+     * without Telegram data keep the default failure.
+     */
+    suspend fun telegramUpdateChatInfo(chatId: Long, title: String, about: String): Boolean =
+        throw UnsupportedOperationException("chat info editing is not available")
     suspend fun telegramSetSlowMode(chatId: Long, seconds: Long)
+    /**
+     * Pending join requests of a channel or megagroup. Only administrators get
+     * a list: bridges without Telegram data throw, and a server-side permission
+     * failure surfaces as an exception so the UI hides the section instead of
+     * inventing "no requests".
+     */
+    suspend fun telegramJoinRequests(chatId: Long): List<com.ayurust.data.model.JoinRequest> =
+        throw UnsupportedOperationException("join requests are not available")
+    /** Approves or declines one pending join request; false when it is gone. */
+    suspend fun telegramResolveJoinRequest(
+        chatId: Long,
+        userId: Long,
+        approve: Boolean,
+    ): Boolean = throw UnsupportedOperationException("join requests are not available")
+    /** Last 50 administrator actions, newest first; fails for non-admins. */
+    suspend fun telegramAdminLog(chatId: Long): List<com.ayurust.data.model.AdminLogEntry> =
+        throw UnsupportedOperationException("the admin log is not available")
+    /**
+     * All invite links of a group or channel: active rows first, revoked rows
+     * after them. Fails for accounts that cannot manage invites, so the UI hides
+     * the section instead of claiming the chat has no links.
+     */
+    suspend fun telegramExportedInvites(chatId: Long): List<com.ayurust.data.model.InviteLink> =
+        throw UnsupportedOperationException("invite links are not available")
+    /** Creates an invite link with an optional name, lifetime and usage cap. */
+    suspend fun telegramCreateInviteLink(
+        chatId: Long,
+        title: String,
+        expireSeconds: Long?,
+        usageLimit: Long?,
+    ): com.ayurust.data.model.InviteLink =
+        throw UnsupportedOperationException("invite links are not available")
+    /** Revokes one link and returns it in its revoked state. */
+    suspend fun telegramRevokeInviteLink(
+        chatId: Long,
+        link: String,
+    ): com.ayurust.data.model.InviteLink =
+        throw UnsupportedOperationException("invite links are not available")
+    /** Removes a revoked link from the chat's list. */
+    suspend fun telegramDeleteRevokedInvite(chatId: Long, link: String): Unit =
+        throw UnsupportedOperationException("invite links are not available")
     suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer>
     suspend fun telegramDownloadStoryMedia(peerId: Long, storyId: Long, path: String): Long
     suspend fun telegramReadStories(peerId: Long, maxId: Long): Boolean
@@ -175,9 +337,36 @@ interface AyuBridge {
         limit: Int = 100,
     ): List<com.ayurust.data.model.StoryViewer>
     suspend fun telegramReactStory(peerId: Long, storyId: Long, emoticon: String?)
+    /** Replies to a story with a text message; false when the core refused it. */
+    suspend fun telegramReplyToStory(peerId: Long, storyId: Long, text: String): Boolean =
+        throw UnsupportedOperationException("story replies are not available")
     suspend fun telegramRecentStickers(): List<com.ayurust.data.model.Sticker>
     suspend fun telegramDownloadStickerThumb(stickerId: Long, path: String): Long
     suspend fun telegramSendSticker(chatId: Long, stickerId: Long): Message
+
+    /** Installed regular sticker sets in display order. */
+    suspend fun stickerSets(): List<com.ayurust.data.model.StickerSet> =
+        throw UnsupportedOperationException("sticker sets are not available")
+
+    /** Uninstalls one set. Repeating the call is harmless. */
+    suspend fun uninstallStickerSet(id: ULong, accessHash: Long): Boolean =
+        throw UnsupportedOperationException("sticker sets are not available")
+
+    /** Stores the display order of the installed sets; [ids] is the full list. */
+    suspend fun reorderStickerSets(ids: List<ULong>): Boolean =
+        throw UnsupportedOperationException("sticker sets are not available")
+
+    /** Loads one set for the preview grid; metadata only, no bytes. */
+    suspend fun stickerSetPreview(id: ULong, accessHash: Long): com.ayurust.data.model.StickerPreview =
+        throw UnsupportedOperationException("sticker set preview is not available")
+
+    /** Previews a set by its `t.me/addstickers/<name>` short name. */
+    suspend fun stickerSetPreviewByName(shortName: String): com.ayurust.data.model.StickerPreview =
+        throw UnsupportedOperationException("sticker set link preview is not available")
+
+    /** Installs one set, optionally into the archived list. */
+    suspend fun installStickerSet(id: ULong, accessHash: Long, archived: Boolean = false): Boolean =
+        throw UnsupportedOperationException("sticker sets are not available")
     suspend fun telegramSendStory(
         path: String,
         isVideo: Boolean,
@@ -186,6 +375,14 @@ interface AyuBridge {
         width: Int,
         height: Int,
     )
+
+    /** Publishes a photo or video story and returns its server id. */
+    suspend fun telegramPostStory(
+        kind: String,
+        path: String,
+        caption: String,
+        privacy: String,
+    ): Long = throw UnsupportedOperationException("stories are not available")
     suspend fun telegramSendReaction(
         chatId: Long,
         messageId: Long,
@@ -242,6 +439,14 @@ interface AyuBridge {
     suspend fun telegramVotePoll(chatId: Long, messageId: Long, optionIndex: Int): Message
     suspend fun telegramSendLocation(chatId: Long, latitude: Double, longitude: Double): Message
 
+    /** Shares one phone contact card; bridges without contact support reject it. */
+    suspend fun telegramSendContact(
+        chatId: Long,
+        phone: String,
+        firstName: String,
+        lastName: String,
+    ): Message = throw UnsupportedOperationException("contact sharing is not supported")
+
     suspend fun plugins(): List<PluginInfo>
     suspend fun inspectPlugin(path: String): PluginInspection
     suspend fun installPlugin(path: String, approved: Boolean, grants: List<String>): PluginInfo
@@ -249,12 +454,28 @@ interface AyuBridge {
     suspend fun setPluginGrant(id: String, permission: String, granted: Boolean): PluginInfo
     suspend fun uninstallPlugin(id: String)
     suspend fun pluginRun(id: String, eventJson: String): String
+    suspend fun pluginSafeMode(): Boolean
+    suspend fun pluginSetSafeMode(enabled: Boolean): Boolean
+    suspend fun pluginReportFailure(id: String, error: String): PluginInfo
+    suspend fun pluginReportSuccess(id: String): PluginInfo
     suspend fun pluginPythonScript(id: String): com.ayurust.data.model.PluginScript?
     suspend fun trustedSigners(): List<String>
     suspend fun trustSigner(key: String)
     suspend fun revokeSigner(key: String)
 
-    suspend fun draft(chatId: Long): String?
-    suspend fun setDraft(chatId: Long, text: String)
+    suspend fun draft(chatId: Long): String? = null
+    suspend fun setDraft(chatId: Long, text: String) = Unit
     suspend fun searchMessages(query: String, limit: Int = 50): List<MessageSearchHit>
+
+    /**
+     * Downloads the custom-emoji documents [documentIds] into [directory].
+     *
+     * Files that already exist are reused; failures of individual documents are
+     * skipped. Bridges without custom-emoji support return an empty list so the
+     * bubble keeps the plain emoji character.
+     */
+    suspend fun loadCustomEmoji(
+        documentIds: List<Long>,
+        directory: String,
+    ): List<CustomEmojiFile> = emptyList()
 }

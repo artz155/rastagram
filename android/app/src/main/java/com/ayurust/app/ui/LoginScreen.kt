@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -42,11 +43,16 @@ import androidx.compose.ui.unit.dp
 import com.ayurust.app.ui.components.TelegramField
 import com.ayurust.app.ui.components.TelegramPlaneLogo
 import com.ayurust.app.ui.components.TelegramPrimaryButton
+import com.ayurust.data.model.QrLoginCode
+import com.ayurust.data.model.QrLoginStatus
 import com.ayurust.data.model.TelegramLoginStep
 import com.ayurust.ui.strings.LocalUiStrings
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+
+/** A slot the login screen may send the user back to. */
+data class LoginAccountChoice(val slot: Int, val label: String)
 
 /**
  * Login gate. The developer API credentials are entered once and encrypted by
@@ -65,8 +71,14 @@ fun LoginScreen(
     onResetCredentials: () -> Unit,
     onStartQr: () -> Unit = {},
     onStopQr: () -> Unit = {},
+    /** Non-null on a secondary slot, e.g. "Account 2". */
+    accountLabel: String? = null,
+    /** Other registered slots, offered when this slot is not signed in. */
+    accountChoices: List<LoginAccountChoice> = emptyList(),
+    onSwitchAccount: (Int) -> Unit = {},
 ) {
     val strings = LocalUiStrings.current
+    var switchOpen by remember { mutableStateOf(false) }
     Scaffold(containerColor = MaterialTheme.colorScheme.surface) { padding ->
         BoxWithConstraints(
             modifier = Modifier
@@ -93,6 +105,20 @@ fun LoginScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
+                accountLabel?.let { label ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                if (accountLabel != null && accountChoices.isNotEmpty()) {
+                    TextButton(onClick = { switchOpen = true }) {
+                        Text(strings.switchAccount)
+                    }
+                }
                 Spacer(Modifier.height(24.dp))
 
                 Column(
@@ -142,7 +168,8 @@ fun LoginScreen(
                         else -> {
                             if (state.qr != null || state.qrLoading) {
                                 QrLoginPanel(
-                                    url = state.qr?.url,
+                                    code = state.qr?.code,
+                                    status = state.qr?.status ?: QrLoginStatus.WAITING,
                                     loading = state.qrLoading,
                                     onUsePhone = onStopQr,
                                 )
@@ -201,6 +228,28 @@ fun LoginScreen(
                 }
             }
         }
+    }
+    if (switchOpen) {
+        AlertDialog(
+            onDismissRequest = { switchOpen = false },
+            title = { Text(strings.accounts) },
+            text = {
+                Column {
+                    accountChoices.forEach { choice ->
+                        TextButton(
+                            onClick = {
+                                switchOpen = false
+                                onSwitchAccount(choice.slot)
+                            },
+                        ) { Text(choice.label) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { switchOpen = false }) { Text(strings.cancel) }
+            },
+        )
     }
 }
 
@@ -346,16 +395,21 @@ private fun PasswordForm(busy: Boolean, onSubmit: (String) -> Unit) {
 /**
  * "Link desktop device" panel: the QR image comes from the same token Telegram
  * hands to the terminal tool, so the phone scans it exactly like Telegram Web.
+ * The ViewModel repolls every two seconds and refreshes the code shortly before
+ * it expires; this composable only renders the latest [code] and [status].
  */
 @Composable
 private fun QrLoginPanel(
-    url: String?,
+    code: QrLoginCode?,
+    status: QrLoginStatus,
     loading: Boolean,
     onUsePhone: () -> Unit,
 ) {
     val strings = LocalUiStrings.current
     LoginStepTitle(strings.qrLoginTitle)
+    val url = code?.url?.takeIf { it.isNotBlank() }
     val image = remember(url) { url?.let { qrBitmap(it, QR_SIZE_PX) } }
+    val drawable = image != null && QrLoginPolicy.canDraw(code, status)
     Box(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
@@ -368,7 +422,7 @@ private fun QrLoginPanel(
                 .padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (image != null) {
+            if (drawable && image != null) {
                 Image(
                     bitmap = image,
                     contentDescription = strings.qrLoginTitle,
@@ -379,9 +433,14 @@ private fun QrLoginPanel(
             }
         }
     }
-    LoginStepCaption(
-        if (url == null && !loading) strings.qrLoginExpired else strings.qrLoginHint,
-    )
+    val caption = when {
+        status is QrLoginStatus.MIGRATE -> strings.qrLoginMigrating
+        status == QrLoginStatus.EXPIRED -> strings.qrLoginExpired
+        drawable -> strings.qrLoginHint
+        loading -> strings.qrLoginHint
+        else -> strings.qrLoginExpired
+    }
+    LoginStepCaption(caption)
     TextButton(onClick = onUsePhone, modifier = Modifier.fillMaxWidth()) {
         Text(strings.qrLoginUsePhone)
     }

@@ -14,4 +14,4 @@ mod migrations;
 pub mod store;
 
 pub use error::{StorageError, StorageResult};
-pub use store::{MessageSearchHit, Store, StoreStats};
+pub use store::{EditedRevision, MessageSearchHit, Store, StoreStats};

@@ -109,6 +109,36 @@ is committed so ordinary Android builds do not need Cargo on the build machine.
 UniFFI 0.32's Kotlin backend uses JNA; keep `jna` in `core:data` and the ProGuard
 rules that preserve `uniffi.**` and `com.sun.jna.**`.
 
+Regenerating the bindings changes the required native symbols. The next APK
+must therefore be built with `-Payu.buildRust=true`: an APK that packages the
+previous `src/main/jniLibs`-style library still installs and starts, but every
+bridge call fails with "Rust core is not available" because the old
+`libayu_ffi.so` does not export the new functions.
+
+## Versioning and release naming
+
+The build version lives in `android/version.properties` (`versionCode`,
+`versionName`). Gradle reads it by default; `-Payu.versionCode` and
+`-Payu.versionName` still override it for one-off builds.
+
+For every patch use the release script, not a raw Gradle command:
+
+```powershell
+# 0.1.1 -> 0.1.2, versionCode +1
+.\scripts\build-release.ps1
+
+# explicit steps
+.\scripts\build-release.ps1 -Bump minor
+.\scripts\build-release.ps1 -Bump none -Force
+```
+
+The script builds `:app:assembleRelease`, signs with
+`android/keystore.properties` when present (otherwise the local debug key for
+testing), and copies the result to
+`%USERPROFILE%\Desktop\релизы приложух\AyuRust-<version>-release.apk`.
+It refuses to overwrite an existing file unless `-Force` is passed, so patched
+APKs never share a name.
+
 ## Release signing
 
 Release builds are unsigned unless `android/keystore.properties` exists. Copy
@@ -154,21 +184,45 @@ run is recorded in [PERFORMANCE_PLAN.md](PERFORMANCE_PLAN.md).
 | Gradle test worker `ClassNotFoundException` | Non-ASCII `GRADLE_USER_HOME`. Use a project-local/ASCII `GRADLE_USER_HOME`. |
 | `Your project path contains non-ASCII characters` | `android.overridePathCheck=true` is set; prefer moving the checkout to an ASCII path. |
 | `Unable to strip libayu_ffi.so` | Non-fatal; the unstripped library is packaged. |
-| APK launches but core is unavailable | APK built without `-Payu.buildRust=true`. |
+| APK launches but core is unavailable | APK built without `-Payu.buildRust=true`, or the packaged `libayu_ffi.so` predates the current UniFFI bindings. Rebuild with `-Payu.buildRust=true`. |
 
 ## Per-ABI APKs
 
 Run Gradle with `-Payu.abiSplits=true` to emit `app-arm64-v8a-<variant>.apk` and `app-x86_64-<variant>.apk` alongside the universal APK. Without the flag the single universal APK is built exactly as before, which keeps the emulator scripts and side-loading commands unchanged.
 
+Release evidence (unsigned unless signed manually):
+
+| Artifact | Bytes |
+|---|---|
+| `app-arm64-v8a-release-unsigned.apk` | 53,448,953 |
+| arm64 signed with debug key | 53,499,044 (SHA-256 `1E20A1C7…53FDEE`) |
+| `app-universal-release-unsigned.apk` | 94,311,809 |
+| `app-x86_64-release.apk` | 55,775,436 |
+| `app-universal-debug.apk` | 116,367,814 |
+
+The arm64 split contains only `lib/arm64-v8a/`, and
+`lib/arm64-v8a/libayu_ffi.so` is ELF64 AArch64. Verify before installing:
+
+```powershell
+apksigner verify --verbose --print-certs AyuRust-arm64.apk
+unzip -l app-arm64-v8a-release-unsigned.apk | Select-String "lib/"
+adb install -r app-arm64-v8a-release-unsigned.apk
+```
+
+`apksigner verify` v2/v3 must report `true`. The debug key used for the signed
+sample has SHA-256 prefix `d7788ece…`; the production release key is owner-only
+and `android/keystore.properties` must stay untracked. CI does not sign release
+builds without a key.
+
 ## Self-update
 
 The app can check a static JSON manifest and install a newer APK (Settings -> Updates). The manifest format is:
 
-``json
+```json
 { "versionCode": 2, "versionName": "0.1.1",
   "url": "https://example.com/AyuRust.apk",
   "notes": "What changed" }
-``n
+```
 `versionCode` must be greater than the installed build's versionCode. The APK has to be signed with the same key as the installed app. The URL is bundled with `-Payu.updateUrl=<manifest url>` and can also be changed at runtime in the Updates dialog, so a plain static file host (GitHub raw, S3, nginx) is enough; no API is required. `scripts/update-server.ps1` serves `dist/` on port 8099 for emulator tests (`http://10.0.2.2:8099/update.json`).
 
 ## Publishing to GitHub

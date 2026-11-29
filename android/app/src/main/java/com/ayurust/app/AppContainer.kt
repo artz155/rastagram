@@ -14,17 +14,28 @@ import com.ayurust.data.repository.MessageRepository
 import com.ayurust.data.repository.PluginRepository
 import com.ayurust.data.repository.TelegramRepository
 import com.ayurust.data.startup.StartupCoordinator
+import com.ayurust.app.account.AccountSlots
 import com.ayurust.app.security.SecretStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import java.io.File
 
 /**
  * Manual dependency graph. Deliberately no DI framework: the graph is small,
  * explicit and constructed off the main thread where it matters.
+ *
+ * One container is bound to one Telegram account slot: its bridge opens that
+ * slot's database, [TelegramRepository] writes that slot's session file and
+ * [SecretStore] wraps that slot's session key. Switching accounts releases this
+ * graph and builds a new one (see [com.ayurust.app.AyuApplication.containerFor]).
  */
-class AppContainer(context: Context) {
+class AppContainer(
+    context: Context,
+    /** Account slot this graph is bound to; the active slot by default. */
+    val accountSlot: Int = AccountSlots(context.applicationContext).activeSlot,
+) {
     val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -32,10 +43,11 @@ class AppContainer(context: Context) {
         // CPython (Chaquopy) is only linked to the app module; register the
         // executor so the plugin repository can run `python` plugins.
         com.ayurust.data.repository.PythonRuntimeProvider.runtime =
-            com.ayurust.app.python.ChaquopyPythonRuntime(appContext)
+            com.ayurust.app.python.ChaquopyPythonRuntime(appContext, accountSlot)
     }
 
     val bridgeProvider = AyuBridgeProvider { openBridge() }
+    val accounts = AccountSlots(appContext)
     val chatRepository = ChatRepository(bridgeProvider)
     val messageRepository = MessageRepository(bridgeProvider)
     val ghostRepository = GhostRepository(bridgeProvider)
@@ -44,13 +56,17 @@ class AppContainer(context: Context) {
     val secrets = SecretStore(appContext)
     val appLock = com.ayurust.app.security.AppLock(appContext)
     val appearance = com.ayurust.app.security.Appearance(appContext)
+    val autoDownloadSettings = com.ayurust.app.security.AutoDownloadSettings(appContext)
+    val musicLibrary = com.ayurust.app.music.MusicLibraryStore(appContext)
+    val musicPlayer = com.ayurust.app.music.MusicPlayerController(appContext)
+    val translationSettings = com.ayurust.app.security.TranslationSettings(appContext)
     val language = LanguageStore(appContext)
     val updates = com.ayurust.app.update.UpdateChecker(appContext)
     val notifications = NotificationSettings(appContext)
-    val chatNotifications = ChatNotificationPrefs(appContext)
+    val chatNotifications = com.ayurust.app.notifications.ChatNotificationStore(bridgeProvider)
     val telegramRepository = TelegramRepository(
         provider = bridgeProvider,
-        sessionFile = File(appContext.filesDir, "telegram.session"),
+        sessionFile = accounts.sessionFile(accountSlot),
     )
 
     val startup = StartupCoordinator(bridgeProvider, chatRepository, ghostRepository, scope)
@@ -69,7 +85,7 @@ class AppContainer(context: Context) {
     )
 
     private fun openBridge(): AyuBridge {
-        val databaseFile = appContext.getDatabasePath(DB_NAME)
+        val databaseFile = accounts.databaseFile(accountSlot)
         databaseFile.parentFile?.mkdirs()
         return try {
             NativeAyuBridge.open(databaseFile.absolutePath)
@@ -107,13 +123,25 @@ class AppContainer(context: Context) {
         chatRepository.onMemoryPressure()
     }
 
+    /**
+     * Stops background work when the app switches to another account slot.
+     * The stale bridge/provider is dropped with the scope; the replacement
+     * container gets its own SQLite connection and session.
+     */
+    fun release() {
+        networkMonitor.stop()
+        musicPlayer.release()
+        com.ayurust.data.repository.PythonRuntimeProvider.runtime?.clearHooks()
+        scope.cancel()
+    }
+
     fun shutdown() {
         networkMonitor.stop()
+        musicPlayer.release()
         lifecycleCoordinator.onProcessTerminating()
     }
 
     companion object {
         private const val TAG = "AyuRust"
-        private const val DB_NAME = "ayurust.db"
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -78,6 +79,8 @@ internal fun TelegramSettingsRow(
     enabled: Boolean = true,
     divider: Boolean = true,
     onClick: (() -> Unit)? = null,
+    toggleState: Boolean = false,
+    onToggle: ((Boolean) -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -94,10 +97,16 @@ internal fun TelegramSettingsRow(
         TelegramTileTone.Red -> colors.error
     }
     val titleColor = if (tone == TelegramTileTone.Red) colors.error else colors.onSurface
-    val click = if (onClick != null) {
-        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-    } else {
-        Modifier
+    val click = when {
+        onToggle != null -> Modifier.toggleable(
+            value = toggleState,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = onToggle,
+        )
+        onClick != null ->
+            Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        else -> Modifier
     }
     Column(Modifier.fillMaxWidth().background(colors.surface)) {
         Row(

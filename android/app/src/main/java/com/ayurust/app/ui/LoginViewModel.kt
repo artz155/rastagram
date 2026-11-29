@@ -5,6 +5,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ayurust.app.BuildConfig
 import com.ayurust.app.security.SecretStore
+import com.ayurust.data.model.QrLoginCode
+import com.ayurust.data.model.QrLoginState
+import com.ayurust.data.model.QrLoginStatus
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.repository.TelegramRepository
 import kotlinx.coroutines.Job
@@ -24,13 +27,15 @@ data class LoginUiState(
     val restoring: Boolean = false,
     val floodWaitSeconds: Int = 0,
     /** Non-null while the QR login panel is open. */
-    val qr: com.ayurust.data.model.QrLoginState? = null,
+    val qr: QrLoginState? = null,
     val qrLoading: Boolean = false,
 )
 
 class LoginViewModel(
     private val repository: TelegramRepository,
     private val secrets: SecretStore,
+    /** Account slot whose session file and key this login writes to. */
+    private val slot: Int = 0,
 ) : ViewModel() {
 
     private val bundledApiId = BuildConfig.AYU_API_ID
@@ -94,57 +99,118 @@ class LoginViewModel(
     }
 
     /**
-     * Opens the QR panel and polls Telegram until the phone confirms the login
-     * or the account needs its 2FA password (then the normal password form is
-     * used and polling pauses).
+     * Opens the QR panel: exports a code, draws it, polls every
+     * [QrLoginPolicy.POLL_INTERVAL_MS] and re-exports it five seconds before
+     * `expires`. A confirmed login refreshes the native state, a 2FA account
+     * switches to the password form, and a data-centre migration shows a notice
+     * and starts the code again.
      */
     fun startQrLogin() {
         qrJob?.cancel()
         _state.update {
             it.copy(
-                qr = com.ayurust.data.model.QrLoginState(),
+                qr = QrLoginState(),
                 qrLoading = true,
                 error = null,
             )
         }
-        qrJob = viewModelScope.launch {
-            while (isActive) {
-                val awaitingPassword = _state.value.qr?.auth?.step ==
-                    com.ayurust.data.model.TelegramLoginStep.AWAITING_PASSWORD
-                if (awaitingPassword) {
-                    // The password form drives the rest; polling would only
-                    // repeat SESSION_PASSWORD_NEEDED.
-                    delay(1_000)
-                    continue
+        qrJob = viewModelScope.launch { pollQrLogin() }
+    }
+
+    private suspend fun pollQrLogin() {
+        var code = exportQrCode() ?: return
+        while (viewModelScope.isActive) {
+            val status = pollQrStatus(code) ?: return
+            when {
+                QrLoginPolicy.isTerminal(status) || status == QrLoginStatus.PASSWORD -> {
+                    // The native state already moved on; mirror it so the screen
+                    // switches to the signed-in or password step.
+                    repository.refreshState().onFailure(::reportQrFailure)
+                    return
                 }
-                val result = repository.qrLogin(emptyList())
-                result.onSuccess { qr ->
-                    _state.update {
-                        it.copy(qr = qr, qrLoading = false, error = null)
+
+                QrLoginPolicy.needsRestart(status) -> {
+                    // A DC migration owns the token until the import finishes;
+                    // give it a moment, then start the code again. An expired
+                    // code is replaced immediately.
+                    if (status is QrLoginStatus.MIGRATE) {
+                        delay(QrLoginPolicy.MIGRATE_RESTART_DELAY_MS)
                     }
-                    if (qr.auth.authorized) {
-                        qrJob = null
-                        return@launch
-                    }
-                }.onFailure { error ->
-                    val seconds = floodWaitSeconds(error.message)
-                    if (seconds != null) {
-                        startCooldown(seconds)
-                        _state.update { it.copy(qrLoading = false) }
-                        return@launch
-                    }
-                    _state.update { current ->
-                        val keepUrl = current.qr?.auth?.step !=
-                            com.ayurust.data.model.TelegramLoginStep.AWAITING_PASSWORD
-                        current.copy(
-                            qr = current.qr?.copy(url = if (keepUrl) current.qr?.url else null),
-                            qrLoading = false,
-                            error = error.message ?: "QR login failed",
-                        )
+                    code = exportQrCode() ?: return
+                }
+
+                else -> {
+                    delay(QrLoginPolicy.POLL_INTERVAL_MS)
+                    if (QrLoginPolicy.shouldRefresh(code.expiresAt, System.currentTimeMillis())) {
+                        code = exportQrCode() ?: return
                     }
                 }
-                delay(2_000)
             }
+        }
+    }
+
+    /** Exports a code and stores it; `null` stops the loop after an error. */
+    private suspend fun exportQrCode(): QrLoginCode? {
+        _state.update { it.copy(qrLoading = it.qr?.code?.hasCode != true) }
+        val result = repository.qrStart()
+        return result.fold(
+            onSuccess = { code ->
+                _state.update { current ->
+                    val qr = current.qr ?: QrLoginState()
+                    current.copy(
+                        qr = qr.copy(
+                            code = code,
+                            // A real code means a fresh round; an empty one is
+                            // the migration placeholder, keep its notice.
+                            status = if (code.hasCode) QrLoginStatus.WAITING else qr.status,
+                        ),
+                        qrLoading = false,
+                        error = null,
+                    )
+                }
+                code
+            },
+            onFailure = { error ->
+                reportQrFailure(error)
+                null
+            },
+        )
+    }
+
+    /** One poll; `null` stops the loop when polling cannot continue. */
+    private suspend fun pollQrStatus(code: QrLoginCode): QrLoginStatus? {
+        val result = repository.qrPoll(code.token)
+        return result.fold(
+            onSuccess = { raw ->
+                val status = QrLoginStatus.fromWire(raw)
+                _state.update { current ->
+                    val qr = current.qr ?: QrLoginState()
+                    current.copy(
+                        qr = qr.copy(code = code, status = status),
+                        qrLoading = false,
+                    )
+                }
+                status
+            },
+            onFailure = { error ->
+                reportQrFailure(error)
+                null
+            },
+        )
+    }
+
+    private fun reportQrFailure(error: Throwable) {
+        val seconds = floodWaitSeconds(error.message)
+        if (seconds != null) {
+            startCooldown(seconds)
+            _state.update { it.copy(qrLoading = false) }
+            return
+        }
+        _state.update {
+            it.copy(
+                qrLoading = false,
+                error = error.message ?: "QR login failed",
+            )
         }
     }
 
@@ -155,6 +221,11 @@ class LoginViewModel(
     }
 
     fun retry() {
+        // Inside the QR panel a retry means a fresh code, not a phone login.
+        if (_state.value.qr != null) {
+            startQrLogin()
+            return
+        }
         val apiId = bundledApiId.takeIf { it != 0 } ?: secrets.apiId ?: return
         val apiHash = bundledApiHash.takeIf { it.isNotBlank() } ?: secrets.apiHash ?: return
         restore(apiId, apiHash)
@@ -178,12 +249,12 @@ class LoginViewModel(
     fun resetCredentials() {
         qrJob?.cancel()
         qrJob = null
-        secrets.clear()
+        secrets.clear(slot)
         _state.value = LoginUiState(needsCredentials = true)
     }
 
     private fun restore(apiId: Int, apiHash: String) = launch {
-        repository.restore(apiId, apiHash, secrets.sessionKey()).getOrThrow()
+        repository.restore(apiId, apiHash, secrets.sessionKey(slot)).getOrThrow()
     }
 
     private fun launch(block: suspend () -> Unit) {
@@ -243,9 +314,10 @@ class LoginViewModel(
     class Factory(
         private val repository: TelegramRepository,
         private val secrets: SecretStore,
+        private val slot: Int = 0,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            LoginViewModel(repository, secrets) as T
+            LoginViewModel(repository, secrets, slot) as T
     }
 }

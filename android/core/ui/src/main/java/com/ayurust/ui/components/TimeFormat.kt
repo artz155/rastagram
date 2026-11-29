@@ -5,10 +5,20 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
-private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
-private val dayFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-private val fullFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
+private class Formatters(locale: Locale) {
+    val time: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
+    val day: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", locale)
+    val full: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
+}
+
+// Keyed by locale so a locale change at runtime (Android 13+ per-app languages)
+// is picked up instead of freezing the locale that was active at class load.
+private val formattersByLocale = ConcurrentHashMap<Locale, Formatters>()
+
+private fun formatters(locale: Locale = Locale.getDefault()): Formatters =
+    formattersByLocale.getOrPut(locale) { Formatters(locale) }
 
 /**
  * Telegram-like dialog timestamp:
@@ -20,9 +30,9 @@ fun formatListTimestamp(unixSeconds: Long, now: Instant = Instant.now(), zone: Z
     val date = dateTime.toLocalDate()
     val today = now.atZone(zone).toLocalDate()
     return when {
-        date == today -> timeFormatter.format(dateTime)
-        date.year == today.year -> dayFormatter.format(dateTime)
-        else -> fullFormatter.format(dateTime)
+        date == today -> formatters().time.format(dateTime)
+        date.year == today.year -> formatters().day.format(dateTime)
+        else -> formatters().full.format(dateTime)
     }
 }
 
@@ -35,7 +45,7 @@ fun formatDaySeparator(unixSeconds: Long, today: LocalDate = LocalDate.now(), zo
     return when (date) {
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
-        else -> if (date.year == today.year) dayFormatter.format(date) else fullFormatter.format(date)
+        else -> if (date.year == today.year) formatters().day.format(date) else formatters().full.format(date)
     }
 }
 
@@ -54,5 +64,5 @@ fun formatByteSize(bytes: Long): String {
 /** `14:05` for message bubbles. */
 fun formatMessageTime(unixSeconds: Long, zone: ZoneId = ZoneId.systemDefault()): String {
     if (unixSeconds <= 0) return ""
-    return timeFormatter.format(Instant.ofEpochSecond(unixSeconds).atZone(zone))
+    return formatters().time.format(Instant.ofEpochSecond(unixSeconds).atZone(zone))
 }

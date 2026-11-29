@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -44,29 +46,30 @@ fun InitialsAvatar(
     title: String,
     color: Int,
     size: Dp = 54.dp,
+    shape: Shape = CircleShape,
     modifier: Modifier = Modifier,
 ) {
     val base = avatarColor(color, title)
-    val top = lerp(base, Color.White, 0.18f)
-    val bottom = lerp(base, Color.Black, 0.12f)
+    val top = remember(base) { lerp(base, Color.White, 0.18f) }
+    val bottom = remember(base) { lerp(base, Color.Black, 0.12f) }
+    val background = remember(top, base, bottom) {
+        Brush.linearGradient(colors = listOf(top, base, bottom))
+    }
+    val label = remember(title) { initials(title) }
     Box(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(top, base, bottom),
-                ),
-            )
+            .clip(shape)
+            .background(background)
             .border(
                 width = 0.5.dp,
                 color = Color.White.copy(alpha = 0.12f),
-                shape = CircleShape,
+                shape = shape,
             ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = initials(title),
+            text = label,
             color = Color.White,
             fontWeight = FontWeight.SemiBold,
             fontSize = (size.value * 0.36f).sp,

@@ -55,12 +55,23 @@ class ChatRepository(
         _state.update { it.copy(loading = true, error = null) }
         try {
             val archived = _state.value.archived
+            val savedFolder = withContext(dispatcher) { bridge.getSetting(FOLDER_SETTING) }
             // Always load the unfiltered list: folder pages are rendered from
             // one in-memory list so horizontal paging never waits for a query.
             val page = withContext(dispatcher) {
                 bridge.listDialogs(archived = archived, offset = 0, limit = pageSize)
             }
             val folders = withContext(dispatcher) { bridge.folders() }
+            val persistedFolder = when (savedFolder) {
+                null -> _state.value.folderId
+                "" -> null
+                else -> savedFolder.toLongOrNull()
+            }
+            val folderId = if (archived) {
+                null
+            } else {
+                persistedFolder?.takeIf { id -> folders.any { it.id == id } }
+            }
             val drafts = draftsFor(bridge, page)
             offset = page.size
             loadedArchived = archived
@@ -68,6 +79,7 @@ class ChatRepository(
                 it.copy(
                     chats = page,
                     folders = folders,
+                    folderId = folderId,
                     drafts = drafts,
                     loading = false,
                     endReached = page.size < pageSize,
@@ -158,6 +170,16 @@ class ChatRepository(
     suspend fun selectFolder(folderId: Long?) {
         if (_state.value.folderId == folderId) return
         _state.update { it.copy(folderId = folderId) }
+        val bridge = provider.bridge ?: return
+        runCatching {
+            withContext(dispatcher) {
+                bridge.setSetting(
+                    FOLDER_SETTING,
+                    folderId?.toString() ?: "",
+                    System.currentTimeMillis(),
+                )
+            }
+        }
     }
 
     suspend fun markRead(chatId: Long) {
@@ -213,6 +235,22 @@ class ChatRepository(
         }
     }
 
+    /**
+     * Replaces the unread counter of one loaded row without a query. Used by
+     * "mark as unread" for the optimistic badge and its rollback; the Rust
+     * facade persists the same value once the server accepts the change.
+     */
+    fun setUnreadLocally(chatId: Long, unreadCount: Int) {
+        val clamped = unreadCount.coerceAtLeast(0)
+        _state.update { state ->
+            state.copy(
+                chats = state.chats.map { chat ->
+                    if (chat.id == chatId) chat.copy(unreadCount = clamped) else chat
+                },
+            )
+        }
+    }
+
     suspend fun delete(chatId: Long): Boolean {
         val bridge = provider.bridge ?: return false
         return try {
@@ -236,5 +274,9 @@ class ChatRepository(
         // The dialog list is inherently small (one row per chat, no messages or
         // media); it is not truncated here because doing so would make paging
         // skip chats and leave the list in a lying state.
+    }
+
+    private companion object {
+        const val FOLDER_SETTING = "chats.folder"
     }
 }

@@ -33,6 +33,13 @@
 //!   be disabled by the client.
 //! * Other sessions of the same account are unaffected.
 //!
+//! ## The one opt-in call
+//!
+//! `ghost.mark_read_after_send` works in the opposite direction: after a
+//! successful outgoing message the caller sends `messages.readHistory` for that
+//! chat, even when `hide_read_receipts` is on. It is an explicit user choice,
+//! not a suppression, and is excluded from [`GhostSettings::any_enabled`].
+//!
 //! These constraints are user-visible and must be documented in the settings
 //! screen; the policy never claims more than the protocol allows.
 
@@ -51,9 +58,15 @@ pub struct GhostSettings {
     pub hide_read_receipts: bool,
     /// Do not call `stories.readStories`.
     pub hide_story_views: bool,
+    /// Send one `messages.readHistory` receipt after a successful outgoing
+    /// message. This is not a suppression flag: it is an explicit choice that
+    /// keeps working while `hide_read_receipts` is on.
+    pub mark_read_after_send: bool,
 }
 
 impl GhostSettings {
+    /// Whether any outbound status call is suppressed. `mark_read_after_send`
+    /// is deliberately excluded: it *sends* a receipt instead of hiding one.
     pub fn any_enabled(&self) -> bool {
         self.hide_online_status
             || self.hide_typing
@@ -62,12 +75,13 @@ impl GhostSettings {
     }
 
     /// Stable key/value representation for storage and Settings UI.
-    pub fn to_pairs(&self) -> [(&'static str, bool); 4] {
+    pub fn to_pairs(&self) -> [(&'static str, bool); 5] {
         [
             ("ghost.hide_online", self.hide_online_status),
             ("ghost.hide_typing", self.hide_typing),
             ("ghost.hide_reads", self.hide_read_receipts),
             ("ghost.hide_story_views", self.hide_story_views),
+            ("ghost.mark_read_after_send", self.mark_read_after_send),
         ]
     }
 
@@ -77,6 +91,7 @@ impl GhostSettings {
             "ghost.hide_typing" => self.hide_typing = value,
             "ghost.hide_reads" => self.hide_read_receipts = value,
             "ghost.hide_story_views" => self.hide_story_views = value,
+            "ghost.mark_read_after_send" => self.mark_read_after_send = value,
             _ => return false,
         }
         true
@@ -251,6 +266,7 @@ mod tests {
             hide_typing: true,
             hide_read_receipts: true,
             hide_story_views: true,
+            mark_read_after_send: false,
         }
     }
 
@@ -325,6 +341,40 @@ mod tests {
         assert!(!settings.apply_pair("ghost.unknown", true));
     }
 
+    /// The post-send receipt is stored like the suppression flags and survives
+    /// a reload in both positions.
+    #[test]
+    fn mark_read_after_send_roundtrip() {
+        for expected in [true, false] {
+            let mut saved = GhostSettings::default();
+            assert!(saved.apply_pair("ghost.mark_read_after_send", expected));
+            assert_eq!(saved.mark_read_after_send, expected);
+
+            let mut loaded = GhostSettings::default();
+            for (key, value) in saved.to_pairs() {
+                assert!(loaded.apply_pair(key, value));
+            }
+            assert_eq!(loaded, saved);
+            assert_eq!(loaded.mark_read_after_send, expected);
+        }
+        assert!(!GhostSettings::default().mark_read_after_send);
+    }
+
+    /// Sending a receipt after a message is the opposite of hiding reads, so
+    /// the flag must not be mistaken for a suppression when the policy runs.
+    #[test]
+    fn mark_read_after_send_does_not_suppress_reads() {
+        let settings = GhostSettings {
+            mark_read_after_send: true,
+            ..Default::default()
+        };
+        assert!(!settings.any_enabled());
+        let policy = GhostPolicy::new(settings);
+        assert!(policy
+            .decide(OutboundAction::ReadHistory, LifecycleState::Foreground)
+            .is_allowed());
+    }
+
     #[test]
     fn audit_log_is_bounded_and_records_reason() {
         let mut log = GhostAuditLog::new(2);
@@ -338,5 +388,34 @@ mod tests {
         assert!(last.suppressed);
         assert_eq!(last.reason, Some("read receipts disabled"));
         assert_eq!(last.method, "messages.readHistory");
+    }
+
+    /// The story-view switch and the chat read-receipt switch are independent:
+    /// hiding one must not suppress the other's MTProto call.
+    #[test]
+    fn story_views_are_independent_of_chat_reads() {
+        let chat_hidden = GhostSettings {
+            hide_read_receipts: true,
+            ..Default::default()
+        };
+        let policy = GhostPolicy::new(chat_hidden);
+        assert!(policy
+            .decide(OutboundAction::ReadStories, LifecycleState::Foreground)
+            .is_allowed());
+        assert!(!policy
+            .decide(OutboundAction::ReadHistory, LifecycleState::Foreground)
+            .is_allowed());
+
+        let stories_hidden = GhostSettings {
+            hide_story_views: true,
+            ..Default::default()
+        };
+        let policy = GhostPolicy::new(stories_hidden);
+        assert!(!policy
+            .decide(OutboundAction::ReadStories, LifecycleState::Foreground)
+            .is_allowed());
+        assert!(policy
+            .decide(OutboundAction::ReadHistory, LifecycleState::Foreground)
+            .is_allowed());
     }
 }

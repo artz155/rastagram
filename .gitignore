@@ -38,3 +38,9 @@ emu*.err
 signcheck.txt
 
 tmp/
+
+# Generated Python bytecode for bundled plugin assets
+android/app/src/main/assets/**/__pycache__/
+android/app/src/main/assets/**/*.pyc
+__pycache__/
+*.pyc

@@ -4,8 +4,8 @@ AyuRust runs two plugin runtimes and imports three package formats.
 
 | Runtime | Format | Execution | Status |
 |---|---|---|---|
-| WebAssembly (`wasm32-wasip1`) | `.ayup` (ZIP with `manifest.json` + `.wasm`) | `wasmi` sandbox, fuel/memory/fuel caps, host functions gated per call | Implemented |
-| Python 3.8 (CPython via Chaquopy) | `.py`, `.elyx`, `.eaf` | In-process CPython, one entry function, exceptions counted as crashes | Implemented (view-only host API) |
+| WebAssembly (`wasm32-wasip1`) | `.ayup` (ZIP with `manifest.json` + `.wasm`) | `wasmi` sandbox, fuel/memory caps, host functions gated per call | Implemented |
+| Python (CPython via Chaquopy 16) | `.py`, `.elyx`, `.eaf` | In-process CPython, one entry function, crash budget; no timeout or filesystem sandbox | Implemented (limited host API) |
 | Xposed modules | `.apk` | Would require hooking the official Telegram client's internals | **Not portable**, see below |
 
 ## Package formats
@@ -31,7 +31,9 @@ before installation, and nothing is granted by default.
 
 WebAssembly plugins receive the storage grant per host call
 (`ayu.kv_get` / `ayu.kv_set`). Python plugins receive a boolean
-`storage_allowed`; the host raises `PermissionError` when it is false.
+`storage_allowed`; the host raises `PermissionError` when it is false. This
+grant only gates the `ayu` key/value helpers — it is not a filesystem sandbox
+for CPython (see the execution boundary below).
 
 ## Python host API
 
@@ -45,12 +47,62 @@ def on_event(event):          # required entry point
     return {"ok": True}        # returned to the UI as JSON
 ```
 
-The host deliberately exposes **no** Android objects, no MTProto session, no
-file system and no network. `on_event` runs on an IO thread; an exception is
-returned as `{"error": ..., "trace": ...}` and increments the plugin crash
-counter (the registry disables a plugin after repeated failures).
+The `ayu` module exposes exactly `log`, `kv_get` and `kv_set`; it contains no
+Android objects, MTProto session, database handle or file path. That is the
+module boundary, not a process sandbox: Python still runs in the app process,
+so the standard library (`import os`, `open()`, sockets) is available and any
+file readable by the app uid is reachable if its path is known. Enforcing the
+module boundary against arbitrary Python would require process isolation, which
+AyuRust does not implement.
+
+`on_event` runs synchronously on an IO thread. There is **no hard timeout and no
+cancellation**: a plugin that blocks keeps the call running until it returns.
+Exceptions and JSON `error` results are mirrored into the Rust registry via
+`plugin_report_failure`; three consecutive failures disable the plugin
+(`max_crashes`), and a later success resets the counter without re-enabling it.
+Safe Mode is available as a **Safe mode** switch on the Plugins screen: turning
+it on disables every plugin and blocks enabling them, turning it off only
+removes the block and re-enables nothing. The state is persisted by the
+registry.
 
 Example: `plugins/examples/hello.py`.
+
+## exteraGram / AyuGram compatibility layer
+
+Single-file plugins written for exteraGram are loaded through shims installed by
+`android/app/src/main/python/ayu_host.py`. Both shapes are detected:
+
+* a module with `def on_event(event)` is called the native way;
+* a module with metadata constants and a `BasePlugin` subclass is instantiated,
+  `on_plugin_load()` runs, the event is dispatched to `on_<event>`, `on_event`
+  or `on_app_event`, then `on_plugin_unload()` runs once (best-effort);
+  `create_settings()` is collected for the UI.
+
+Shimmed modules: `base_plugin` (`BasePlugin`, `HookResult`, `HookStrategy`,
+`AppEvent`, `MenuItemData`, `MenuItemType`), `ui.settings` (all documented row
+classes, stored as plain dataclasses), `android_utils`, `client_utils`,
+`file_utils`, `hook_utils`, `intents`, `extera_utils`.
+
+What works and what does not:
+
+| Surface | Fact |
+|---|---|
+| Metadata | Top-level constants are parsed at import; no metadata is re-exposed in the run payload. |
+| Settings | `create_settings()` rows are returned in the run payload and rendered in the plugin card. Rows with a `key` are editable: switches toggle inline, selectors open their options, text/number inputs open a dialog. Edits run a `settings_apply` event, so `on_settings_reload()` fires and the refreshed values come back in the same payload. Values are stored by the host and survive restarts; the `storage` grant still only gates `ayu.kv_*`. |
+| Load/unload | One plugin instance per run. `on_plugin_load()` then the handler then `on_plugin_unload()`; unload is best-effort and never replaces the handler result or error. |
+| Menu | `add_menu_item` rows are returned in `menu` (sorted by priority) and shown as buttons in the plugin card. `menu_click` invokes `on_click`; unknown ids return a host error. |
+| Hooks | `add_hook` records every name; only `on_send_message_hook` executes (DEFAULT/MODIFY/CANCEL for outgoing text). A failed hook is reported to the Rust crash budget and on the plugin card (`lastFailure`), and the chat shows a transient notice; the message still sends unless the hook cancels it. Other hooks are returned as names and are not run against real traffic. |
+| Events | `on_event(event)` and `menu_click` run only through an explicit `run`. App events (`start`/`stop`/`pause`/`resume`) are not dispatched automatically; a manual event can still reach `on_app_event`. |
+| Python limits | CPython runs in the app process: no hard timeout, no cancellation, no filesystem sandbox; `open()`/`os`/sockets are available, so process isolation would be required for a real sandbox. |
+| Crash budget | Python exceptions and JSON `error` results increment the Rust crash counter; three consecutive failures disable the plugin. A later success resets the counter without re-enabling it. |
+| Safe Mode | The Plugins screen has a Safe mode switch. Enabling disables every plugin and blocks enabling; disabling only removes the block and enables nothing. State is persisted. |
+| `self.client(...)`, `client_utils.send_message`, media access | Raises `NotImplementedError` with an explicit message. |
+| Reflection, Xposed hooks, Telegram Java classes | Not portable, by design. |
+
+Bundled examples (install from **Plugins → download icon** or copy from
+`android/app/src/main/assets/plugins/`): `ping.py`, `server_status.py` and
+`settings_demo.py`. All three use only the portable subset and standard Python;
+the demo shows the editable switch/selector/text settings bridge.
 
 ## exteraGram and AyuGram
 
@@ -68,5 +120,8 @@ are reusable. Their execution model is not portable:
 
 Therefore AyuRust executes the Python *language* surface (log + key/value +
 events) and keeps its own WebAssembly ABI for anything that needs message or UI
-access. A plugin that imports `org.telegram.*` cannot run here by design: the
-sandbox is the product decision, not a missing feature.
+access. WebAssembly is a real sandbox: unknown imports are rejected before
+execution and an infinite loop runs out of fuel. Python is not sandboxed at the
+process level; a plugin that imports `org.telegram.*` still cannot run here
+because those Java classes do not exist, but that is API incompatibility, not
+isolation.

@@ -1,5 +1,6 @@
 package com.ayurust.feature.chats.media
 
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -63,16 +64,20 @@ internal object TelegramText {
      * Renders server-side [entities] (bold, italic, code, links) instead of
      * guessing markup from the text. Offsets are UTF-16 code units, so they
      * index the Kotlin string directly; out-of-range spans are clamped.
+     *
+     * Custom-emoji ranges whose image is present in [emojiPaths] become inline
+     * placeholders; the rest keep the plain emoji character.
      */
     fun parseEntities(
         text: String,
         entities: List<com.ayurust.data.model.TextEntity>,
         linkStyles: TextLinkStyles? = null,
         onUrlClick: ((String) -> Unit)? = null,
+        emojiPaths: Map<Long, String> = emptyMap(),
     ): AnnotatedString {
         if (text.isEmpty()) return AnnotatedString("")
         val rules = Rules(linkStyles, onUrlClick)
-        return buildAnnotatedString {
+        val base = buildAnnotatedString {
             append(text)
             entities.forEach { entity ->
                 val start = entity.offset.coerceIn(0, text.length)
@@ -93,10 +98,10 @@ internal object TelegramText {
                         addStyle(CodeStyle, start, end)
                     com.ayurust.data.model.EntityKind.TEXT_URL ->
                         linkRange(rules, entity.url, start, end)
-                    com.ayurust.data.model.EntityKind.URL,
-                    com.ayurust.data.model.EntityKind.EMAIL,
-                    ->
+                    com.ayurust.data.model.EntityKind.URL ->
                         linkRange(rules, text.substring(start, end), start, end)
+                    com.ayurust.data.model.EntityKind.EMAIL ->
+                        linkRange(rules, "mailto:" + text.substring(start, end), start, end)
                     com.ayurust.data.model.EntityKind.MENTION ->
                         linkRange(rules, "https://t.me/" + text.substring(start, end).removePrefix("@"), start, end)
                     com.ayurust.data.model.EntityKind.PHONE ->
@@ -104,6 +109,37 @@ internal object TelegramText {
                     else -> Unit
                 }
             }
+        }
+        return withCustomEmoji(base, entities, emojiPaths)
+    }
+
+    /**
+     * Replaces cached custom-emoji ranges with inline placeholders.
+     *
+     * Placeholder ids are stable per range, so Compose can look up the image in
+     * the caller's `inlineContent` map. Spans outside the replaced ranges are
+     * copied from [base] unchanged.
+     */
+    private fun withCustomEmoji(
+        base: AnnotatedString,
+        entities: List<com.ayurust.data.model.TextEntity>,
+        emojiPaths: Map<Long, String>,
+    ): AnnotatedString {
+        val placements = CustomEmojiText.placements(base.length, entities, emojiPaths)
+        if (placements.isEmpty()) return base
+        return buildAnnotatedString {
+            var cursor = 0
+            placements.forEach { placement ->
+                if (placement.start > cursor) {
+                    append(base.subSequence(cursor, placement.start))
+                }
+                appendInlineContent(
+                    id = placement.placeholderId,
+                    alternateText = base.text.substring(placement.start, placement.end),
+                )
+                cursor = placement.end
+            }
+            if (cursor < base.length) append(base.subSequence(cursor, base.length))
         }
     }
 

@@ -54,6 +54,7 @@ import java.io.File
 fun StoriesStrip(
     stories: List<StoryPeer>,
     avatars: Map<Long, String>,
+    avatarState: androidx.compose.runtime.State<Map<Long, String>>? = null,
     loading: Boolean,
     adding: Boolean,
     addError: String?,
@@ -98,7 +99,8 @@ fun StoriesStrip(
                 items(stories, key = { it.peerId }) { peer ->
                     StoryRing(
                         peer = peer,
-                        avatarPath = avatars[peer.peerId],
+                        avatarPath = avatarState?.value?.get(peer.peerId)
+                            ?: avatars[peer.peerId],
                         onNeedAvatar = onNeedAvatar,
                         onClick = { onOpen(peer.peerId) },
                     )

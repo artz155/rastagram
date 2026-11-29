@@ -47,14 +47,15 @@ fun LockScreen(
     val strings = LocalUiStrings.current
 
     LaunchedEffect(pin) {
-        if (pin.length >= 4) {
-            if (lock.verify(pin)) {
-                lock.unlock()
-                onUnlocked()
-            } else {
-                error = true
-                pin = ""
-            }
+        // PINs can be 4-8 digits; try every length from 4 onwards and only
+        // reset once the maximum length is reached. This keeps existing
+        // 5-8 digit PINs usable without storing their length.
+        if (pin.length >= 4 && lock.verify(pin)) {
+            lock.unlock()
+            onUnlocked()
+        } else if (pin.length >= 8) {
+            error = true
+            pin = ""
         }
     }
 
@@ -80,11 +81,11 @@ fun LockScreen(
                 },
             )
             Spacer(Modifier.height(24.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                repeat(4) { index ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(8) { index ->
                     Box(
                         modifier = Modifier
-                            .size(14.dp)
+                            .size(12.dp)
                             .background(
                                 color = if (index < pin.length) {
                                     MaterialTheme.colorScheme.primary
@@ -99,7 +100,7 @@ fun LockScreen(
             Spacer(Modifier.height(36.dp))
             Keypad(
                 onDigit = { digit ->
-                    if (pin.length < 4) pin += digit
+                    if (pin.length < 8) pin += digit
                 },
                 onBackspace = { if (pin.isNotEmpty()) pin = pin.dropLast(1) },
                 onClear = { pin = "" },

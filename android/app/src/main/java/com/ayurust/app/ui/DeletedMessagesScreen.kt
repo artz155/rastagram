@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -47,10 +48,11 @@ fun DeletedMessagesScreen(
     var entries by remember { mutableStateOf<List<DeletedMessage>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
     val strings = LocalUiStrings.current
 
     LaunchedEffect(Unit) {
-        runCatching { container.messageRepository.deleted(200) }
+        runCatching { container.messageRepository.deleted(500) }
             .onSuccess {
                 entries = it
                 loading = false
@@ -104,41 +106,71 @@ fun DeletedMessagesScreen(
                 )
             }
 
-            else -> LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-            ) {
-                items(entries, key = { "${it.chatId}-${it.message.id}" }) { entry ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenChat(entry.chatId, entry.chatTitle) }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = entry.chatTitle.ifBlank { strings.chat },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = formatMessageTime(entry.message.sentAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+            else -> {
+                val visible = remember(entries, query) {
+                    if (query.isBlank()) {
+                        entries
+                    } else {
+                        entries.filter { entry ->
+                            entry.message.text.contains(query, ignoreCase = true) ||
+                                entry.chatTitle.contains(query, ignoreCase = true)
+                        }
+                    }
+                }
+                Column(Modifier.fillMaxSize().padding(padding)) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        label = { Text(strings.searchPlaceholder) },
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    )
+                    if (visible.isEmpty()) {
+                        Text(
+                            strings.noLocalMatches,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(24.dp),
+                        )
+                    } else {
+                        LazyColumn(Modifier.fillMaxSize()) {
+                            items(visible, key = { "${it.chatId}-${it.message.id}" }) { entry ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenChat(entry.chatId, entry.chatTitle) }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = entry.chatTitle.ifBlank { strings.chat },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                text = formatMessageTime(entry.message.sentAt),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = entry.message.text.ifBlank {
+                                                strings.mediaMessage
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = entry.message.text.ifBlank { strings.mediaMessage },
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }

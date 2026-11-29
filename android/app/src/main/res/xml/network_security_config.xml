@@ -2,8 +2,12 @@
 <!--
   Release traffic must be HTTPS. Cleartext is allowed only for the emulator's
   host alias and loopback so the self-update flow can be tested locally.
+
+  The manifest references this file through the ${ayuNetworkSecurityConfig}
+  placeholder, which lint cannot resolve, hence the explicit tools:ignore.
 -->
-<network-security-config>
+<network-security-config xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="UnusedResources">
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">10.0.2.2</domain>

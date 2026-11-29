@@ -3,14 +3,15 @@ package com.ayurust.app.update
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.ayurust.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -43,6 +44,7 @@ class UpdateChecker(private val context: Context) {
         get() = prefs.getString(KEY_URL, BuildConfig.AYU_UPDATE_URL).orEmpty()
         set(value) {
             prefs.edit().putString(KEY_URL, value.trim()).apply()
+            UpdateScheduler.schedule(context)
         }
 
     val configured: Boolean get() = manifestUrl.isNotBlank()
@@ -50,9 +52,11 @@ class UpdateChecker(private val context: Context) {
     /** Returns a newer release, or `null` when the installed build is current. */
     suspend fun check(url: String = manifestUrl): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val body = get(url, accept = "application/json").inputStream
-                .bufferedReader()
-                .use { it.readText() }
+            val feedUrl = url.trim()
+            if (!UpdatePolicy.isUrlAllowed(feedUrl, BuildConfig.AYU_UPDATE_LAN_HOST)) {
+                error("update feed address is not allowed")
+            }
+            val body = readManifest(feedUrl)
             val json = JSONObject(body)
             val info = UpdateInfo(
                 versionCode = json.optInt("versionCode", 0),
@@ -60,7 +64,20 @@ class UpdateChecker(private val context: Context) {
                 url = json.optString("url", ""),
                 notes = json.optString("notes", ""),
             )
-            if (info.versionCode > BuildConfig.VERSION_CODE && info.url.isNotBlank()) info else null
+            if (!UpdatePolicy.isNewer(info.versionCode, BuildConfig.VERSION_CODE) ||
+                info.url.isBlank()
+            ) {
+                return@runCatching null
+            }
+            if (!UpdatePolicy.isApkUrlAllowed(
+                    feedUrl,
+                    info.url,
+                    BuildConfig.AYU_UPDATE_LAN_HOST,
+                )
+            ) {
+                error("update package address is not allowed")
+            }
+            info
         }
     }
 
@@ -70,36 +87,43 @@ class UpdateChecker(private val context: Context) {
         onProgress: (Int) -> Unit = {},
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!UpdatePolicy.isUrlAllowed(info.url, BuildConfig.AYU_UPDATE_LAN_HOST)) {
+                error("update package address is not allowed")
+            }
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val target = File(dir, "ayurust-${info.versionCode}.apk")
             val partial = File(dir, "ayurust-${info.versionCode}.apk.part")
             if (target.isFile && target.length() > 0L) return@runCatching target
 
-            val connection = get(info.url, accept = "application/vnd.android.package-archive")
-            val total = connection.contentLengthLong
-            connection.inputStream.use { input ->
-                partial.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var copied = 0L
-                    var lastPercent = -1
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        copied += read
-                        if (total > 0) {
-                            val percent = (copied * 100 / total).toInt().coerceIn(0, 100)
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                onProgress(percent)
+            val connection = open(info.url, accept = "application/vnd.android.package-archive")
+            try {
+                val total = connection.contentLengthLong
+                connection.inputStream.use { input ->
+                    partial.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var copied = 0L
+                        var lastPercent = -1
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            copied += read
+                            if (total > 0) {
+                                val percent = (copied * 100 / total).toInt().coerceIn(0, 100)
+                                if (percent != lastPercent) {
+                                    lastPercent = percent
+                                    onProgress(percent)
+                                }
                             }
                         }
                     }
                 }
-            }
-            if (total > 0 && partial.length() != total) {
-                partial.delete()
-                error("download incomplete (${partial.length()} of $total bytes)")
+                if (total > 0 && partial.length() != total) {
+                    partial.delete()
+                    error("download incomplete (${partial.length()} of $total bytes)")
+                }
+            } finally {
+                connection.disconnect()
             }
             if (target.exists()) target.delete()
             if (!partial.renameTo(target)) {
@@ -116,7 +140,7 @@ class UpdateChecker(private val context: Context) {
      * instead: the download stays cached, so pressing install again works.
      */
     fun install(file: File): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !canInstall()) {
+        if (!canInstall()) {
             runCatching {
                 context.startActivity(
                     Intent(
@@ -139,34 +163,72 @@ class UpdateChecker(private val context: Context) {
         return true
     }
 
-    fun canInstall(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+    fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    private fun get(url: String, accept: String): HttpURLConnection {
-        require(url.startsWith("http://") || url.startsWith("https://")) {
-            "update URL must be http(s)"
+    private fun readManifest(feedUrl: String): String {
+        val connection = open(feedUrl, accept = "application/json")
+        return try {
+            readLimited(connection.inputStream)
+        } finally {
+            connection.disconnect()
         }
-        var current = URL(url)
-        repeat(5) {
+    }
+
+    private fun readLimited(input: InputStream): String {
+        val buffer = ByteArray(8 * 1024)
+        val output = ByteArrayOutputStream()
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (output.size() + read > MAX_MANIFEST_BYTES) {
+                error("update manifest is too large")
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toString(Charsets.UTF_8.name())
+    }
+
+    /**
+     * Opens an HTTP(S) URL and follows redirects manually so every hop is
+     * checked. The returned connection is connected; the caller owns
+     * [HttpURLConnection.disconnect].
+     */
+    private fun open(url: String, accept: String): HttpURLConnection {
+        val lanHost = BuildConfig.AYU_UPDATE_LAN_HOST
+        var current = URL(url.trim())
+        repeat(MAX_REDIRECTS + 1) {
+            if (!UpdatePolicy.isUrlAllowed(current.toString(), lanHost)) {
+                error("update address is not allowed")
+            }
             val connection = (current.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 30_000
-                instanceFollowRedirects = true
+                instanceFollowRedirects = false
                 setRequestProperty("Accept", accept)
                 setRequestProperty("User-Agent", "AyuRust/${BuildConfig.VERSION_NAME}")
             }
-            when (connection.responseCode) {
-                in 200..299 -> return connection
-                301, 302, 303, 307, 308 -> {
-                    val next = connection.getHeaderField("Location") ?: error("redirect without location")
-                    current = URL(current, next)
-                    connection.disconnect()
+            var keepConnection = false
+            try {
+                when (val code = connection.responseCode) {
+                    in 200..299 -> {
+                        keepConnection = true
+                        return connection
+                    }
+                    in 300..399 -> {
+                        val location = connection.getHeaderField("Location")
+                            ?: error("redirect without location")
+                        val nextUrl = URL(current, location)
+                        if (!UpdatePolicy.isRedirectAllowed(current.protocol, nextUrl.protocol) ||
+                            !UpdatePolicy.isUrlAllowed(nextUrl.toString(), lanHost)
+                        ) {
+                            error("redirect target is not allowed")
+                        }
+                        current = nextUrl
+                    }
+                    else -> error("HTTP $code")
                 }
-                else -> {
-                    val code = connection.responseCode
-                    connection.disconnect()
-                    error("HTTP $code")
-                }
+            } finally {
+                if (!keepConnection) connection.disconnect()
             }
         }
         error("too many redirects")
@@ -174,5 +236,7 @@ class UpdateChecker(private val context: Context) {
 
     private companion object {
         const val KEY_URL = "manifest"
+        const val MAX_REDIRECTS = 5
+        const val MAX_MANIFEST_BYTES = 64 * 1024
     }
 }

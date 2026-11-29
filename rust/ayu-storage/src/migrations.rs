@@ -1,4 +1,4 @@
-﻿//! Forward-only schema migrations.
+//! Forward-only schema migrations.
 //!
 //! Every migration is applied inside one transaction together with the
 //! `user_version` bump. A failed migration leaves the database at the previous
@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::error::StorageResult;
 
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 19;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS chats (
@@ -212,6 +212,118 @@ pub fn migrate(conn: &mut Connection) -> StorageResult<i64> {
         )?;
         tx.pragma_update(None, "user_version", 11)?;
         version = 11;
+    }
+    if version < 12 {
+        // Rebuild `message_edits` with a stable revision key. Consecutive edits
+        // share the server timestamp (`message.date()`), so the old
+        // (chat_id, message_id, edited_at) primary key silently dropped the
+        // second revision. Existing text revisions are copied as-is; their
+        // media id is unknown (NULL).
+        tx.execute_batch(
+            "CREATE TABLE message_edits_v12 (
+                 revision_id INTEGER PRIMARY KEY,
+                 chat_id     INTEGER NOT NULL,
+                 message_id  INTEGER NOT NULL,
+                 text        TEXT    NOT NULL,
+                 edited_at   INTEGER NOT NULL,
+                 media_id    TEXT
+             );
+             INSERT INTO message_edits_v12 (chat_id, message_id, text, edited_at)
+                 SELECT chat_id, message_id, text, edited_at FROM message_edits;
+             DROP TABLE message_edits;
+             ALTER TABLE message_edits_v12 RENAME TO message_edits;
+             CREATE INDEX idx_message_edits_message
+                 ON message_edits (chat_id, message_id, edited_at);",
+        )?;
+        tx.pragma_update(None, "user_version", 12)?;
+        version = 12;
+    }
+    if version < 13 {
+        // Sender names arrive with the message itself; keeping them locally
+        // means group authors stay visible when the chat is opened offline.
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN sender_name TEXT;")?;
+        tx.pragma_update(None, "user_version", 13)?;
+        version = 13;
+    }
+    if version < 14 {
+        // Retention must count from the recall, not from the original send date:
+        // an old message deleted yesterday should live its full window.
+        // Recalled rows written before this column fall back to `sent_at`.
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN deleted_at INTEGER;")?;
+        tx.pragma_update(None, "user_version", 14)?;
+        version = 14;
+    }
+    if version < 15 {
+        // Link previews ("web pages") of text messages. Four nullable columns
+        // keep the bubble self-contained offline; media and polls keep their
+        // own columns and never fill these.
+        tx.execute_batch(
+            "ALTER TABLE messages ADD COLUMN web_title TEXT;
+             ALTER TABLE messages ADD COLUMN web_description TEXT;
+             ALTER TABLE messages ADD COLUMN web_url TEXT;
+             ALTER TABLE messages ADD COLUMN web_site TEXT;",
+        )?;
+        tx.pragma_update(None, "user_version", 15)?;
+        version = 15;
+    }
+    if version < 16 {
+        // Three non-downloadable media kinds: a phone card, a dice throw and a
+        // static pin or venue. Nullable columns keep older rows "no card" and
+        // leave the download/media fields untouched.
+        tx.execute_batch(
+            "ALTER TABLE messages ADD COLUMN contact_phone TEXT;
+             ALTER TABLE messages ADD COLUMN contact_first TEXT;
+             ALTER TABLE messages ADD COLUMN contact_last TEXT;
+             ALTER TABLE messages ADD COLUMN contact_user_id INTEGER;
+             ALTER TABLE messages ADD COLUMN dice_emoticon TEXT;
+             ALTER TABLE messages ADD COLUMN dice_value INTEGER;
+             ALTER TABLE messages ADD COLUMN geo_lat REAL;
+             ALTER TABLE messages ADD COLUMN geo_long REAL;
+             ALTER TABLE messages ADD COLUMN geo_title TEXT;
+             ALTER TABLE messages ADD COLUMN geo_address TEXT;",
+        )?;
+        tx.pragma_update(None, "user_version", 16)?;
+        version = 16;
+    }
+    if version < 17 {
+        // The kind of the attachment that was current at revision time, so the
+        // edit history can say "photo"/"video"/"file" instead of only showing
+        // text. Rows written before this migration keep NULL: their media id
+        // is known but the kind cannot be recovered offline.
+        tx.execute_batch("ALTER TABLE message_edits ADD COLUMN media_kind TEXT;")?;
+        tx.pragma_update(None, "user_version", 17)?;
+        version = 17;
+    }
+    if version < 18 {
+        // Voice/audio waveform: 5-bit amplitudes (0..=31) from
+        // `documentAttributeAudio.waveform`, stored as a BLOB so the bubble can
+        // draw the bars offline. Rows written before this migration keep NULL
+        // and the UI falls back to a flat placeholder.
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN media_waveform BLOB;")?;
+        tx.pragma_update(None, "user_version", 18)?;
+        version = 18;
+    }
+    if version < 19 {
+        // Two hot-path indexes, added after `EXPLAIN QUERY PLAN` showed a full
+        // chat scan plus a temporary sort without them:
+        //
+        // * `chat_sent_at` serves "jump to date"
+        //   (`message_id_at_or_before`) and the preview recompute after a
+        //   history delete: both look for the newest row of one chat ordered by
+        //   `sent_at`, which the primary key (chat_id, id) cannot answer.
+        // * `deleted` is partial: anti-recall keeps recalled rows in `messages`,
+        //   so the deleted-messages screen and the retention prune would
+        //   otherwise scan the whole table. Live rows are not in the index, so
+        //   the normal insert path pays nothing for it.
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_messages_chat_sent_at
+                 ON messages (chat_id, sent_at DESC, id DESC);
+
+             CREATE INDEX IF NOT EXISTS idx_messages_deleted
+                 ON messages (sent_at DESC, id DESC) WHERE deleted = 1;",
+        )?;
+        tx.pragma_update(None, "user_version", 19)?;
+        version = 19;
     }
     tx.commit()?;
     Ok(version)

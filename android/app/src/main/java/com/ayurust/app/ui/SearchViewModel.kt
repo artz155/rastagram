@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 
 data class SearchUiState(
     val query: String = "",
-    val results: List<MessageSearchHit> = emptyList(),
+    val results: List<SearchResultItem> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
 )
@@ -58,20 +58,34 @@ class SearchViewModel(
     private suspend fun perform(text: String) {
         _state.update { it.copy(loading = true, error = null) }
         try {
+            // Neither the local search nor telegram.searchGlobal accepts a
+            // media, sender or date parameter, so the repositories only get the
+            // query and the panel filters the combined hits locally.
             val local = repository.search(text.trim(), 50)
             val remote = telegram.searchGlobal(text.trim(), 50).getOrDefault(emptyList())
             val titles = chats.state.value.chats.associate { chat -> chat.id to chat.title }
             val remoteHits = remote.map { message ->
-                MessageSearchHit(
-                    chatId = message.chatId,
-                    chatTitle = titles[message.chatId] ?: "Chat ${message.chatId}",
-                    messageId = message.id,
-                    sentAt = message.sentAt,
-                    outgoing = message.outgoing,
-                    preview = message.text.take(160).ifBlank { "Media message" },
+                SearchResultItem(
+                    hit = MessageSearchHit(
+                        chatId = message.chatId,
+                        chatTitle = titles[message.chatId] ?: "Chat ${message.chatId}",
+                        messageId = message.id,
+                        sentAt = message.sentAt,
+                        outgoing = message.outgoing,
+                        preview = message.text.take(160).ifBlank { "Media message" },
+                    ),
+                    // Only server messages carry a kind and an author; cached hits
+                    // keep the unknown defaults so the filters never drop them.
+                    mediaKind = message.media?.kind,
+                    senderId = message.senderId,
+                    senderName = message.senderName,
+                    text = message.text,
                 )
             }
-            val results = (remoteHits + local).distinctBy { it.chatId to it.messageId }
+            val localHits = local.map { SearchResultItem(hit = it) }
+            val results = (remoteHits + localHits).distinctBy {
+                it.hit.chatId to it.hit.messageId
+            }
             _state.update { current ->
                 if (current.query.trim() == text.trim()) {
                     current.copy(results = results, loading = false)

@@ -1,14 +1,31 @@
 use std::path::Path;
 
 use ayu_core::model::{
-    ChatKind, ChatSummary, FolderSummary, InlineButton, MediaKind, MediaRef, Message,
-    MessageEntity, MessagePage, MessageStatus, Reaction, ReplyButton,
+    ChatKind, ChatSummary, ContactCard, DiceRoll, FolderSummary, GeoPlace, InlineButton, MediaKind,
+    MediaRef, Message, MessageEntity, MessagePage, MessageStatus, Reaction, ReplyButton,
+    WebPagePreview,
 };
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use std::time::Duration;
 
 use crate::error::{StorageError, StorageResult};
 use crate::migrations;
+
+/// One stored edit revision.
+///
+/// `media_id`/`media_kind` describe the attachment that was current *before*
+/// the edit. They are set for every revision of a message that had media at
+/// revision time — including text edits with a photo — and are `None` for
+/// text-only messages. Rows written before schema v12 have no media id, and
+/// rows written before v17 have no media kind (the id is known, the kind is
+/// not recoverable offline).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditedRevision {
+    pub edited_at: i64,
+    pub text: String,
+    pub media_id: Option<String>,
+    pub media_kind: Option<String>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreStats {
@@ -19,7 +36,7 @@ pub struct StoreStats {
     pub settings: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MessageSearchHit {
     pub chat_title: String,
     pub message: Message,
@@ -74,6 +91,10 @@ impl Store {
     }
 
     fn prepare(conn: &mut Connection) -> StorageResult<i64> {
+        // The store runs ~25 distinct statements (dialog page, message page,
+        // insert, edit, unread, plugin KV, maintenance); the rusqlite default of
+        // 16 entries would evict and re-parse them in a loop.
+        conn.set_prepared_statement_cache_capacity(64);
         // `execute_batch` also accepts pragmas that return a row.
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -126,7 +147,8 @@ impl Store {
     // ---------------------------------------------------------------- chats
 
     pub fn upsert_chat(&mut self, chat: &ChatSummary, updated_at: i64) -> StorageResult<()> {
-        self.conn.execute(
+        exec_cached(
+            &self.conn,
             "INSERT INTO chats (id, kind, title, last_message_preview, last_message_ts,
                                 last_message_id, unread_count, pinned, muted, archived,
                                 avatar_color, updated_at)
@@ -204,7 +226,8 @@ impl Store {
     }
 
     pub fn set_unread(&mut self, chat_id: i64, unread: u32) -> StorageResult<bool> {
-        let changed = self.conn.execute(
+        let changed = exec_cached(
+            &self.conn,
             "UPDATE chats SET unread_count = ?2 WHERE id = ?1",
             params![chat_id, unread],
         )?;
@@ -214,14 +237,16 @@ impl Store {
     /// Clears the local unread counter. The network layer decides separately
     /// whether `messages.readHistory` is sent (Ghost Mode policy).
     pub fn mark_locally_read(&mut self, chat_id: i64) -> StorageResult<bool> {
-        Ok(self.conn.execute(
+        Ok(exec_cached(
+            &self.conn,
             "UPDATE chats SET unread_count = 0 WHERE id = ?1",
             params![chat_id],
         )? > 0)
     }
 
     pub fn set_pinned(&mut self, chat_id: i64, pinned: bool) -> StorageResult<bool> {
-        Ok(self.conn.execute(
+        Ok(exec_cached(
+            &self.conn,
             "UPDATE chats SET pinned = ?2 WHERE id = ?1",
             params![chat_id, pinned as i64],
         )? > 0)
@@ -230,14 +255,16 @@ impl Store {
     /// Mirrors the server mute state so the notification service and list rows
     /// agree without waiting for the next dialog sync.
     pub fn set_muted(&mut self, chat_id: i64, muted: bool) -> StorageResult<bool> {
-        Ok(self.conn.execute(
+        Ok(exec_cached(
+            &self.conn,
             "UPDATE chats SET muted = ?2 WHERE id = ?1",
             params![chat_id, muted as i64],
         )? > 0)
     }
 
     pub fn set_archived(&mut self, chat_id: i64, archived: bool) -> StorageResult<bool> {
-        Ok(self.conn.execute(
+        Ok(exec_cached(
+            &self.conn,
             "UPDATE chats SET archived = ?2 WHERE id = ?1",
             params![chat_id, archived as i64],
         )? > 0)
@@ -249,7 +276,7 @@ impl Store {
     /// the next session.
     pub fn apply_pinned_order(&mut self, order: &[i64]) -> StorageResult<()> {
         let tx = self.conn.transaction()?;
-        tx.execute("UPDATE chats SET pin_order = 0", [])?;
+        exec_cached(&tx, "UPDATE chats SET pin_order = 0", [])?;
         let mut stmt = tx.prepare("UPDATE chats SET pin_order = ?2, pinned = 1 WHERE id = ?1")?;
         for (index, chat_id) in order.iter().enumerate() {
             stmt.execute(params![chat_id, index as i64])?;
@@ -264,7 +291,7 @@ impl Store {
     /// error-prone than diffing.
     pub fn replace_folders(&mut self, folders: &[FolderSummary]) -> StorageResult<()> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM dialog_folders", [])?;
+        exec_cached(&tx, "DELETE FROM dialog_folders", [])?;
         {
             let mut stmt = tx.prepare(
                 "INSERT INTO dialog_folders (id, title, emoticon, sort_order)
@@ -285,35 +312,61 @@ impl Store {
 
     /// Folder definitions in display order, with the unread total of each
     /// folder's non-archived chats.
+    ///
+    /// One pass over `chats` instead of a correlated `LIKE` subquery per
+    /// folder. The old plan re-scanned every dialog once per folder and built a
+    /// temporary B-tree; the cost grows with `folders x chats` (measured 1.8x
+    /// slower than this with 3 folders and 500 dialogs, worse with more).
     pub fn folders(&self) -> StorageResult<Vec<FolderSummary>> {
+        let mut result = Vec::new();
+        {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT id, title, emoticon, sort_order FROM dialog_folders
+                 ORDER BY sort_order ASC, id ASC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(FolderSummary {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    emoticon: row.get(2)?,
+                    sort_order: row.get(3)?,
+                    unread_count: 0,
+                })
+            })?;
+            for row in rows {
+                result.push(row?);
+            }
+        }
+        if result.is_empty() {
+            return Ok(result);
+        }
+        let mut totals = vec![0u32; result.len()];
         let mut stmt = self.conn.prepare_cached(
-            "SELECT f.id, f.title, f.emoticon, f.sort_order,
-                    COALESCE((SELECT SUM(c.unread_count) FROM chats c
-                              WHERE c.archived = 0
-                                AND c.folder_ids LIKE '%,' || f.id || ',%'), 0)
-             FROM dialog_folders f
-             ORDER BY f.sort_order ASC, f.id ASC",
+            "SELECT folder_ids, unread_count FROM chats
+             WHERE archived = 0 AND folder_ids <> ''",
         )?;
         let rows = stmt.query_map([], |row| {
-            let unread: i64 = row.get(4)?;
-            Ok(FolderSummary {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                emoticon: row.get(2)?,
-                sort_order: row.get(3)?,
-                unread_count: unread.clamp(0, u32::MAX as i64) as u32,
-            })
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })?;
-        let mut result = Vec::new();
         for row in rows {
-            result.push(row?);
+            let (raw, unread) = row?;
+            let unread = unread.clamp(0, u32::MAX as i64) as u32;
+            for folder_id in parse_folder_ids(&raw) {
+                if let Some(index) = result.iter().position(|folder| folder.id == folder_id) {
+                    totals[index] = totals[index].saturating_add(unread);
+                }
+            }
+        }
+        for (folder, total) in result.iter_mut().zip(totals) {
+            folder.unread_count = total;
         }
         Ok(result)
     }
 
     /// Stores the folder membership resolved during one sync pass.
     pub fn set_chat_folders(&mut self, chat_id: i64, folder_ids: &[i64]) -> StorageResult<bool> {
-        Ok(self.conn.execute(
+        Ok(exec_cached(
+            &self.conn,
             "UPDATE chats SET folder_ids = ?2 WHERE id = ?1",
             params![chat_id, encode_folder_ids(folder_ids)],
         )? > 0)
@@ -348,8 +401,13 @@ impl Store {
     /// Drops every cached message of a chat and resets its preview/counters.
     pub fn clear_chat_messages(&mut self, chat_id: i64) -> StorageResult<()> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM messages WHERE chat_id = ?1", params![chat_id])?;
-        tx.execute(
+        exec_cached(
+            &tx,
+            "DELETE FROM messages WHERE chat_id = ?1",
+            params![chat_id],
+        )?;
+        exec_cached(
+            &tx,
             "UPDATE chats
              SET last_message_preview = '', last_message_ts = 0, last_message_id = 0,
                  unread_count = 0
@@ -388,7 +446,8 @@ impl Store {
         let tx = self.conn.transaction()?;
         let inserted = insert_message_tx(&tx, message)?;
         if inserted && increment_unread {
-            tx.execute(
+            exec_cached(
+                &tx,
                 "UPDATE chats
                  SET unread_count = unread_count + 1
                  WHERE id = ?1 AND archived = 0",
@@ -405,69 +464,162 @@ impl Store {
         message_id: i64,
         status: MessageStatus,
     ) -> StorageResult<bool> {
-        Ok(self.conn.execute(
+        Ok(exec_cached(
+            &self.conn,
             "UPDATE messages SET status = ?3 WHERE chat_id = ?1 AND id = ?2",
             params![chat_id, message_id, status.as_str()],
         )? > 0)
     }
 
     pub fn delete_message(&mut self, chat_id: i64, message_id: i64) -> StorageResult<bool> {
-        Ok(self.conn.execute(
+        Ok(exec_cached(
+            &self.conn,
             "DELETE FROM messages WHERE chat_id = ?1 AND id = ?2",
             params![chat_id, message_id],
         )? > 0)
     }
 
+    /// Deletes every cached message of a chat with `id <= max_id` and returns
+    /// how many rows were removed. When the visible last message is inside the
+    /// removed range, the dialog preview moves back to the newest remaining row.
+    pub fn delete_messages_until(&mut self, chat_id: i64, max_id: i64) -> StorageResult<usize> {
+        let tx = self.conn.transaction()?;
+        let removed = exec_cached(
+            &tx,
+            "DELETE FROM messages WHERE chat_id = ?1 AND id <= ?2",
+            params![chat_id, max_id],
+        )?;
+        if removed > 0 {
+            // One index lookup for all three preview columns instead of three
+            // correlated subqueries over the same "newest row" (v19 index
+            // `idx_messages_chat_sent_at` answers it without a sort).
+            let last: Option<(String, i64, i64)> = tx
+                .query_row(
+                    "SELECT text, sent_at, id FROM messages
+                     WHERE chat_id = ?1 ORDER BY sent_at DESC, id DESC LIMIT 1",
+                    params![chat_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let (preview, sent_at, message_id) = last.unwrap_or_default();
+            exec_cached(
+                &tx,
+                "UPDATE chats
+                 SET last_message_preview = ?2, last_message_ts = ?3, last_message_id = ?4
+                 WHERE id = ?1",
+                params![chat_id, preview, sent_at, message_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
     /// Anti-recall: keeps the row (and its text) but flags it as removed on the
     /// server. Returns false when the message was never cached.
     pub fn mark_message_deleted(&mut self, chat_id: i64, message_id: i64) -> StorageResult<bool> {
-        Ok(self.conn.execute(
-            "UPDATE messages SET deleted = 1, media_id = NULL, media_kind = NULL,
+        exec_cached(
+            &self.conn,
+            "UPDATE messages SET deleted = 1,
+                                 deleted_at = CAST(strftime('%s','now') AS INTEGER),
+                                 media_id = NULL, media_kind = NULL,
                                  media_size = NULL, media_mime = NULL, media_width = NULL,
-                                 media_height = NULL, media_duration = NULL, media_name = NULL
+                                 media_height = NULL, media_duration = NULL, media_name = NULL,
+                                 media_waveform = NULL
              WHERE chat_id = ?1 AND id = ?2",
             params![chat_id, message_id],
+        )?;
+        Ok(self.conn.changes() > 0)
+    }
+    /// Same as [`mark_message_deleted`] but with an explicit recall timestamp,
+    /// used by tests and backfills where the wall clock must be deterministic.
+    pub fn mark_message_deleted_at(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        deleted_at: i64,
+    ) -> StorageResult<bool> {
+        Ok(exec_cached(
+            &self.conn,
+            "UPDATE messages SET deleted = 1, deleted_at = ?3,
+                                 media_id = NULL, media_kind = NULL,
+                                 media_size = NULL, media_mime = NULL, media_width = NULL,
+                                 media_height = NULL, media_duration = NULL, media_name = NULL,
+                                 media_waveform = NULL
+             WHERE chat_id = ?1 AND id = ?2",
+            params![chat_id, message_id, deleted_at],
         )? > 0)
     }
 
-    /// Applies an edited message: keeps the previous text in `message_edits` and
-    /// rewrites the row's mutable fields. Missing rows are inserted so an edit
-    /// received before the original message is not lost.
+    /// Applies an edited message: keeps the previous state in `message_edits`
+    /// and rewrites the row's mutable fields. Missing rows are inserted so an
+    /// edit received before the original message is not lost.
+    ///
+    /// The read, the revision insert and the row update run inside one
+    /// `IMMEDIATE` transaction: with two connections on the same file, both
+    /// would otherwise read the old state and append duplicate revisions.
     pub fn apply_edit(&mut self, message: &Message) -> StorageResult<bool> {
-        let previous: Option<String> = self
+        let tx = self
             .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous: Option<(String, Option<String>, Option<String>)> = tx
             .query_row(
-                "SELECT text FROM messages WHERE chat_id = ?1 AND id = ?2",
+                "SELECT text, media_id, media_kind FROM messages WHERE chat_id = ?1 AND id = ?2",
                 params![message.chat_id, message.id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let text_changed = previous
-            .as_deref()
-            .map_or(message.edited, |text| text != message.text);
+        let Some((previous_text, previous_media_id, previous_media_kind)) = previous else {
+            insert_message_tx(&tx, message)?;
+            tx.commit()?;
+            return Ok(true);
+        };
+        let previous_media = previous_media_id.as_deref();
+        let incoming_media = message.media.as_ref().map(|media| media.id.as_str());
+        let text_changed = previous_text.as_str() != message.text;
+        let media_changed = previous_media != incoming_media;
+        let changed = text_changed || media_changed;
         let edited_at = message.sent_at;
-        match previous {
-            Some(ref text) if text == &message.text => {}
-            Some(text) => {
-                self.conn.execute(
-                    "INSERT OR IGNORE INTO message_edits (chat_id, message_id, text, edited_at)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![message.chat_id, message.id, text, edited_at],
-                )?;
-            }
-            None => {
-                return self.insert_message(message).map(|_| true);
-            }
-        }
+        // The row update and its revision are one write: a crash must not leave
+        // the new caption/media without the revision that explains it.
         let media = message.media.as_ref();
-        Ok(self.conn.execute(
+        if changed {
+            // Keep the state that was current before this edit. Revisions use
+            // their own key, so consecutive edits that share the server
+            // timestamp are both stored; a duplicate delivery has equal text
+            // and media and is skipped above.
+            exec_cached(
+                &tx,
+                "INSERT INTO message_edits
+                    (chat_id, message_id, text, edited_at, media_id, media_kind)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    message.chat_id,
+                    message.id,
+                    previous_text,
+                    edited_at,
+                    previous_media_id,
+                    previous_media_kind
+                ],
+            )?;
+        }
+        let updated = exec_cached(
+            &tx,
             "UPDATE messages
              SET text = ?3, outgoing = ?4, status = ?5, reply_to = ?6,
                  media_id = ?7, media_kind = ?8, media_size = ?9, media_mime = ?10,
                  media_width = ?11, media_height = ?12, media_duration = ?13, media_name = ?14,
                  media_spoiler = ?22,
                  edited = CASE WHEN ?15 THEN 1 ELSE edited END, reactions = ?16,
-                 markup = ?17, entities = ?18, reply_keyboard = ?19, forward_name = ?20, forward_id = ?21
+                 markup = ?17, entities = ?18, reply_keyboard = ?19,
+                 forward_name = COALESCE(NULLIF(TRIM(?20), ''), forward_name),
+                 forward_id = COALESCE(?21, forward_id),
+                 sender_name = COALESCE(?23, sender_name),
+                 web_title = ?24, web_description = ?25, web_url = ?26, web_site = ?27,
+                 contact_phone = ?28, contact_first = ?29, contact_last = ?30,
+                 contact_user_id = ?31,
+                 dice_emoticon = ?32, dice_value = ?33,
+                 geo_lat = ?34, geo_long = ?35, geo_title = ?36, geo_address = ?37,
+                 media_waveform = ?38
              WHERE chat_id = ?1 AND id = ?2",
             params![
                 message.chat_id,
@@ -484,7 +636,7 @@ impl Store {
                 media.and_then(|m| m.height).map(i64::from),
                 media.and_then(|m| m.duration_secs).map(i64::from),
                 media.and_then(|m| m.file_name.as_deref()),
-                text_changed as i64,
+                changed as i64,
                 encode_reactions(&message.reactions),
                 encode_markup(&message.markup),
                 encode_entities(&message.entities),
@@ -492,8 +644,50 @@ impl Store {
                 message.forward_from_name,
                 message.forward_from_id,
                 media.map(|m| m.spoiler as i64).unwrap_or(0),
+                message.sender_name,
+                message
+                    .web_page
+                    .as_ref()
+                    .and_then(|web| web.title.as_deref()),
+                message
+                    .web_page
+                    .as_ref()
+                    .and_then(|web| web.description.as_deref()),
+                message.web_page.as_ref().and_then(|web| web.url.as_deref()),
+                message
+                    .web_page
+                    .as_ref()
+                    .and_then(|web| web.site_name.as_deref()),
+                message
+                    .contact
+                    .as_ref()
+                    .map(|contact| contact.phone.as_str()),
+                message
+                    .contact
+                    .as_ref()
+                    .map(|contact| contact.first_name.as_str()),
+                message
+                    .contact
+                    .as_ref()
+                    .map(|contact| contact.last_name.as_str()),
+                message.contact.as_ref().map(|contact| contact.user_id),
+                message.dice.as_ref().map(|dice| dice.emoticon.as_str()),
+                message.dice.as_ref().map(|dice| dice.value),
+                message.location.as_ref().map(|geo| geo.lat),
+                message.location.as_ref().map(|geo| geo.long),
+                message
+                    .location
+                    .as_ref()
+                    .and_then(|geo| geo.title.as_deref()),
+                message
+                    .location
+                    .as_ref()
+                    .and_then(|geo| geo.address.as_deref()),
+                media.and_then(|m| m.waveform.as_deref()),
             ],
-        )? > 0)
+        )?;
+        tx.commit()?;
+        Ok(updated > 0)
     }
 
     /// Previous versions of an edited message, oldest first.
@@ -505,10 +699,40 @@ impl Store {
         let mut stmt = self.conn.prepare_cached(
             "SELECT edited_at, text FROM message_edits
              WHERE chat_id = ?1 AND message_id = ?2
-             ORDER BY edited_at ASC",
+             ORDER BY edited_at ASC, revision_id ASC",
         )?;
         let rows = stmt.query_map(params![chat_id, message_id], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row?);
+        }
+        Ok(result)
+    }
+
+    /// Revisions with the attachment that was current before each edit.
+    ///
+    /// Kept separate from [`Self::message_edits`] so the FFI-facing text-only
+    /// tuple stays stable; rows written before schema v12 have no media id and
+    /// rows written before v17 have no media kind.
+    pub fn message_revisions(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> StorageResult<Vec<EditedRevision>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT edited_at, text, media_id, media_kind FROM message_edits
+             WHERE chat_id = ?1 AND message_id = ?2
+             ORDER BY edited_at ASC, revision_id ASC",
+        )?;
+        let rows = stmt.query_map(params![chat_id, message_id], |row| {
+            Ok(EditedRevision {
+                edited_at: row.get(0)?,
+                text: row.get(1)?,
+                media_id: row.get(2)?,
+                media_kind: row.get(3)?,
+            })
         })?;
         let mut result = Vec::new();
         for row in rows {
@@ -527,18 +751,29 @@ impl Store {
     ) -> StorageResult<MessagePage> {
         let limit = limit.clamp(1, ayu_core::pagination::MAX_PAGE_SIZE) as i64;
         let fetch = limit + 1;
+        // `id < ?2` written as `id <= ?3` with a sentinel: `?2 IS NULL OR id < ?2`
+        // is not a usable range constraint for a *bound* parameter (the planner
+        // only sees a constant at prepare time), so every deep page would walk
+        // the chat index from the newest row down to the cursor. Message ids are
+        // positive, so `before_id - 1` (or `i64::MAX` for the first page) is the
+        // exact same predicate and keeps the index seek.
+        let upper = before_id.map(|id| id.saturating_sub(1)).unwrap_or(i64::MAX);
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, chat_id, sender_id, sent_at, text, outgoing, status, reply_to,
                     media_id, media_kind, media_size, media_mime,
                     media_width, media_height, media_duration, media_name, media_spoiler,
                     deleted, edited, reactions, markup, entities, reply_keyboard,
-                    forward_name, forward_id
+                    forward_name, forward_id, sender_name,
+                    web_title, web_description, web_url, web_site,
+                    contact_phone, contact_first, contact_last, contact_user_id,
+                    dice_emoticon, dice_value, geo_lat, geo_long, geo_title, geo_address,
+                    media_waveform
              FROM messages
-             WHERE chat_id = ?1 AND (?2 IS NULL OR id < ?2)
+             WHERE chat_id = ?1 AND id <= ?2
              ORDER BY id DESC
              LIMIT ?3",
         )?;
-        let rows = stmt.query_map(params![chat_id, before_id, fetch], map_message)?;
+        let rows = stmt.query_map(params![chat_id, upper, fetch], map_message)?;
         let mut messages = Vec::with_capacity(limit as usize);
         for row in rows {
             messages.push(row??);
@@ -559,6 +794,33 @@ impl Store {
         })
     }
 
+    /// Deletes anti-recall rows whose recall is older than `cutoff_unix` and
+    /// returns how many rows were removed. Live messages are never touched.
+    ///
+    /// Rows recalled before `deleted_at` existed fall back to their send date.
+    pub fn prune_deleted_messages(&self, cutoff_unix: i64) -> StorageResult<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let removed = exec_cached(
+            &tx,
+            "DELETE FROM messages
+             WHERE deleted = 1 AND COALESCE(deleted_at, sent_at) < ?1",
+            params![cutoff_unix],
+        )?;
+        // Revisions belong to the row and have no foreign key to it.
+        exec_cached(
+            &tx,
+            "DELETE FROM message_edits
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM messages
+                 WHERE messages.chat_id = message_edits.chat_id
+                   AND messages.id = message_edits.message_id
+             )",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
     /// Recalled messages kept by anti-recall, newest first, with chat titles.
     pub fn deleted_messages(&self, limit: u16) -> StorageResult<Vec<(String, Message)>> {
         let limit = limit.clamp(1, 500) as i64;
@@ -567,7 +829,12 @@ impl Store {
                     m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
                     m.media_mime, m.media_width, m.media_height, m.media_duration,
                     m.media_name, m.media_spoiler, m.deleted, m.edited, m.reactions, m.markup, m.entities, m.reply_keyboard,
-                    m.forward_name, m.forward_id, c.title
+                    m.forward_name, m.forward_id, m.sender_name,
+                    m.web_title, m.web_description, m.web_url, m.web_site,
+                    m.contact_phone, m.contact_first, m.contact_last, m.contact_user_id,
+                    m.dice_emoticon, m.dice_value, m.geo_lat, m.geo_long, m.geo_title, m.geo_address,
+                    m.media_waveform,
+                    c.title
              FROM messages m
              JOIN chats c ON c.id = m.chat_id
              WHERE m.deleted = 1
@@ -576,7 +843,7 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![limit], |row| {
             let message = map_message(row)?;
-            let chat_title: String = row.get(25)?;
+            let chat_title: String = row.get(41)?;
             Ok(message.map(|message| (chat_title, message)))
         })?;
         let mut result = Vec::new();
@@ -604,7 +871,12 @@ impl Store {
                     m.status, m.reply_to, m.media_id, m.media_kind, m.media_size,
                     m.media_mime, m.media_width, m.media_height, m.media_duration,
                     m.media_name, m.media_spoiler, m.deleted, m.edited, m.reactions, m.markup, m.entities, m.reply_keyboard,
-                    m.forward_name, m.forward_id, c.title
+                    m.forward_name, m.forward_id, m.sender_name,
+                    m.web_title, m.web_description, m.web_url, m.web_site,
+                    m.contact_phone, m.contact_first, m.contact_last, m.contact_user_id,
+                    m.dice_emoticon, m.dice_value, m.geo_lat, m.geo_long, m.geo_title, m.geo_address,
+                    m.media_waveform,
+                    c.title
              FROM messages m
              JOIN chats c ON c.id = m.chat_id
              WHERE m.text <> '' AND m.text LIKE ?1 ESCAPE '!'
@@ -613,7 +885,7 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![pattern, limit], |row| {
             let message = map_message(row)?;
-            let chat_title: String = row.get(25)?;
+            let chat_title: String = row.get(41)?;
             Ok(message.map(|message| MessageSearchHit {
                 chat_title,
                 message,
@@ -679,7 +951,7 @@ impl Store {
     pub fn set_settings(&mut self, entries: &[(&str, &str)], updated_at: i64) -> StorageResult<()> {
         let tx = self.conn.transaction()?;
         for (key, value) in entries {
-            tx.execute(
+            exec_cached(&tx,
                 "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
                 params![key, value, updated_at],
@@ -726,7 +998,8 @@ impl Store {
     }
 
     pub fn plugin_delete(&mut self, plugin_id: &str, key: &str) -> StorageResult<bool> {
-        Ok(self.conn.execute(
+        Ok(exec_cached(
+            &self.conn,
             "DELETE FROM plugin_kv WHERE plugin_id = ?1 AND key = ?2",
             params![plugin_id, key],
         )? > 0)
@@ -735,7 +1008,8 @@ impl Store {
     /// Removes all data owned by an uninstalled plugin. Never touches settings
     /// or message tables.
     pub fn plugin_clear(&mut self, plugin_id: &str) -> StorageResult<usize> {
-        Ok(self.conn.execute(
+        Ok(exec_cached(
+            &self.conn,
             "DELETE FROM plugin_kv WHERE plugin_id = ?1",
             params![plugin_id],
         )?)
@@ -780,6 +1054,18 @@ fn parse_folder_ids(raw: &str) -> Vec<i64> {
         .collect()
 }
 
+/// Runs one statement through the connection-level prepared-statement cache.
+/// Hot paths (message insert, dialog upsert, unread/status updates) execute the
+/// same SQL thousands of times per session; re-parsing it on every call is pure
+/// overhead that the cache removes.
+fn exec_cached(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> rusqlite::Result<usize> {
+    conn.prepare_cached(sql)?.execute(params)
+}
+
 fn is_busy(error: &StorageError) -> bool {
     matches!(
         error,
@@ -793,15 +1079,21 @@ fn is_busy(error: &StorageError) -> bool {
 
 fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> StorageResult<bool> {
     let media = message.media.as_ref();
-    let inserted = tx.execute(
+    let inserted = exec_cached(
+        tx,
         "INSERT OR IGNORE INTO messages
             (chat_id, id, sender_id, sent_at, text, outgoing, status, reply_to,
              media_id, media_kind, media_size, media_mime,
              media_width, media_height, media_duration, media_name, media_spoiler,
              deleted, edited, reactions, markup, entities, reply_keyboard,
-             forward_name, forward_id)
+             forward_name, forward_id, sender_name,
+             web_title, web_description, web_url, web_site,
+             contact_phone, contact_first, contact_last, contact_user_id,
+             dice_emoticon, dice_value, geo_lat, geo_long, geo_title, geo_address,
+             media_waveform)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+                  ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30,
+                 ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)",
         params![
             message.chat_id,
             message.id,
@@ -828,12 +1120,53 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
             encode_reply_keyboard(message.reply_keyboard.as_deref()),
             message.forward_from_name,
             message.forward_from_id,
+            message.sender_name,
+            message
+                .web_page
+                .as_ref()
+                .and_then(|web| web.title.as_deref()),
+            message
+                .web_page
+                .as_ref()
+                .and_then(|web| web.description.as_deref()),
+            message.web_page.as_ref().and_then(|web| web.url.as_deref()),
+            message
+                .web_page
+                .as_ref()
+                .and_then(|web| web.site_name.as_deref()),
+            message
+                .contact
+                .as_ref()
+                .map(|contact| contact.phone.as_str()),
+            message
+                .contact
+                .as_ref()
+                .map(|contact| contact.first_name.as_str()),
+            message
+                .contact
+                .as_ref()
+                .map(|contact| contact.last_name.as_str()),
+            message.contact.as_ref().map(|contact| contact.user_id),
+            message.dice.as_ref().map(|dice| dice.emoticon.as_str()),
+            message.dice.as_ref().map(|dice| dice.value),
+            message.location.as_ref().map(|geo| geo.lat),
+            message.location.as_ref().map(|geo| geo.long),
+            message
+                .location
+                .as_ref()
+                .and_then(|geo| geo.title.as_deref()),
+            message
+                .location
+                .as_ref()
+                .and_then(|geo| geo.address.as_deref()),
+            media.and_then(|m| m.waveform.as_deref()),
         ],
     )? > 0;
     if inserted {
         // Preview/denormalisation moves only forward in time; inserting an old
         // history page must not rewrite the visible dialog row.
-        tx.execute(
+        exec_cached(
+            tx,
             "UPDATE chats
              SET last_message_preview = CASE
                      WHEN ?2 > last_message_ts
@@ -847,6 +1180,71 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
                  updated_at = CASE WHEN ?2 > updated_at THEN ?2 ELSE updated_at END
              WHERE id = ?1",
             params![message.chat_id, message.sent_at, message.text, message.id],
+        )?;
+    } else if message.sender_name.is_some()
+        || message.forward_from_name.is_some()
+        || message.forward_from_id.is_some()
+        || message.web_page.is_some()
+        || message.contact.is_some()
+        || message.dice.is_some()
+        || message.location.is_some()
+        || message
+            .media
+            .as_ref()
+            .is_some_and(|media| media.waveform.is_some())
+    {
+        // The row was cached earlier from a live update or by an older schema
+        // that did not carry the peer name / forward source / link preview /
+        // contact card / waveform. History arrives with them, so fill the
+        // missing columns without overwriting what is there.
+        let web = message.web_page.as_ref();
+        let contact = message.contact.as_ref();
+        let dice = message.dice.as_ref();
+        let geo = message.location.as_ref();
+        exec_cached(
+            tx,
+            "UPDATE messages
+             SET sender_name = COALESCE(sender_name, ?3),
+                 web_title = COALESCE(web_title, ?4),
+                 web_description = COALESCE(web_description, ?5),
+                 web_url = COALESCE(web_url, ?6),
+                 web_site = COALESCE(web_site, ?7),
+                 contact_phone = COALESCE(contact_phone, ?8),
+                 contact_first = COALESCE(contact_first, ?9),
+                 contact_last = COALESCE(contact_last, ?10),
+                 contact_user_id = COALESCE(contact_user_id, ?11),
+                 dice_emoticon = COALESCE(dice_emoticon, ?12),
+                 dice_value = COALESCE(dice_value, ?13),
+                 geo_lat = COALESCE(geo_lat, ?14),
+                 geo_long = COALESCE(geo_long, ?15),
+                 geo_title = COALESCE(geo_title, ?16),
+                 geo_address = COALESCE(geo_address, ?17),
+                 forward_name = COALESCE(forward_name, NULLIF(TRIM(?18), '')),
+                 forward_id = COALESCE(forward_id, ?19),
+                 media_waveform = COALESCE(media_waveform, ?20)
+             WHERE chat_id = ?1 AND id = ?2",
+            params![
+                message.chat_id,
+                message.id,
+                message.sender_name,
+                web.and_then(|web| web.title.as_deref()),
+                web.and_then(|web| web.description.as_deref()),
+                web.and_then(|web| web.url.as_deref()),
+                web.and_then(|web| web.site_name.as_deref()),
+                contact.map(|contact| contact.phone.as_str()),
+                contact.map(|contact| contact.first_name.as_str()),
+                contact.map(|contact| contact.last_name.as_str()),
+                contact.map(|contact| contact.user_id),
+                dice.map(|dice| dice.emoticon.as_str()),
+                dice.map(|dice| dice.value),
+                geo.map(|geo| geo.lat),
+                geo.map(|geo| geo.long),
+                geo.and_then(|geo| geo.title.as_deref()),
+                geo.and_then(|geo| geo.address.as_deref()),
+                message.forward_from_name,
+                message.forward_from_id,
+                media.and_then(|media| media.waveform.as_deref()),
+            ],
         )?;
     }
     Ok(inserted)
@@ -909,8 +1307,56 @@ fn map_message(row: &Row<'_>) -> rusqlite::Result<Result<Message, StorageError>>
                     .and_then(|value| u32::try_from(value).ok()),
                 file_name: row.get::<_, Option<String>>(15)?,
                 spoiler: row.get::<_, i64>(16)? != 0,
+                waveform: row.get::<_, Option<Vec<u8>>>(40)?,
             })
         }
+    };
+    let web_title: Option<String> = row.get(26)?;
+    let web_description: Option<String> = row.get(27)?;
+    let web_url: Option<String> = row.get(28)?;
+    let web_site: Option<String> = row.get(29)?;
+    let web_page = if web_title.is_none()
+        && web_description.is_none()
+        && web_url.is_none()
+        && web_site.is_none()
+    {
+        None
+    } else {
+        Some(WebPagePreview {
+            title: web_title,
+            description: web_description,
+            url: web_url,
+            site_name: web_site,
+        })
+    };
+    let contact_phone: Option<String> = row.get(30)?;
+    let contact = match contact_phone {
+        None => None,
+        Some(phone) => Some(ContactCard {
+            phone,
+            first_name: row.get::<_, Option<String>>(31)?.unwrap_or_default(),
+            last_name: row.get::<_, Option<String>>(32)?.unwrap_or_default(),
+            user_id: row.get::<_, Option<i64>>(33)?.unwrap_or(0),
+        }),
+    };
+    let dice = match row.get::<_, Option<String>>(34)? {
+        None => None,
+        Some(emoticon) => Some(DiceRoll {
+            emoticon,
+            value: row
+                .get::<_, Option<i64>>(35)?
+                .and_then(|value| i32::try_from(value).ok())
+                .unwrap_or(0),
+        }),
+    };
+    let location = match row.get::<_, Option<f64>>(36)? {
+        None => None,
+        Some(lat) => Some(GeoPlace {
+            lat,
+            long: row.get::<_, Option<f64>>(37)?.unwrap_or(0.0),
+            title: row.get(38)?,
+            address: row.get(39)?,
+        }),
     };
     Ok(Ok(Message {
         id: row.get(0)?,
@@ -930,6 +1376,11 @@ fn map_message(row: &Row<'_>) -> rusqlite::Result<Result<Message, StorageError>>
         reply_keyboard: decode_reply_keyboard(&row.get::<_, String>(22)?),
         forward_from_name: row.get(23)?,
         forward_from_id: row.get(24)?,
+        sender_name: row.get(25)?,
+        web_page,
+        contact,
+        dice,
+        location,
     }))
 }
 
@@ -1080,6 +1531,11 @@ mod tests {
             reply_keyboard: None,
             forward_from_name: None,
             forward_from_id: None,
+            sender_name: None,
+            web_page: None,
+            contact: None,
+            dice: None,
+            location: None,
         }
     }
 
@@ -1087,7 +1543,7 @@ mod tests {
     fn opens_and_migrates() {
         let db = TempDb::path();
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 11);
+        assert_eq!(store.schema_version(), migrations::SCHEMA_VERSION);
         assert!(store.quick_check().unwrap());
     }
 
@@ -1142,6 +1598,36 @@ mod tests {
         assert_eq!(page.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2, 3]);
         let next = store.list_dialogs(false, 2, 2).unwrap();
         assert_eq!(next.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn deleting_a_history_range_moves_the_preview_back() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        store
+            .record_incoming(&message(10, 1, "old", 100, false), false)
+            .unwrap();
+        store
+            .record_incoming(&message(10, 2, "newer", 200, false), false)
+            .unwrap();
+        store
+            .record_incoming(&message(10, 3, "newest", 300, false), false)
+            .unwrap();
+        assert_eq!(
+            store.chat(10).unwrap().unwrap().last_message_preview,
+            "newest"
+        );
+
+        assert_eq!(2, store.delete_messages_until(10, 2).unwrap());
+        let stored = store.chat(10).unwrap().unwrap();
+        assert_eq!("newest", stored.last_message_preview);
+        assert_eq!(300, stored.last_message_ts);
+
+        assert_eq!(1, store.delete_messages_until(10, 3).unwrap());
+        let stored = store.chat(10).unwrap().unwrap();
+        assert_eq!("", stored.last_message_preview);
+        assert_eq!(0, stored.last_message_ts);
+        assert_eq!(0, stored.last_message_id);
     }
 
     #[test]
@@ -1214,6 +1700,7 @@ mod tests {
             duration_secs: None,
             file_name: None,
             spoiler: false,
+            waveform: None,
         });
         store.insert_message(&msg).unwrap();
         let page = store.load_messages(10, None, 10).unwrap();
@@ -1223,6 +1710,169 @@ mod tests {
         assert_eq!(media.size_bytes, 4096);
         assert_eq!(media.width, Some(1280));
         assert_eq!(media.height, Some(720));
+        assert_eq!(None, media.waveform);
+    }
+
+    fn voice(waveform: Option<Vec<u8>>) -> MediaRef {
+        MediaRef {
+            id: "900".into(),
+            kind: MediaKind::Voice,
+            size_bytes: 2048,
+            mime_type: "audio/ogg".into(),
+            width: None,
+            height: None,
+            duration_secs: Some(4),
+            file_name: None,
+            spoiler: false,
+            waveform,
+        }
+    }
+
+    /// The waveform is a BLOB column of its own: it must survive the roundtrip
+    /// byte for byte, sit next to a media row without one, and keep working
+    /// through `deleted_messages` and search (both re-select the column list).
+    #[test]
+    fn voice_waveform_roundtrips_and_absent_waveform_stays_none() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut note = message(10, 1, "", 100, false);
+        note.media = Some(voice(Some(vec![0, 5, 31])));
+        store.insert_message(&note).unwrap();
+        let mut silent = message(10, 2, "searchable note", 101, false);
+        silent.media = Some(voice(None));
+        store.insert_message(&silent).unwrap();
+
+        let page = store.load_messages(10, None, 10).unwrap();
+        let loaded = page
+            .messages
+            .iter()
+            .find(|row| row.id == 1)
+            .and_then(|row| row.media.as_ref())
+            .expect("voice note");
+        assert_eq!(Some(&vec![0, 5, 31]), loaded.waveform.as_ref());
+        let loaded = page
+            .messages
+            .iter()
+            .find(|row| row.id == 2)
+            .and_then(|row| row.media.as_ref())
+            .expect("voice note");
+        assert_eq!(None, loaded.waveform);
+
+        let hits = store.search_messages("searchable", 10).unwrap();
+        assert_eq!(1, hits.len());
+        assert_eq!(None, hits[0].message.media.as_ref().unwrap().waveform);
+
+        // Recall drops the media metadata, waveform included.
+        assert!(store.mark_message_deleted(10, 1).unwrap());
+        assert!(store.load_messages(10, None, 10).unwrap().messages[1]
+            .media
+            .is_none());
+    }
+
+    /// A voice note first cached before schema v18 (no BLOB) is filled in when
+    /// the same message arrives again from history with a waveform; bytes that
+    /// are already stored are never overwritten by a later delivery.
+    #[test]
+    fn redelivered_voice_note_backfills_the_waveform() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut legacy = message(10, 3, "", 100, false);
+        legacy.media = Some(voice(None));
+        store.insert_message(&legacy).unwrap();
+
+        let mut fresh = legacy.clone();
+        fresh.media = Some(voice(Some(vec![0, 5, 31])));
+        store.insert_message(&fresh).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(
+            Some(&vec![0, 5, 31]),
+            stored
+                .media
+                .as_ref()
+                .and_then(|media| media.waveform.as_ref())
+        );
+
+        let mut second = legacy;
+        second.media = Some(voice(Some(vec![1, 2, 3])));
+        store.insert_message(&second).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(
+            Some(&vec![0, 5, 31]),
+            stored
+                .media
+                .as_ref()
+                .and_then(|media| media.waveform.as_ref())
+        );
+    }
+
+    #[test]
+    fn sender_and_forward_names_roundtrip() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut msg = message(10, 2, "hello", 100, false);
+        msg.sender_name = Some("Соня".into());
+        msg.forward_from_name = Some("SIRUS".into());
+        msg.forward_from_id = Some(-1_000_000_000_123);
+        store.insert_message(&msg).unwrap();
+
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(stored.sender_name.as_deref(), Some("Соня"));
+        assert_eq!(stored.forward_from_name.as_deref(), Some("SIRUS"));
+        assert_eq!(stored.forward_from_id, Some(-1_000_000_000_123));
+
+        // The joined searches must keep their chat-title column aligned.
+        let hits = store.search_messages("hello", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].message.sender_name.as_deref(), Some("Соня"));
+        assert_eq!(hits[0].chat_title, "chat");
+    }
+
+    /// A history refresh can arrive without the peer table that produced the
+    /// label; it must not erase a name that is already cached.
+    #[test]
+    fn history_refresh_keeps_a_resolved_forward_name() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut resolved = message(10, 1, "forwarded", 100, false);
+        resolved.forward_from_name = Some("Channel".into());
+        resolved.forward_from_id = Some(-1_005_000);
+        store.record_incoming(&resolved, true).unwrap();
+
+        let mut blank = message(10, 1, "forwarded", 100, false);
+        blank.forward_from_id = Some(-1_005_000);
+        store.apply_edit(&blank).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(Some("Channel"), stored.forward_from_name.as_deref());
+
+        // Whitespace is not a name and must not overwrite one either.
+        blank.forward_from_name = Some("   ".into());
+        store.apply_edit(&blank).unwrap();
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(Some("Channel"), stored.forward_from_name.as_deref());
+    }
+
+    /// A live update caches the row before the peer table resolves the name;
+    /// the follow-up history insert must fill it in.
+    #[test]
+    fn later_name_fills_a_cached_forward_without_one() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut blank = message(10, 1, "forwarded", 100, false);
+        blank.forward_from_id = Some(-1_005_000);
+        store.insert_message(&blank).unwrap();
+        assert_eq!(
+            None,
+            store.load_messages(10, None, 10).unwrap().messages[0]
+                .forward_from_name
+                .as_deref()
+        );
+
+        let mut resolved = message(10, 1, "forwarded", 100, false);
+        resolved.forward_from_name = Some("Channel".into());
+        resolved.forward_from_id = Some(-1_005_000);
+        assert!(!store.insert_message(&resolved).unwrap());
+        let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(Some("Channel"), stored.forward_from_name.as_deref());
     }
 
     #[test]
@@ -1302,6 +1952,9 @@ mod tests {
                      ALTER TABLE messages DROP COLUMN media_duration;
                      ALTER TABLE messages DROP COLUMN media_name;
                      ALTER TABLE messages DROP COLUMN media_spoiler;
+                     -- v19 indexes reference columns this test removes, so they
+                     -- must go first (a real v1 database never had them).
+                     DROP INDEX IF EXISTS idx_messages_deleted;
                      ALTER TABLE messages DROP COLUMN deleted;
                      ALTER TABLE messages DROP COLUMN edited;
                      DROP TABLE IF EXISTS message_edits;
@@ -1311,12 +1964,29 @@ mod tests {
                      ALTER TABLE messages DROP COLUMN reply_keyboard;
                      ALTER TABLE messages DROP COLUMN forward_name;
                      ALTER TABLE messages DROP COLUMN forward_id;
+                     ALTER TABLE messages DROP COLUMN sender_name;
+                     ALTER TABLE messages DROP COLUMN deleted_at;
+                     ALTER TABLE messages DROP COLUMN web_title;
+                     ALTER TABLE messages DROP COLUMN web_description;
+                     ALTER TABLE messages DROP COLUMN web_url;
+                     ALTER TABLE messages DROP COLUMN web_site;
+                     ALTER TABLE messages DROP COLUMN contact_phone;
+                     ALTER TABLE messages DROP COLUMN contact_first;
+                     ALTER TABLE messages DROP COLUMN contact_last;
+                     ALTER TABLE messages DROP COLUMN contact_user_id;
+                     ALTER TABLE messages DROP COLUMN dice_emoticon;
+                     ALTER TABLE messages DROP COLUMN dice_value;
+                     ALTER TABLE messages DROP COLUMN geo_lat;
+                     ALTER TABLE messages DROP COLUMN geo_long;
+                     ALTER TABLE messages DROP COLUMN geo_title;
+                     ALTER TABLE messages DROP COLUMN geo_address;
+                     ALTER TABLE messages DROP COLUMN media_waveform;
                      PRAGMA user_version = 1;",
                 )
                 .unwrap();
         }
         let store = Store::open(&db.0).unwrap();
-        assert_eq!(store.schema_version(), 11);
+        assert_eq!(store.schema_version(), migrations::SCHEMA_VERSION);
         assert!(store.quick_check().unwrap());
         // Backfilled from the existing message, not left at 0.
         let migrated = store.chat(10).unwrap().unwrap();
@@ -1339,7 +2009,7 @@ mod tests {
                 .join()
                 .expect("thread panicked")
                 .expect("open failed");
-            assert_eq!(version, 11);
+            assert_eq!(version, migrations::SCHEMA_VERSION);
         }
     }
 
@@ -1457,6 +2127,7 @@ mod tests {
             duration_secs: None,
             file_name: None,
             spoiler: false,
+            waveform: None,
         });
         store.insert_message(&msg).unwrap();
         assert!(store.mark_message_deleted(10, 1).unwrap());
@@ -1470,6 +2141,69 @@ mod tests {
         );
         // A second recall event for the same id is a no-op but not an error.
         assert!(store.mark_message_deleted(10, 1).unwrap());
+    }
+
+    #[test]
+    fn retention_prunes_only_old_deleted_rows() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        for (id, sent_at) in [(1, 100), (2, 200), (3, 300)] {
+            store
+                .insert_message(&message(10, id, "kept", sent_at, false))
+                .unwrap();
+        }
+        store
+            .insert_message(&message(10, 4, "live", 100, false))
+            .unwrap();
+        assert!(store.mark_message_deleted_at(10, 1, 1_000).unwrap());
+        assert!(store.mark_message_deleted_at(10, 2, 2_000).unwrap());
+        assert!(store.mark_message_deleted_at(10, 3, 3_000).unwrap());
+
+        // Cutoff 2_500 counts from the recall time: two old recalls go, the
+        // newest one stays even though the message itself was sent long ago.
+        assert_eq!(store.prune_deleted_messages(2_500).unwrap(), 2);
+        let kept: Vec<i64> = store
+            .deleted_messages(10)
+            .unwrap()
+            .into_iter()
+            .map(|(_, message)| message.id)
+            .collect();
+        assert_eq!(kept, vec![3]);
+        // A live message with the same old timestamp is untouched.
+        assert_eq!(store.load_messages(10, None, 10).unwrap().messages.len(), 2);
+        // Running it again is a no-op.
+        assert_eq!(store.prune_deleted_messages(2_500).unwrap(), 0);
+    }
+
+    #[test]
+    fn history_backfills_sender_name_without_rewriting_the_row() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        // Live update arrives without the peer name.
+        let mut live = message(10, 1, "hi", 100, false);
+        live.sender_name = None;
+        store.insert_message(&live).unwrap();
+        // History for the same id carries it; the insert is ignored but the name
+        // gap is filled.
+        let mut history = message(10, 1, "hi", 100, false);
+        history.sender_name = Some("Соня".into());
+        assert!(!store.insert_message(&history).unwrap());
+        assert_eq!(
+            store.load_messages(10, None, 10).unwrap().messages[0]
+                .sender_name
+                .as_deref(),
+            Some("Соня")
+        );
+        // A later edit without a name must not erase the known author.
+        let mut edit = message(10, 1, "edited", 200, false);
+        edit.sender_name = None;
+        store.apply_edit(&edit).unwrap();
+        assert_eq!(
+            store.load_messages(10, None, 10).unwrap().messages[0]
+                .sender_name
+                .as_deref(),
+            Some("Соня")
+        );
     }
 
     #[test]
@@ -1606,12 +2340,14 @@ mod tests {
                 offset: 0,
                 length: 4,
                 url: None,
+                document_id: None,
             },
             MessageEntity {
                 kind: EntityKind::TextUrl,
                 offset: 5,
                 length: 4,
                 url: Some("https://example.com".into()),
+                document_id: None,
             },
         ];
         store.insert_message(&msg).unwrap();
@@ -1623,5 +2359,759 @@ mod tests {
         store.apply_edit(&edited).unwrap();
         let stored = &store.load_messages(10, None, 10).unwrap().messages[0];
         assert!(stored.entities.is_empty());
+    }
+
+    /// The incoming path in `telegram_poll_updates` calls
+    /// `mark_message_deleted` for every `RemoteUpdate::MessageDeleted` while
+    /// anti-recall keeps the row. Telegram may deliver the same deletion twice;
+    /// after a reopen exactly one row must remain with its original text, and a
+    /// different dialog that happens to use the same message id must be intact.
+    #[test]
+    fn duplicate_incoming_delete_keeps_one_row_and_original_text() {
+        let db = TempDb::path();
+        let mut store = Store::open(&db.0).unwrap();
+        store.upsert_chat(&chat(1, "First"), 1).unwrap();
+        store.upsert_chat(&chat(2, "Second"), 1).unwrap();
+        store
+            .insert_message(&message(1, 7, "original text", 100, false))
+            .unwrap();
+        store
+            .insert_message(&message(2, 7, "other dialog", 100, false))
+            .unwrap();
+
+        // Two identical incoming deletions (the FFI loop applies each update).
+        store.mark_message_deleted(1, 7).unwrap();
+        store.mark_message_deleted(1, 7).unwrap();
+        drop(store);
+
+        let store = Store::open(&db.0).unwrap();
+        let history = store.load_messages(1, None, 10).unwrap();
+        assert_eq!(1, history.messages.len());
+        let kept = &history.messages[0];
+        assert_eq!(7, kept.id);
+        assert_eq!(1, kept.chat_id);
+        assert_eq!("original text", kept.text);
+        assert!(kept.deleted);
+
+        let deleted = store.deleted_messages(10).unwrap();
+        assert_eq!(1, deleted.len());
+        assert_eq!(1, deleted[0].1.chat_id);
+        assert_eq!(7, deleted[0].1.id);
+
+        let untouched = store.load_messages(2, None, 10).unwrap();
+        assert_eq!(1, untouched.messages.len());
+        assert_eq!("other dialog", untouched.messages[0].text);
+        assert!(!untouched.messages[0].deleted);
+    }
+
+    fn photo(id: &str) -> MediaRef {
+        MediaRef {
+            id: id.to_string(),
+            kind: MediaKind::Photo,
+            size_bytes: 1024,
+            mime_type: "image/jpeg".into(),
+            width: Some(800),
+            height: Some(600),
+            duration_secs: None,
+            file_name: None,
+            spoiler: false,
+            waveform: None,
+        }
+    }
+
+    /// Two consecutive media-only edits share the server timestamp
+    /// (`message.date()`), which the old primary key treated as a duplicate.
+    /// Both previous attachments must survive, in order, through a reopen.
+    #[test]
+    fn consecutive_media_edits_with_same_timestamp_both_survive() {
+        let db = TempDb::path();
+        let mut store = Store::open(&db.0).unwrap();
+        store.upsert_chat(&chat(1, "Media"), 1).unwrap();
+        let mut original = message(1, 5, "caption", 100, false);
+        original.media = Some(photo("A"));
+        store.insert_message(&original).unwrap();
+
+        let mut b = original.clone();
+        b.sent_at = 100;
+        b.media = Some(photo("B"));
+        store.apply_edit(&b).unwrap();
+        store.apply_edit(&b).unwrap();
+
+        let mut c = original.clone();
+        c.sent_at = 100;
+        c.media = Some(photo("C"));
+        store.apply_edit(&c).unwrap();
+        store.apply_edit(&c).unwrap();
+        drop(store);
+
+        let store = Store::open(&db.0).unwrap();
+        let current = &store.load_messages(1, None, 10).unwrap().messages[0];
+        assert_eq!("caption", current.text);
+        assert_eq!(Some("C"), current.media.as_ref().map(|m| m.id.as_str()));
+        assert!(current.edited);
+
+        let revisions = store.message_revisions(1, 5).unwrap();
+        assert_eq!(2, revisions.len(), "photos A and B must both be kept");
+        assert_eq!(Some("A"), revisions[0].media_id.as_deref());
+        assert_eq!(Some("B"), revisions[1].media_id.as_deref());
+        assert_eq!(Some("photo"), revisions[0].media_kind.as_deref());
+        assert_eq!(Some("photo"), revisions[1].media_kind.as_deref());
+        assert_eq!(100, revisions[0].edited_at);
+        assert_eq!(100, revisions[1].edited_at);
+        // The text-only view used by the FFI sees the same two revisions.
+        assert_eq!(2, store.message_edits(1, 5).unwrap().len());
+    }
+
+    /// The revision keeps the kind of the attachment that was current before
+    /// the edit, so the history can label it even when the message row has
+    /// already switched to a different kind.
+    #[test]
+    fn apply_edit_records_previous_media_kind() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(1, "Kinds"), 1).unwrap();
+        let mut original = message(1, 5, "caption", 100, false);
+        original.media = Some(photo("A"));
+        store.insert_message(&original).unwrap();
+
+        let mut video = photo("B");
+        video.kind = MediaKind::Video;
+        video.mime_type = "video/mp4".into();
+        let mut edited = message(1, 5, "new caption", 101, false);
+        edited.media = Some(video);
+        store.apply_edit(&edited).unwrap();
+
+        let revisions = store.message_revisions(1, 5).unwrap();
+        assert_eq!(1, revisions.len());
+        assert_eq!(Some("A"), revisions[0].media_id.as_deref());
+        assert_eq!(Some("photo"), revisions[0].media_kind.as_deref());
+    }
+
+    /// A later text-only edit appends a revision but must not touch the kind
+    /// recorded on earlier ones; the appended revision inherits the kind that
+    /// is still current on the message.
+    #[test]
+    fn text_only_edit_keeps_previous_revision_media_kind() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(1, "Text"), 1).unwrap();
+        let mut original = message(1, 5, "caption", 100, false);
+        original.media = Some(photo("A"));
+        store.insert_message(&original).unwrap();
+
+        let mut video = photo("B");
+        video.kind = MediaKind::Video;
+        video.mime_type = "video/mp4".into();
+        let mut replaced = message(1, 5, "caption", 100, false);
+        replaced.media = Some(video.clone());
+        store.apply_edit(&replaced).unwrap();
+
+        // Same attachment, new text: only the caption changes.
+        let mut text_only = message(1, 5, "better caption", 101, false);
+        text_only.media = Some(video);
+        store.apply_edit(&text_only).unwrap();
+
+        let revisions = store.message_revisions(1, 5).unwrap();
+        assert_eq!(2, revisions.len());
+        assert_eq!("caption", revisions[0].text);
+        assert_eq!(Some("A"), revisions[0].media_id.as_deref());
+        assert_eq!(Some("photo"), revisions[0].media_kind.as_deref());
+        assert_eq!("caption", revisions[1].text);
+        assert_eq!(Some("B"), revisions[1].media_id.as_deref());
+        assert_eq!(Some("video"), revisions[1].media_kind.as_deref());
+    }
+
+    /// Two connections on the same file apply the same edit concurrently. The
+    /// IMMEDIATE transaction makes the second one read the already-updated row,
+    /// so only the original state is recorded once.
+    #[test]
+    fn concurrent_identical_edit_from_two_connections_adds_one_revision() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "Race"), 1).unwrap();
+            let mut original = message(1, 5, "caption", 100, false);
+            original.media = Some(photo("A"));
+            store.insert_message(&original).unwrap();
+        }
+        let mut first = Store::open(&db.0).unwrap();
+        let mut second = Store::open(&db.0).unwrap();
+        let mut edited = message(1, 5, "caption", 100, false);
+        edited.media = Some(photo("B"));
+        let first_edit = edited.clone();
+        let second_edit = edited;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let first_barrier = barrier.clone();
+        let second_barrier = barrier.clone();
+        let one = std::thread::spawn(move || {
+            first_barrier.wait();
+            first.apply_edit(&first_edit)
+        });
+        let two = std::thread::spawn(move || {
+            second_barrier.wait();
+            second.apply_edit(&second_edit)
+        });
+        assert!(one.join().expect("first store panicked").unwrap());
+        assert!(two.join().expect("second store panicked").unwrap());
+
+        let store = Store::open(&db.0).unwrap();
+        let current = &store.load_messages(1, None, 10).unwrap().messages[0];
+        assert_eq!(Some("B"), current.media.as_ref().map(|m| m.id.as_str()));
+        let revisions = store.message_revisions(1, 5).unwrap();
+        assert_eq!(
+            1,
+            revisions.len(),
+            "the duplicate edit must not add a revision"
+        );
+        assert_eq!(Some("A"), revisions[0].media_id.as_deref());
+    }
+
+    /// A real file database at schema v11 with one text revision, then reopened
+    /// so the v12 migration rebuilds `message_edits`. The legacy row must
+    /// survive without a media id, and the first edit after the upgrade must be
+    /// recorded even though it carries the same server timestamp.
+    #[test]
+    fn v11_revisions_survive_migration_and_first_edit_after_upgrade() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "Legacy"), 1).unwrap();
+            let mut current = message(1, 5, "caption", 100, false);
+            current.media = Some(photo("A"));
+            store.insert_message(&current).unwrap();
+            // v11 shape: no revision id, no media column, timestamp in the key.
+            store
+                .conn
+                .execute_batch(
+                    "DROP TABLE message_edits;
+                     CREATE TABLE message_edits (
+                         chat_id    INTEGER NOT NULL,
+                         message_id INTEGER NOT NULL,
+                         text       TEXT    NOT NULL,
+                         edited_at  INTEGER NOT NULL,
+                         PRIMARY KEY (chat_id, message_id, edited_at)
+                     ) WITHOUT ROWID;
+                     INSERT INTO message_edits (chat_id, message_id, text, edited_at)
+                         VALUES (1, 5, 'original caption', 100);
+                     ALTER TABLE messages DROP COLUMN sender_name;
+                     ALTER TABLE messages DROP COLUMN deleted_at;
+                     ALTER TABLE messages DROP COLUMN web_title;
+                     ALTER TABLE messages DROP COLUMN web_description;
+                     ALTER TABLE messages DROP COLUMN web_url;
+                     ALTER TABLE messages DROP COLUMN web_site;
+                     ALTER TABLE messages DROP COLUMN contact_phone;
+                     ALTER TABLE messages DROP COLUMN contact_first;
+                     ALTER TABLE messages DROP COLUMN contact_last;
+                     ALTER TABLE messages DROP COLUMN contact_user_id;
+                     ALTER TABLE messages DROP COLUMN dice_emoticon;
+                     ALTER TABLE messages DROP COLUMN dice_value;
+                     ALTER TABLE messages DROP COLUMN geo_lat;
+                     ALTER TABLE messages DROP COLUMN geo_long;
+                     ALTER TABLE messages DROP COLUMN geo_title;
+                     ALTER TABLE messages DROP COLUMN geo_address;
+                     ALTER TABLE messages DROP COLUMN media_waveform;
+                     PRAGMA user_version = 11;",
+                )
+                .unwrap();
+        }
+
+        let mut store = Store::open(&db.0).unwrap();
+        assert_eq!(store.schema_version(), migrations::SCHEMA_VERSION);
+        let legacy = store.message_revisions(1, 5).unwrap();
+        assert_eq!(1, legacy.len());
+        assert_eq!("original caption", legacy[0].text);
+        assert_eq!(100, legacy[0].edited_at);
+        assert_eq!(None, legacy[0].media_id);
+
+        let mut edited = message(1, 5, "caption", 100, false);
+        edited.media = Some(photo("B"));
+        store.apply_edit(&edited).unwrap();
+        drop(store);
+
+        let store = Store::open(&db.0).unwrap();
+        let revisions = store.message_revisions(1, 5).unwrap();
+        assert_eq!(2, revisions.len());
+        assert_eq!("original caption", revisions[0].text);
+        assert_eq!(None, revisions[0].media_id);
+        assert_eq!(None, revisions[0].media_kind);
+        assert_eq!("caption", revisions[1].text);
+        assert_eq!(Some("A"), revisions[1].media_id.as_deref());
+        assert_eq!(Some("photo"), revisions[1].media_kind.as_deref());
+        let current = &store.load_messages(1, None, 10).unwrap().messages[0];
+        assert_eq!(Some("B"), current.media.as_ref().map(|m| m.id.as_str()));
+    }
+
+    /// Schema v16 stored the revision media id without its kind. The upgrade
+    /// must keep those rows readable (kind unknown) and start filling the kind
+    /// on the next edit.
+    #[test]
+    fn v16_revisions_gain_media_kind_on_upgrade() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "V16"), 1).unwrap();
+            let mut current = message(1, 5, "caption", 100, false);
+            current.media = Some(photo("A"));
+            store.insert_message(&current).unwrap();
+            let mut edited = message(1, 5, "edited caption", 101, false);
+            edited.media = Some(photo("B"));
+            store.apply_edit(&edited).unwrap();
+            // Rebuild the v16 shape: revisions have a media id but no kind.
+            store
+                .conn
+                .execute_batch(
+                    "ALTER TABLE message_edits DROP COLUMN media_kind;
+                     ALTER TABLE messages DROP COLUMN media_waveform;
+                     PRAGMA user_version = 16;",
+                )
+                .unwrap();
+        }
+
+        let mut store = Store::open(&db.0).unwrap();
+        assert_eq!(migrations::SCHEMA_VERSION, store.schema_version());
+        let legacy = store.message_revisions(1, 5).unwrap();
+        assert_eq!(1, legacy.len());
+        assert_eq!("caption", legacy[0].text);
+        assert_eq!(Some("A"), legacy[0].media_id.as_deref());
+        assert_eq!(None, legacy[0].media_kind);
+
+        let mut edited = message(1, 5, "third caption", 102, false);
+        edited.media = Some(photo("C"));
+        store.apply_edit(&edited).unwrap();
+
+        let revisions = store.message_revisions(1, 5).unwrap();
+        assert_eq!(2, revisions.len());
+        assert_eq!(None, revisions[0].media_kind, "legacy row stays untouched");
+        assert_eq!(Some("B"), revisions[1].media_id.as_deref());
+        assert_eq!(Some("photo"), revisions[1].media_kind.as_deref());
+    }
+
+    /// Schema v17 had no waveform column. The upgrade must leave existing rows
+    /// readable with `None` and let new writes persist the bytes.
+    #[test]
+    fn v17_messages_gain_waveform_on_upgrade() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "V17"), 1).unwrap();
+            let mut legacy = message(1, 1, "old note", 100, false);
+            legacy.media = Some(voice(None));
+            store.insert_message(&legacy).unwrap();
+            store
+                .conn
+                .execute_batch(
+                    "ALTER TABLE messages DROP COLUMN media_waveform;
+                     PRAGMA user_version = 17;",
+                )
+                .unwrap();
+        }
+
+        let mut store = Store::open(&db.0).unwrap();
+        assert_eq!(migrations::SCHEMA_VERSION, store.schema_version());
+        let page = store.load_messages(1, None, 10).unwrap();
+        let media = page.messages[0].media.as_ref().expect("legacy media");
+        assert_eq!(MediaKind::Voice, media.kind);
+        assert_eq!(None, media.waveform, "legacy row has no waveform");
+
+        let mut fresh = message(1, 2, "", 101, false);
+        fresh.media = Some(voice(Some(vec![0, 5, 31])));
+        store.insert_message(&fresh).unwrap();
+        drop(store);
+
+        let store = Store::open(&db.0).unwrap();
+        let page = store.load_messages(1, None, 10).unwrap();
+        let media = page
+            .messages
+            .iter()
+            .find(|row| row.id == 2)
+            .and_then(|row| row.media.as_ref())
+            .expect("new voice note");
+        assert_eq!(Some(&vec![0, 5, 31]), media.waveform.as_ref());
+    }
+
+    fn web_page() -> WebPagePreview {
+        WebPagePreview {
+            title: Some("Preview title".into()),
+            description: Some("Short description".into()),
+            url: Some("https://example.com/story".into()),
+            site_name: Some("Example".into()),
+        }
+    }
+
+    /// The preview columns come after `sender_name`, which earlier migrations
+    /// introduced; a row must map every column back to the right field.
+    #[test]
+    fn web_page_roundtrips_alongside_names_and_recall_state() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut msg = message(10, 1, "https://example.com/story", 100, false);
+        msg.web_page = Some(web_page());
+        msg.sender_name = Some("Alice".into());
+        msg.forward_from_name = Some("Channel".into());
+        msg.forward_from_id = Some(-1_005_000);
+        msg.deleted = true;
+        store.insert_message(&msg).unwrap();
+
+        let loaded = &store.load_messages(10, None, 10).unwrap().messages[0];
+        assert_eq!(loaded, &msg);
+        assert_eq!(Some(&web_page()), loaded.web_page.as_ref());
+        assert_eq!(Some("Alice"), loaded.sender_name.as_deref());
+        assert_eq!(Some("Channel"), loaded.forward_from_name.as_deref());
+        assert_eq!(Some(-1_005_000), loaded.forward_from_id);
+        assert!(loaded.deleted);
+
+        // `deleted_messages` and `search_messages` append the chat title after
+        // the message columns; the offset must still point at it.
+        let recalled = store.deleted_messages(10).unwrap();
+        assert_eq!(1, recalled.len());
+        assert_eq!("chat", recalled[0].0);
+        assert_eq!(msg.id, recalled[0].1.id);
+        let hits = store.search_messages("example", 10).unwrap();
+        assert_eq!(1, hits.len());
+        assert_eq!("chat", hits[0].chat_title);
+        assert_eq!(Some(&web_page()), hits[0].message.web_page.as_ref());
+    }
+
+    #[test]
+    fn web_page_survives_reopen() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "Alice"), 0).unwrap();
+            let mut msg = message(1, 7, "read this", 50, false);
+            msg.web_page = Some(web_page());
+            store.insert_message(&msg).unwrap();
+        }
+        let store = Store::open(&db.0).unwrap();
+        let loaded = &store.load_messages(1, None, 10).unwrap().messages[0];
+        assert_eq!(Some(&web_page()), loaded.web_page.as_ref());
+    }
+
+    /// A row cached before previews were persisted (or arriving first as a live
+    /// update) gains the preview from a later history fetch, but an existing
+    /// preview is never overwritten.
+    #[test]
+    fn history_backfills_a_missing_web_page() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(1, "Alice"), 0).unwrap();
+        store
+            .insert_message(&message(1, 5, "text", 100, false))
+            .unwrap();
+        let mut with_preview = message(1, 5, "text", 100, false);
+        with_preview.web_page = Some(web_page());
+        assert!(!store.insert_message(&with_preview).unwrap());
+        let loaded = &store.load_messages(1, None, 10).unwrap().messages[0];
+        assert_eq!(Some(&web_page()), loaded.web_page.as_ref());
+
+        let mut other = message(1, 5, "text", 100, false);
+        other.web_page = Some(WebPagePreview {
+            title: Some("Replacement".into()),
+            ..web_page()
+        });
+        store.insert_message(&other).unwrap();
+        let loaded = &store.load_messages(1, None, 10).unwrap().messages[0];
+        assert_eq!(Some(&web_page()), loaded.web_page.as_ref());
+    }
+
+    /// A database written by schema v14 has no preview columns. Reopening must
+    /// add them without touching the existing row, and new rows must carry the
+    /// preview.
+    #[test]
+    fn v14_database_gains_web_page_columns() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "Legacy"), 0).unwrap();
+            let mut msg = message(1, 3, "old message", 100, false);
+            msg.sender_name = Some("Alice".into());
+            msg.web_page = Some(web_page());
+            store.insert_message(&msg).unwrap();
+            store
+                .conn
+                .execute_batch(
+                    "ALTER TABLE messages DROP COLUMN web_title;
+                     ALTER TABLE messages DROP COLUMN web_description;
+                     ALTER TABLE messages DROP COLUMN web_url;
+                     ALTER TABLE messages DROP COLUMN web_site;
+                     ALTER TABLE messages DROP COLUMN contact_phone;
+                     ALTER TABLE messages DROP COLUMN contact_first;
+                     ALTER TABLE messages DROP COLUMN contact_last;
+                     ALTER TABLE messages DROP COLUMN contact_user_id;
+                     ALTER TABLE messages DROP COLUMN dice_emoticon;
+                     ALTER TABLE messages DROP COLUMN dice_value;
+                     ALTER TABLE messages DROP COLUMN geo_lat;
+                     ALTER TABLE messages DROP COLUMN geo_long;
+                     ALTER TABLE messages DROP COLUMN geo_title;
+                     ALTER TABLE messages DROP COLUMN geo_address;
+                     ALTER TABLE message_edits DROP COLUMN media_kind;
+                     ALTER TABLE messages DROP COLUMN media_waveform;
+                     PRAGMA user_version = 14;",
+                )
+                .unwrap();
+        }
+
+        let mut store = Store::open(&db.0).unwrap();
+        assert_eq!(migrations::SCHEMA_VERSION, store.schema_version());
+        let legacy = &store.load_messages(1, None, 10).unwrap().messages[0];
+        assert_eq!(None, legacy.web_page);
+        assert_eq!(Some("Alice"), legacy.sender_name.as_deref());
+        assert_eq!("old message", legacy.text);
+
+        let mut msg = message(1, 4, "new message", 101, false);
+        msg.web_page = Some(web_page());
+        assert!(store.insert_message(&msg).unwrap());
+        let page = store.load_messages(1, None, 10).unwrap();
+        assert_eq!(Some(&web_page()), page.messages[0].web_page.as_ref());
+        assert!(store.quick_check().unwrap());
+    }
+
+    fn contact_card() -> ContactCard {
+        ContactCard {
+            phone: "+15551234567".into(),
+            first_name: "Alice".into(),
+            last_name: "Smith".into(),
+            user_id: 42,
+        }
+    }
+
+    fn dice_roll() -> DiceRoll {
+        DiceRoll {
+            emoticon: "🎲".into(),
+            value: 4,
+        }
+    }
+
+    fn geo_place() -> GeoPlace {
+        GeoPlace {
+            lat: 55.75,
+            long: 37.62,
+            title: Some("Cafe".into()),
+            address: Some("Main street 1".into()),
+        }
+    }
+
+    /// The ten card columns follow `web_site`, so every column must map back to
+    /// its field and the chat title appended by `deleted_messages` /
+    /// `search_messages` must sit after all 40 message columns.
+    #[test]
+    fn cards_roundtrip_alongside_names_and_recall_state() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+
+        let mut contact = message(10, 1, "Alice Smith", 100, false);
+        contact.contact = Some(contact_card());
+        contact.sender_name = Some("Bob".into());
+        contact.deleted = true;
+        store.insert_message(&contact).unwrap();
+
+        let mut dice = message(10, 2, "🎲 4", 101, false);
+        dice.dice = Some(dice_roll());
+        store.insert_message(&dice).unwrap();
+
+        let mut geo = message(10, 3, "Cafe", 102, false);
+        geo.location = Some(geo_place());
+        store.insert_message(&geo).unwrap();
+
+        let page = store.load_messages(10, None, 10).unwrap();
+        let by_id = |id: i64| {
+            page.messages
+                .iter()
+                .find(|message| message.id == id)
+                .expect("stored row")
+        };
+        assert_eq!(by_id(1).contact.as_ref(), Some(&contact_card()));
+        assert_eq!(Some("Bob"), by_id(1).sender_name.as_deref());
+        assert_eq!(by_id(2).dice.as_ref(), Some(&dice_roll()));
+        assert_eq!(by_id(3).location.as_ref(), Some(&geo_place()));
+        // Columns of the other card kinds stay empty for a row.
+        assert_eq!(None, by_id(1).dice);
+        assert_eq!(None, by_id(1).location);
+        assert_eq!(None, by_id(2).contact);
+        assert_eq!(None, by_id(2).location);
+        assert_eq!(None, by_id(3).contact);
+        assert_eq!(None, by_id(3).dice);
+
+        let recalled = store.deleted_messages(10).unwrap();
+        assert_eq!(1, recalled.len());
+        assert_eq!("chat", recalled[0].0);
+        assert_eq!(Some(&contact_card()), recalled[0].1.contact.as_ref());
+        let hits = store.search_messages("Cafe", 10).unwrap();
+        assert_eq!(1, hits.len());
+        assert_eq!("chat", hits[0].chat_title);
+        assert_eq!(Some(&geo_place()), hits[0].message.location.as_ref());
+    }
+
+    #[test]
+    fn cards_survive_reopen() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "Alice"), 0).unwrap();
+            let mut too = message(1, 1, "Alice Smith", 50, false);
+            too.contact = Some(contact_card());
+            store.insert_message(&too).unwrap();
+            let mut roll = message(1, 2, "🎲 4", 51, false);
+            roll.dice = Some(dice_roll());
+            store.insert_message(&roll).unwrap();
+            let mut place = message(1, 3, "Cafe", 52, false);
+            place.location = Some(geo_place());
+            store.insert_message(&place).unwrap();
+        }
+        let store = Store::open(&db.0).unwrap();
+        let page = store.load_messages(1, None, 10).unwrap();
+        let by_id = |id: i64| {
+            page.messages
+                .iter()
+                .find(|message| message.id == id)
+                .expect("stored row")
+        };
+        assert_eq!(Some(&contact_card()), by_id(1).contact.as_ref());
+        assert_eq!(Some(&dice_roll()), by_id(2).dice.as_ref());
+        assert_eq!(Some(&geo_place()), by_id(3).location.as_ref());
+    }
+
+    /// An edit rewrites the card columns too; a stale row must not keep the
+    /// previous dice value or venue.
+    #[test]
+    fn apply_edit_rewrites_card_fields() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(1, "Alice"), 0).unwrap();
+        let mut roll = message(1, 1, "🎲 4", 50, false);
+        roll.dice = Some(dice_roll());
+        store.insert_message(&roll).unwrap();
+
+        let mut edited = roll.clone();
+        edited.text = "🎲 6".into();
+        edited.dice = Some(DiceRoll {
+            emoticon: "🎲".into(),
+            value: 6,
+        });
+        assert!(store.apply_edit(&edited).unwrap());
+
+        let loaded = &store.load_messages(1, None, 10).unwrap().messages[0];
+        assert_eq!(Some(6), loaded.dice.as_ref().map(|dice| dice.value));
+        assert_eq!("🎲 6", loaded.text);
+    }
+
+    /// A database written by schema v15 has no card columns. Reopening must add
+    /// them and keep the existing row readable.
+    #[test]
+    fn v15_database_gains_card_columns() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(1, "Legacy"), 0).unwrap();
+            let mut msg = message(1, 3, "old message", 100, false);
+            msg.sender_name = Some("Alice".into());
+            store.insert_message(&msg).unwrap();
+            store
+                .conn
+                .execute_batch(
+                    "ALTER TABLE messages DROP COLUMN contact_phone;
+                     ALTER TABLE messages DROP COLUMN contact_first;
+                     ALTER TABLE messages DROP COLUMN contact_last;
+                     ALTER TABLE messages DROP COLUMN contact_user_id;
+                     ALTER TABLE messages DROP COLUMN dice_emoticon;
+                     ALTER TABLE messages DROP COLUMN dice_value;
+                     ALTER TABLE messages DROP COLUMN geo_lat;
+                     ALTER TABLE messages DROP COLUMN geo_long;
+                     ALTER TABLE messages DROP COLUMN geo_title;
+                     ALTER TABLE messages DROP COLUMN geo_address;
+                     ALTER TABLE message_edits DROP COLUMN media_kind;
+                     ALTER TABLE messages DROP COLUMN media_waveform;
+                     PRAGMA user_version = 15;",
+                )
+                .unwrap();
+        }
+
+        let mut store = Store::open(&db.0).unwrap();
+        assert_eq!(migrations::SCHEMA_VERSION, store.schema_version());
+        let legacy = &store.load_messages(1, None, 10).unwrap().messages[0];
+        assert_eq!(None, legacy.contact);
+        assert_eq!(None, legacy.dice);
+        assert_eq!(None, legacy.location);
+        assert_eq!(Some("Alice"), legacy.sender_name.as_deref());
+
+        let mut msg = message(1, 4, "🎲 6", 101, false);
+        msg.dice = Some(DiceRoll {
+            emoticon: "🎲".into(),
+            value: 6,
+        });
+        assert!(store.insert_message(&msg).unwrap());
+        let page = store.load_messages(1, None, 10).unwrap();
+        assert_eq!(
+            Some(6),
+            page.messages[0].dice.as_ref().map(|dice| dice.value)
+        );
+        assert!(store.quick_check().unwrap());
+    }
+
+    /// v19 adds the two indexes that the hot read paths depend on. They must be
+    /// created on a fresh database and added to an existing one, without
+    /// touching any other schema object.
+    #[test]
+    fn v19_hot_path_indexes_exist_after_migration() {
+        let index_names = |store: &Store| -> Vec<String> {
+            let mut stmt = store
+                .conn
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name")
+                .unwrap();
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
+            rows.map(|row| row.unwrap()).collect()
+        };
+
+        let fresh = Store::open_in_memory().unwrap();
+        let names = index_names(&fresh);
+        assert!(names.contains(&"idx_messages_chat_sent_at".to_string()));
+        assert!(names.contains(&"idx_messages_deleted".to_string()));
+
+        // A database that already holds rows upgrades in place and keeps them.
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+            store
+                .insert_message(&message(10, 1, "old", 100, false))
+                .unwrap();
+            assert!(store.mark_message_deleted_at(10, 1, 500).unwrap());
+            store
+                .conn
+                .execute_batch(
+                    "DROP INDEX idx_messages_chat_sent_at;
+                     DROP INDEX idx_messages_deleted;
+                     PRAGMA user_version = 18;",
+                )
+                .unwrap();
+        }
+        let store = Store::open(&db.0).unwrap();
+        assert_eq!(store.schema_version(), migrations::SCHEMA_VERSION);
+        let names = index_names(&store);
+        assert!(names.contains(&"idx_messages_chat_sent_at".to_string()));
+        assert!(names.contains(&"idx_messages_deleted".to_string()));
+        assert_eq!(store.load_messages(10, None, 10).unwrap().messages.len(), 1);
+        assert_eq!(store.deleted_messages(10).unwrap().len(), 1);
+        assert!(store.quick_check().unwrap());
+    }
+
+    /// "Jump to date" picks the newest message at or before a timestamp, and
+    /// must prefer the higher server id when two messages share a timestamp
+    /// (the ordering the dialog preview also uses).
+    #[test]
+    fn message_id_at_or_before_prefers_higher_id_on_ties() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        store
+            .insert_message(&message(10, 3, "third", 300, false))
+            .unwrap();
+        store
+            .insert_message(&message(10, 1, "first", 100, false))
+            .unwrap();
+        store
+            .insert_message(&message(10, 2, "second", 100, false))
+            .unwrap();
+
+        assert_eq!(Some(3), store.message_id_at_or_before(10, 300).unwrap());
+        assert_eq!(Some(2), store.message_id_at_or_before(10, 200).unwrap());
+        assert_eq!(Some(2), store.message_id_at_or_before(10, 100).unwrap());
+        assert_eq!(None, store.message_id_at_or_before(10, 99).unwrap());
+        assert_eq!(None, store.message_id_at_or_before(11, 300).unwrap());
     }
 }

@@ -37,9 +37,9 @@ jobs:
         with:
           targets: aarch64-linux-android,x86_64-linux-android
       - uses: gradle/actions/setup-gradle@v4
-      - name: Unit tests
+      - name: Unit tests and lint
         working-directory: android
-        run: ./gradlew :core:data:testDebugUnitTest
+        run: ./gradlew :core:data:testDebugUnitTest :app:testDebugUnitTest :feature:chats:testDebugUnitTest :app:lintDebug :feature:chats:lintDebug :core:ui:lintDebug -Payu.apiId=0 -Payu.apiHash=
       - name: Build debug APK with Rust
         working-directory: android
-        run: ./gradlew :app:assembleDebug -Payu.buildRust=true
+        run: ./gradlew :app:assembleDebug -Payu.buildRust=true -Payu.apiId=0 -Payu.apiHash=

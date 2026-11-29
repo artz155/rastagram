@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name=".debug.DrawerHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.SettingsHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.ChatListAppearanceHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.ChatReactionsHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.StickerSizeHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.TextBubbleCornersHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.CustomEmojiHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.ChatScrollHarnessActivity"
+            android:exported="true" />
+
+        <activity
+            android:name=".debug.DownloadsHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.StickerLinkHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.ChatStatsHarnessActivity"
+            android:exported="false" />
+
+        <!-- Debug-only TDLib spike; started explicitly with adb. -->
+        <activity
+            android:name=".debug.TdSpikeActivity"
+            android:exported="true"
+            android:label="TDLib spike" />
+
+        <activity
+            android:name=".debug.PluginHarnessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".debug.DesignHarnessActivity"
+            android:exported="true"
+            android:label="Design harness" />
+    </application>
+
+</manifest>

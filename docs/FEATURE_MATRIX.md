@@ -118,7 +118,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Feature | Status |
 |---|---|
 | `.ayup` WASM sandbox, permissions, signatures | ✅ |
-| Python `.py` plugins (Chaquopy, log/KV) | ✅ |
+| Python `.py` plugins (Chaquopy, log/KV), exteraGram `BasePlugin` subset, bundled ping/server-status | ✅ |
 | exteraGram `.elyx` metadata import | ✅ |
 | Java/Xposed plugin API | ⛔ (Telegram Android classes do not exist here) |
 

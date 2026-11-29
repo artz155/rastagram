@@ -1,8 +1,9 @@
 package com.ayurust.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,17 +23,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,8 +64,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ShareCompat
 import com.ayurust.app.AppContainer
 import com.ayurust.app.ui.components.TelegramProfileAction
 import com.ayurust.app.ui.components.TelegramProfileHeader
@@ -78,6 +82,7 @@ import com.ayurust.data.model.UserProfile
 import com.ayurust.ui.components.InitialsAvatar
 import com.ayurust.ui.strings.LocalUiStrings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -85,10 +90,12 @@ import java.io.File
 // The shared UiStrings table gains no keys for this screen yet: the labels it
 // does not already provide stay local so another screen can extend it
 // independently.
-private const val SEND_MESSAGE_LABEL = "Send message"
+private const val SHARE_CONTACT_LABEL = "Share contact"
 private const val NO_BIO_LABEL = "(no bio)"
 private const val PROFILE_LOAD_FAILED_LABEL = "Could not load profile"
 private const val MUTE_FAILED_LABEL = "Could not update notifications"
+/** How long the copy icon shows a check after a tap. */
+private const val COPIED_FEEDBACK_MS = 1_500L
 
 /**
  * Profile of another account: avatar, name, username, phone, bio and premium
@@ -128,13 +135,6 @@ fun UserProfileScreen(
     var contactBusy by remember(chatId) { mutableStateOf(false) }
     var reportConfirm by remember(chatId) { mutableStateOf(false) }
     var reportBusy by remember(chatId) { mutableStateOf(false) }
-    var showMedia by remember(chatId) { mutableStateOf(false) }
-    var mediaFilter by remember(chatId) { mutableStateOf("photo") }
-    var mediaItems by remember(chatId) {
-        mutableStateOf<List<com.ayurust.data.model.Message>>(emptyList())
-    }
-    var mediaLoading by remember(chatId) { mutableStateOf(false) }
-    var mediaThumbs by remember(chatId) { mutableStateOf<Map<Long, ImageBitmap>>(emptyMap()) }
     var common by remember(chatId) { mutableStateOf<List<CommonChat>>(emptyList()) }
     var commonFailed by remember(chatId) { mutableStateOf(false) }
 
@@ -142,36 +142,6 @@ fun UserProfileScreen(
         val result = container.telegramRepository.commonChats(chatId)
         common = result.getOrDefault(emptyList())
         commonFailed = result.isFailure
-    }
-
-    LaunchedEffect(showMedia, mediaFilter) {
-        if (!showMedia) return@LaunchedEffect
-        mediaLoading = true
-        mediaThumbs = emptyMap()
-        val items = container.telegramRepository
-            .searchMedia(chatId, mediaFilter, "", 60)
-            .getOrDefault(emptyList())
-        mediaItems = items
-        mediaLoading = false
-        if (mediaFilter == "photo" || mediaFilter == "video") {
-            val dir = File(container.appContext.cacheDir, "thumbs").apply { mkdirs() }
-            val thumbs = mutableMapOf<Long, ImageBitmap>()
-            for (message in items.take(30)) {
-                val file = File(dir, "${chatId}_${message.id}.jpg")
-                if (!file.isFile || file.length() == 0L) {
-                    withContext(Dispatchers.IO) {
-                        container.telegramRepository
-                            .downloadThumbnail(chatId, message.id, file.absolutePath, 320)
-                    }
-                }
-                if (file.isFile && file.length() > 0L) {
-                    BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()?.let { bitmap ->
-                        thumbs[message.id] = bitmap
-                    }
-                }
-            }
-            mediaThumbs = thumbs
-        }
     }
 
     LaunchedEffect(chatId, attempt) {
@@ -230,6 +200,9 @@ fun UserProfileScreen(
             val current = profile
             when {
                 current != null -> ProfileContent(
+                    container = container,
+                    chatId = chatId,
+                    chatKind = chat?.kind,
                     profile = current,
                     avatar = avatar,
                     avatarColor = chat?.avatarColor ?: 0,
@@ -244,7 +217,7 @@ fun UserProfileScreen(
                     strings = strings,
                     onSendMessage = onSendMessage,
                     onOpenChat = onOpenChat,
-                    onOpenMedia = { showMedia = true },
+                    onOpenMessage = onOpenMessage,
                     onBlockClick = { blockConfirm = true },
                     onReport = { reportConfirm = true },
                     reportBusy = reportBusy,
@@ -324,100 +297,6 @@ fun UserProfileScreen(
         )
     }
 
-    if (showMedia) {
-        val title = profile?.name ?: chat?.title ?: ""
-        AlertDialog(
-            onDismissRequest = { showMedia = false },
-            title = { Text(strings.sharedMedia) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            "photo" to strings.photos,
-                            "video" to strings.videos,
-                            "file" to strings.files,
-                        ).forEach { (filter, label) ->
-                            androidx.compose.material3.FilterChip(
-                                selected = mediaFilter == filter,
-                                onClick = { mediaFilter = filter },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                    when {
-                        mediaLoading -> CircularProgressIndicator(
-                            Modifier.size(24.dp).padding(top = 12.dp),
-                        )
-                        mediaItems.isEmpty() -> Text(
-                            strings.sharedMediaEmpty,
-                            modifier = Modifier.padding(top = 12.dp),
-                        )
-                        mediaFilter == "file" -> mediaItems.forEach { message ->
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        showMedia = false
-                                        onOpenMessage(chatId, message.id, title)
-                                    }
-                                    .padding(vertical = 8.dp),
-                            ) {
-                                Text(
-                                    message.media?.fileName ?: message.text.take(48),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    com.ayurust.ui.components.formatMessageTime(message.sentAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        else -> mediaItems.chunked(3).forEach { rowItems ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                rowItems.forEach { message ->
-                                    val bitmap = mediaThumbs[message.id]
-                                    Box(
-                                        Modifier
-                                            .size(96.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .clickable {
-                                                showMedia = false
-                                                onOpenMessage(chatId, message.id, title)
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (bitmap != null) {
-                                            Image(
-                                                bitmap = bitmap,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(96.dp),
-                                            )
-                                        } else if (message.media?.kind ==
-                                            com.ayurust.data.model.MediaKind.VIDEO
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.PlayArrow,
-                                                contentDescription = null,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showMedia = false }) { Text(strings.cancel) }
-            },
-        )
-    }
-
     if (blockConfirm) {
         val blocked = blockedOverride ?: profile?.blocked ?: false
         AlertDialog(
@@ -474,6 +353,9 @@ private fun presenceText(
 
 @Composable
 private fun ProfileContent(
+    container: AppContainer,
+    chatId: Long,
+    chatKind: ChatKind?,
     profile: UserProfile,
     avatar: ImageBitmap?,
     avatarColor: Int,
@@ -488,20 +370,23 @@ private fun ProfileContent(
     strings: UiStrings,
     onSendMessage: () -> Unit,
     onOpenChat: (Long, String) -> Unit,
-    onOpenMedia: () -> Unit,
+    onOpenMessage: (Long, Long, String) -> Unit,
     onBlockClick: () -> Unit,
     onToggleContact: () -> Unit,
     onReport: () -> Unit,
     reportBusy: Boolean,
     onToggleMute: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val actions = profileActions(profile, chatId, chatKind)
+    val phone = actions.phone
+    val username = actions.username
+    val share = actions.share
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        val phone = profile.phone?.trim()?.takeIf { it.isNotEmpty() }
-        val username = profile.username?.trim()?.trimStart('@')?.takeIf { it.isNotEmpty() }?.let { "@$it" }
         TelegramProfileHeader(
             title = profile.name,
             subtitle = phone,
@@ -543,12 +428,14 @@ private fun ProfileContent(
             Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
                 .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
         ) {
-            TelegramProfileAction(
-                label = SEND_MESSAGE_LABEL,
-                icon = Icons.AutoMirrored.Filled.Send,
-                modifier = Modifier.weight(1f),
-                onClick = onSendMessage,
-            )
+            if (actions.canMessage) {
+                TelegramProfileAction(
+                    label = strings.contactWrite,
+                    icon = Icons.AutoMirrored.Filled.Send,
+                    modifier = Modifier.weight(1f),
+                    onClick = onSendMessage,
+                )
+            }
             TelegramProfileAction(
                 label = if (muted) strings.unmute else strings.mute,
                 icon = if (muted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff,
@@ -556,6 +443,23 @@ private fun ProfileContent(
                 enabled = !muteBusy,
                 onClick = onToggleMute,
             )
+            if (actions.canBlock) {
+                TelegramProfileAction(
+                    label = if (blocked) strings.unblockUser else strings.blockUser,
+                    icon = Icons.Filled.Block,
+                    modifier = Modifier.weight(1f),
+                    enabled = !blockBusy,
+                    onClick = onBlockClick,
+                )
+            }
+            if (share != null) {
+                TelegramProfileAction(
+                    label = SHARE_CONTACT_LABEL,
+                    icon = Icons.Filled.Share,
+                    modifier = Modifier.weight(1f),
+                    onClick = { shareProfile(context, share) },
+                )
+            }
         }
         TelegramSectionGap()
         TelegramSectionHeader(strings.profile)
@@ -563,10 +467,18 @@ private fun ProfileContent(
             TelegramSettingsRow(title = presence, subtitle = strings.lastSeen, icon = Icons.Filled.Schedule)
         }
         if (phone != null) {
-            TelegramSettingsRow(title = phone, subtitle = strings.phoneNumber)
+            CopyProfileRow(
+                title = phone,
+                subtitle = strings.phoneNumber,
+                onCopy = { copyToClipboard(context, strings.phoneNumber, phone) },
+            )
         }
         if (username != null) {
-            TelegramSettingsRow(title = username, subtitle = strings.username)
+            CopyProfileRow(
+                title = username,
+                subtitle = strings.username,
+                onCopy = { copyToClipboard(context, strings.username, username) },
+            )
         }
         TelegramSettingsRow(title = profile.bio.ifBlank { NO_BIO_LABEL }, subtitle = strings.bio, divider = false)
         TelegramSettingsRow(
@@ -576,27 +488,23 @@ private fun ProfileContent(
             enabled = !reportBusy,
             onClick = onReport,
         )
-        TelegramSettingsRow(
-            title = if (isContact) strings.deleteContact else strings.addContact,
-            icon = Icons.Filled.PersonAdd,
-            enabled = !contactBusy,
-            divider = true,
-            onClick = onToggleContact,
-        )
-        TelegramSettingsRow(
-            title = if (blocked) strings.unblockUser else strings.blockUser,
-            icon = Icons.Filled.Block,
-            tone = TelegramTileTone.Red,
-            enabled = !blockBusy,
-            divider = false,
-            onClick = onBlockClick,
-        )
-        TelegramSettingsRow(
-            title = strings.sharedMedia,
-            icon = Icons.Filled.PhotoLibrary,
-            divider = false,
-            onClick = onOpenMedia,
-        )
+        if (actions.showContactAction) {
+            TelegramSettingsRow(
+                title = if (isContact) strings.deleteContact else strings.addContact,
+                icon = Icons.Filled.PersonAdd,
+                enabled = !contactBusy,
+                divider = false,
+                onClick = onToggleContact,
+            )
+        }
+        if (actions.showSharedMedia) {
+            TelegramSectionGap()
+            SharedMediaSection(
+                container = container,
+                chatId = chatId,
+                onOpenMessage = { messageId -> onOpenMessage(chatId, messageId, profile.name) },
+            )
+        }
         if (commonChats.isNotEmpty() || !commonFailed) {
             TelegramSectionGap()
             TelegramSectionHeader(strings.commonChats)
@@ -615,6 +523,61 @@ private fun ProfileContent(
             }
         }
     }
+}
+
+@Composable
+private fun CopyProfileRow(
+    title: String,
+    subtitle: String,
+    onCopy: () -> Unit,
+) {
+    val strings = LocalUiStrings.current
+    var copied by remember(title) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(COPIED_FEEDBACK_MS)
+            copied = false
+        }
+    }
+    val copy = {
+        onCopy()
+        copied = true
+    }
+    TelegramSettingsRow(
+        title = title,
+        subtitle = subtitle,
+        onClick = copy,
+        trailing = {
+            IconButton(onClick = copy) {
+                Icon(
+                    imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                    contentDescription = strings.copy,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        },
+    )
+}
+
+/** Copies through the platform clipboard, which also shows the system toast. */
+private fun copyToClipboard(
+    context: android.content.Context,
+    label: String,
+    value: String,
+) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
+}
+
+/** Opens the system share sheet with the peer's `t.me` link or phone number. */
+private fun shareProfile(context: android.content.Context, share: ProfileShare) {
+    ShareCompat.IntentBuilder(context)
+        .setType("text/plain")
+        .setSubject(share.subject)
+        .setText(share.text)
+        .setChooserTitle(SHARE_CONTACT_LABEL)
+        .startChooser()
 }
 
 @Composable

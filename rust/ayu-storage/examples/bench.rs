@@ -10,7 +10,7 @@
 
 use std::time::Instant;
 
-use ayu_core::model::{ChatKind, ChatSummary, Message, MessageStatus};
+use ayu_core::model::{ChatKind, ChatSummary, FolderSummary, Message, MessageStatus};
 use ayu_storage::Store;
 
 const CHATS: i64 = 500;
@@ -52,6 +52,11 @@ fn message(chat_id: i64, id: i64, text: String) -> Message {
         reply_keyboard: None,
         forward_from_name: None,
         forward_from_id: None,
+        sender_name: None,
+        web_page: None,
+        contact: None,
+        dice: None,
+        location: None,
     }
 }
 
@@ -108,6 +113,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         hits.len(),
         started.elapsed()
     );
+
+    // Folder tab strip: definitions plus the unread total of each folder.
+    store.replace_folders(&[
+        FolderSummary {
+            id: 1,
+            title: "All".into(),
+            emoticon: None,
+            sort_order: 0,
+            unread_count: 0,
+        },
+        FolderSummary {
+            id: 2,
+            title: "Work".into(),
+            emoticon: None,
+            sort_order: 1,
+            unread_count: 0,
+        },
+        FolderSummary {
+            id: 3,
+            title: "News".into(),
+            emoticon: None,
+            sort_order: 2,
+            unread_count: 0,
+        },
+    ])?;
+    for id in 1..=CHATS {
+        let folders: &[i64] = if id % 3 == 0 { &[1, 2] } else { &[1, 3] };
+        store.set_chat_folders(id, folders)?;
+    }
+    let started = Instant::now();
+    for _ in 0..100 {
+        let _ = store.folders()?;
+    }
+    println!("folder counts (100 x): {:?}", started.elapsed());
+
+    // "Jump to date": newest cached message at or before a timestamp.
+    let started = Instant::now();
+    for _ in 0..1_000 {
+        let _ = store.message_id_at_or_before(1, 1_700_000_015)?;
+    }
+    println!("jump to date (1000 x): {:?}", started.elapsed());
+
+    // Anti-recall screen, then the retention sweep that prunes recalled rows.
+    for chat_id in (1..=CHATS).step_by(5) {
+        store.mark_message_deleted_at(chat_id, chat_id * MESSAGES_PER_CHAT, 1_700_000_000)?;
+    }
+    let started = Instant::now();
+    for _ in 0..100 {
+        let _ = store.deleted_messages(200)?;
+    }
+    println!("deleted screen (100 x): {:?}", started.elapsed());
+    let started = Instant::now();
+    for _ in 0..100 {
+        let _ = store.prune_deleted_messages(0)?;
+    }
+    println!("retention prune (100 x): {:?}", started.elapsed());
+
+    // Edit history: one revision stored, read back through the FFI-facing API.
+    store.apply_edit(&message(1, 1, "edited text".into()))?;
+    let started = Instant::now();
+    for _ in 0..1_000 {
+        let _ = store.message_revisions(1, 1)?;
+    }
+    println!("edit history (1000 x): {:?}", started.elapsed());
 
     let started = Instant::now();
     for _ in 0..100 {

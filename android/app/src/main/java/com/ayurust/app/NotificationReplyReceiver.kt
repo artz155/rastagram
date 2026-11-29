@@ -10,6 +10,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
+import com.ayurust.app.notifications.MESSAGES_GROUP
+import com.ayurust.app.notifications.MessageNotificationSummary
+import com.ayurust.app.notifications.NotificationGroupState
+import com.ayurust.app.notifications.chatNotificationId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -65,7 +69,9 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                     result.isSuccess
                 }
                 if (sent) {
-                    NotificationManagerCompat.from(context).cancel(chatId.hashCode())
+                    NotificationManagerCompat.from(context).cancel(chatNotificationId(chatId))
+                    NotificationGroupState.markInactive(context, chatId)
+                    MessageNotificationSummary.update(context)
                 } else {
                     notifyFailure(context, chatId, failure)
                 }
@@ -99,8 +105,12 @@ class NotificationReplyReceiver : BroadcastReceiver() {
             }
             val open = PendingIntent.getActivity(
                 context,
-                chatId.hashCode(),
+                chatNotificationId(chatId),
                 Intent(context, MainActivity::class.java).apply {
+                    // Distinct action so this PendingIntent cannot be confused
+                    // with the chat notification's open intent, which shares the
+                    // request code.
+                    action = ACTION_OPEN_FAILED_REPLY
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     putExtra(UpdateService.EXTRA_CHAT_ID, chatId)
                 },
@@ -112,10 +122,12 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                 .setContentText("Tap to open the chat and try again.")
                 .setAutoCancel(true)
                 .setContentIntent(open)
+                .setGroup(MESSAGES_GROUP)
                 .build()
             // Same id as the chat notification, so the failed reply replaces
             // the stale message alert instead of stacking next to it.
-            notifications.notify(chatId.hashCode(), notification)
+            notifications.notify(chatNotificationId(chatId), notification)
+            MessageNotificationSummary.update(context)
         }.onFailure { logError ->
             Log.w(TAG, "Could not post reply error notification", logError)
         }
@@ -126,6 +138,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         const val REPLY_KEY = "reply_text"
 
         private const val TAG = "NotificationReply"
+        private const val ACTION_OPEN_FAILED_REPLY = "com.ayurust.app.OPEN_FAILED_REPLY"
         private const val REPLY_TIMEOUT_MILLIS = 15_000L
     }
 }

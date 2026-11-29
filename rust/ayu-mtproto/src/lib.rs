@@ -9,11 +9,13 @@
 //! are testable on the host; the FFI facade decides where the session file and
 //! the cache database live.
 
+mod compose_markdown;
 pub mod folders;
 pub mod login;
+pub mod qr;
 pub mod session;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -36,8 +38,9 @@ use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
-pub use folders::{folder_ids_for, RemoteFolder};
+pub use folders::{folder_ids_for, FolderDraft, FolderError, RemoteFolder};
 pub use login::{LoginFlow, LoginStep};
+pub use qr::{qr_login_url, QrSession, QrStatus, QrToken, QR_REFRESH_MARGIN_SECS};
 /// Developer credentials from <https://my.telegram.org>. `api_hash` is a
 /// secret: it lives in the encrypted app config, never in the cache database
 /// or in a plugin-visible setting.
@@ -46,6 +49,8 @@ pub struct TelegramConfig {
     pub api_id: i32,
     pub api_hash: String,
     pub session_path: PathBuf,
+    /// Optional SOCKS5 proxy, e.g. `socks5://user:pass@host:1080`.
+    pub proxy_url: Option<String>,
 }
 
 impl TelegramConfig {
@@ -54,7 +59,13 @@ impl TelegramConfig {
             api_id,
             api_hash: api_hash.into(),
             session_path: session_path.into(),
+            proxy_url: None,
         }
+    }
+
+    pub fn with_proxy(mut self, proxy_url: Option<String>) -> Self {
+        self.proxy_url = proxy_url;
+        self
     }
 
     fn validate(&self) -> Result<(), MtError> {
@@ -66,6 +77,76 @@ impl TelegramConfig {
         }
         Ok(())
     }
+
+    fn validated_proxy_url(&self) -> Result<Option<String>, MtError> {
+        self.proxy_url
+            .as_deref()
+            .map(normalize_proxy_url)
+            .transpose()
+    }
+}
+
+/// Accepts only `socks5://host:port` and `socks5://user:pass@host:port`.
+/// The normalized value never contains whitespace or control characters, and
+/// credentials are never included in error messages.
+fn normalize_proxy_url(raw: &str) -> Result<String, MtError> {
+    const MAX_LEN: usize = 512;
+    if raw.is_empty() {
+        return Err(MtError::Config("proxy_url must not be empty".into()));
+    }
+    if raw.len() > MAX_LEN {
+        return Err(MtError::Config("proxy_url is too long".into()));
+    }
+    if raw
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return Err(MtError::Config(
+            "proxy_url must not contain whitespace or control characters".into(),
+        ));
+    }
+    let Some(rest) = raw.strip_prefix("socks5://") else {
+        return Err(MtError::Config("proxy_url must use socks5://".into()));
+    };
+    if rest.contains(['/', '?', '#']) {
+        return Err(MtError::Config(
+            "proxy_url has an invalid path or query".into(),
+        ));
+    }
+    let (userinfo, host_port) = match rest.rsplit_once('@') {
+        Some((userinfo, host_port)) => {
+            let valid = userinfo
+                .split_once(':')
+                .is_some_and(|(user, password)| !user.is_empty() && !password.is_empty());
+            if !valid {
+                return Err(MtError::Config(
+                    "proxy_url credentials must be user:password".into(),
+                ));
+            }
+            (Some(userinfo), host_port)
+        }
+        None => (None, rest),
+    };
+    if host_port.contains('@') {
+        return Err(MtError::Config("proxy_url has an invalid host".into()));
+    }
+    let (host, port) = host_port
+        .rsplit_once(':')
+        .ok_or_else(|| MtError::Config("proxy_url must include a port".into()))?;
+    if host.is_empty() || host.contains(':') {
+        return Err(MtError::Config("proxy_url must include a host".into()));
+    }
+    let port: u16 = port
+        .parse()
+        .map_err(|_| MtError::Config("proxy_url port is invalid".into()))?;
+    if port == 0 {
+        return Err(MtError::Config("proxy_url port must be 1..65535".into()));
+    }
+    let normalized = match userinfo {
+        Some(userinfo) => format!("socks5://{userinfo}@{host}:{port}"),
+        None => format!("socks5://{host}:{port}"),
+    };
+    Ok(normalized)
 }
 
 #[derive(Debug, Error)]
@@ -78,10 +159,22 @@ pub enum MtError {
     Network(String),
     #[error("login: {0}")]
     Login(String),
+    /// The account lives on another data centre and the QR token must be
+    /// imported there; the token is kept for the retry.
+    #[error("login token belongs to dc {dc_id}")]
+    QrMigrate { dc_id: i32 },
     #[error("not authorized")]
     NotAuthorized,
     #[error("unknown chat {0}")]
     UnknownChat(i64),
+    #[error("invalid argument: {0}")]
+    InvalidArgument(String),
+}
+
+impl From<crate::folders::FolderError> for MtError {
+    fn from(value: crate::folders::FolderError) -> Self {
+        MtError::InvalidArgument(value.to_string())
+    }
 }
 
 impl From<crate::session::SessionError> for MtError {
@@ -97,6 +190,49 @@ pub enum RemoteChatKind {
     Group,
     Channel,
     SavedMessages,
+}
+
+/// Serialisable description of the history deletion that
+/// [`TelegramSession::delete_history_until`] sends.
+///
+/// Telegram splits the call in two: `channels.deleteHistory` for channels and
+/// megagroups, `messages.deleteHistory` for private chats and basic groups.
+/// Keeping the mapping separate from the RPC makes channel selection and id
+/// clamping testable without a network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteHistoryRequest {
+    /// `channels.deleteHistory` instead of `messages.deleteHistory`.
+    pub channel: bool,
+    /// Delete every message with `id <= max_id`.
+    pub max_id: i32,
+    /// Delete for everyone where the server allows it.
+    pub revoke: bool,
+}
+
+/// Builds the history deletion request for a peer kind and a message id.
+pub fn delete_history_request(channel: bool, max_id: i64) -> DeleteHistoryRequest {
+    DeleteHistoryRequest {
+        channel,
+        max_id: max_id.clamp(0, i32::MAX as i64) as i32,
+        revoke: true,
+    }
+}
+
+/// Builds the `messages.markDialogUnread` request for one peer.
+///
+/// Split out from the network call so the flag/peer encoding is testable on
+/// the host. Chats, megagroups and channels all use the same `InputDialogPeer`
+/// wrapper; only the nested `InputPeer` variant differs.
+fn mark_dialog_unread_request(
+    peer: grammers_client::tl::enums::InputPeer,
+    unread: bool,
+) -> grammers_client::tl::functions::messages::MarkDialogUnread {
+    use grammers_client::tl;
+    tl::functions::messages::MarkDialogUnread {
+        unread,
+        parent_peer: None,
+        peer: tl::enums::InputDialogPeer::Peer(tl::types::InputDialogPeer { peer }),
+    }
 }
 
 /// One answer of a Telegram poll with its current voter count.
@@ -129,7 +265,7 @@ pub struct RemotePoll {
     pub quiz: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RemoteMessage {
     pub id: i64,
     pub chat_id: i64,
@@ -154,9 +290,68 @@ pub struct RemoteMessage {
     pub forward_from_name: Option<String>,
     /// Source user/chat id of a forwarded message.
     pub forward_from_id: Option<i64>,
+    /// Display name of the sender as the server reported it with the message.
+    /// Persisted so cached history keeps showing authors while offline.
+    pub sender_name: Option<String>,
+    /// The message was published on behalf of the group itself: Telegram puts
+    /// the group's channel peer into `from_id` for anonymous administrators
+    /// ("send as channel"), so the author is the chat, not a person.
+    pub anonymous_admin: bool,
+    /// Link preview of a text message. Telegram sends it as `messageMediaWebPage`
+    /// with a populated `webPage`; empty/pending pages carry no preview.
+    pub web_page: Option<RemoteWebPage>,
+    /// Phone card shared in the chat (`messageMediaContact`).
+    pub contact: Option<RemoteContactCard>,
+    /// Dice/roulette throw (`messageMediaDice`).
+    pub dice: Option<RemoteDiceRoll>,
+    /// Static pin or venue (`messageMediaGeo`/`messageMediaVenue`).
+    pub location: Option<RemoteGeoPlace>,
 }
 
+/// Phone card carried by `messageMediaContact`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteContactCard {
+    pub phone: String,
+    pub first_name: String,
+    pub last_name: String,
+    pub user_id: i64,
+}
+
+/// Dice throw carried by `messageMediaDice`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteDiceRoll {
+    pub emoticon: String,
+    pub value: i32,
+}
+
+/// Location carried by `messageMediaGeo` or `messageMediaVenue`.
+///
+/// `title` and `address` stay empty for a bare pin; venues fill them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteGeoPlace {
+    pub lat: f64,
+    pub long: f64,
+    pub title: Option<String>,
+    pub address: Option<String>,
+}
+
+/// Link preview carried by `messageMediaWebPage`.
+///
+/// `kind` and `has_large_media` describe how Telegram would lay the preview
+/// out; the local cache only persists the four text fields the bubble shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteWebPage {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub url: Option<String>,
+    pub site_name: Option<String>,
+    /// Telegram page type (`article`, `video`, `photo`, …), when reported.
+    pub kind: Option<String>,
+    /// The page has a large cover image.
+    pub has_large_media: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct RemoteDialog {
     pub chat_id: i64,
     pub kind: RemoteChatKind,
@@ -183,6 +378,8 @@ pub struct RemoteSelfProfile {
     pub name: String,
     pub username: Option<String>,
     pub phone: Option<String>,
+    /// Empty when the account has no bio.
+    pub about: String,
     pub premium: bool,
 }
 
@@ -194,6 +391,57 @@ pub enum RemotePrivacy {
     Nobody,
     /// Allow/deny lists that the three presets cannot express.
     Custom,
+}
+
+/// Normalises a chat title and description pair. Both are trimmed, the title
+/// must be 1..=128 code points and the description at most 255 (empty means
+/// "keep the current description"). Limits count code points, not UTF-8 bytes.
+fn normalize_chat_info(title: &str, about: &str) -> Result<(String, String), MtError> {
+    let title = title.trim();
+    let title_len = title.chars().count();
+    if title_len == 0 || title_len > 128 {
+        return Err(MtError::InvalidArgument(
+            "title must have 1 to 128 characters".into(),
+        ));
+    }
+    let about = about.trim();
+    if about.chars().count() > 255 {
+        return Err(MtError::InvalidArgument(
+            "description must have at most 255 characters".into(),
+        ));
+    }
+    Ok((title.to_string(), about.to_string()))
+}
+
+/// Normalises a username the caller typed into the value `account.updateUsername`
+/// expects. A leading `@` is optional, surrounding whitespace is ignored and an
+/// empty value means "remove the username". Telegram accepts 5..32 characters
+/// from `[A-Za-z0-9_]`; anything else fails before hitting the network.
+fn normalize_username(raw: Option<&str>) -> Result<Option<String>, MtError> {
+    let trimmed = raw.unwrap_or_default().trim();
+    let without_at = trimmed.strip_prefix('@').unwrap_or(trimmed);
+    if without_at.is_empty() {
+        return Ok(None);
+    }
+    if without_at.len() < 5 {
+        return Err(MtError::InvalidArgument(
+            "username must have at least 5 characters".into(),
+        ));
+    }
+    if without_at.len() > 32 {
+        return Err(MtError::InvalidArgument(
+            "username must have at most 32 characters".into(),
+        ));
+    }
+    if !without_at
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    {
+        return Err(MtError::InvalidArgument(
+            "username may only contain letters, digits and underscores".into(),
+        ));
+    }
+    Ok(Some(without_at.to_string()))
 }
 
 fn privacy_key(name: &str) -> Result<grammers_client::tl::enums::InputPrivacyKey, MtError> {
@@ -355,6 +603,87 @@ pub struct RemoteSticker {
     pub animated: bool,
 }
 
+/// One installed sticker set, flattened for the "Stickers and emoji" screen.
+///
+/// Telegram sends sticker set ids as signed 64-bit integers, but they are
+/// unsigned on the wire: the full `u64` range is valid and only the bit pattern
+/// matters. Keep the public id unsigned and cast it back to `i64` when building
+/// `InputStickerSet`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteStickerSet {
+    pub id: u64,
+    /// Opaque hash required by `messages.uninstallStickerSet`.
+    pub access_hash: i64,
+    pub title: String,
+    pub short_name: String,
+    /// Number of stickers in the set.
+    pub count: u32,
+    /// Position in the installed list; smaller renders first.
+    pub sort_order: i64,
+    /// The set ships a cover thumbnail. Downloading it is a separate call.
+    pub has_thumb: bool,
+    /// The set is archived: still installed, but hidden from the main list.
+    pub archived: bool,
+}
+
+/// One sticker of a previewed set: metadata only, never the file bytes.
+///
+/// The picker needs the id and hash to send or download the sticker later, the
+/// emoji as a text placeholder, and the dimensions to reserve the right cell
+/// shape before the preview image loads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteStickerItem {
+    pub id: i64,
+    pub access_hash: i64,
+    /// Emoji the sticker is bound to; empty for older sets that omit `alt`.
+    pub emoji: String,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The contents of one sticker set fetched by [`TelegramSession::sticker_set_preview`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteStickerPreview {
+    /// Unsigned on the wire, like [`RemoteStickerSet::id`].
+    pub id: u64,
+    pub access_hash: i64,
+    pub title: String,
+    pub short_name: String,
+    /// `"regular"`, `"mask"` or `"emoji"`; UI turns it into a label.
+    pub set_type: String,
+    /// Server-reported size of the whole set, even when only the first
+    /// [`STICKER_PREVIEW_LIMIT`] stickers are listed.
+    pub count: u32,
+    pub archived: bool,
+    /// At most [`STICKER_PREVIEW_LIMIT`] items, in the server order.
+    pub stickers: Vec<RemoteStickerItem>,
+}
+
+/// One downloaded Telegram custom emoji (premium emoji embedded in text).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomEmojiFile {
+    /// Document id from `MessageEntity.document_id`.
+    pub document_id: i64,
+    /// Absolute or caller-relative path of the cached file on disk.
+    pub path: String,
+    /// MIME type reported by Telegram; the UI picks the renderer from it.
+    pub mime_type: String,
+}
+
+/// One `load_custom_emoji` call fetches at most this many documents: an
+/// incoming message cannot legitimately carry more distinct emoji, and the cap
+/// keeps a malicious or corrupt entity list from flooding the network.
+pub const CUSTOM_EMOJI_LIMIT: usize = 200;
+
+/// Preview calls stop at this many stickers: a set can hold thousands and the
+/// screen only renders metadata, so the rest would be wasted memory.
+pub const STICKER_PREVIEW_LIMIT: usize = 120;
+
+/// `contacts.search` returns at most this many peers; the contacts screen keeps
+/// the same cap for both server and local filtering.
+pub const CONTACT_SEARCH_LIMIT: usize = 50;
+
 /// Cached sticker document: needed to send and to preview it.
 #[derive(Clone)]
 struct StickerEntry {
@@ -369,6 +698,22 @@ pub struct RemoteContact {
     pub name: String,
     pub username: Option<String>,
     pub phone: Option<String>,
+    /// Raw access hash, needed to build an `InputUser` for contact mutations.
+    /// Zero when Telegram did not return one (the peer cache is used then).
+    pub access_hash: i64,
+}
+
+/// Outcome of importing one phone number into the contact list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteImportedContact {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+    pub access_hash: i64,
+    /// `false` when the number is not registered on Telegram: the request
+    /// succeeded but the server returned it in `retry_contacts`.
+    pub imported: bool,
 }
 
 /// One member of a group, megagroup or channel.
@@ -380,6 +725,174 @@ pub struct RemoteParticipant {
     pub bot: bool,
     /// Creator or administrator of the group/channel.
     pub admin: bool,
+}
+
+/// Default rights of an ordinary member in a group, plus the account's own
+/// role. Megagroups restrict members through `channel.default_banned_rights`,
+/// so "false" here means the server would reject that action from a plain
+/// participant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemoteGroupPermissions {
+    pub can_post: bool,
+    pub can_send_media: bool,
+    pub can_create_polls: bool,
+    /// The signed-in account is the owner or an administrator.
+    pub is_admin: bool,
+}
+
+/// One pending request to join a channel or megagroup.
+///
+/// The request is only visible to administrators: Telegram answers everybody
+/// else with `CHAT_ADMIN_REQUIRED`, which surfaces as [`MtError::Network`] so
+/// the UI can hide the section instead of claiming the list is empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteJoinRequest {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    /// Unix seconds of the request.
+    pub date: i64,
+    /// Free-form message the requester attached, when the invite link asks for
+    /// one.
+    pub bio: Option<String>,
+}
+
+/// One invite link of a group or channel as an administrator sees it.
+///
+/// The list methods are administrator-only: Telegram answers everybody else
+/// with `CHAT_ADMIN_REQUIRED`, surfaced as [`MtError::Network`] so the UI can
+/// hide the section instead of claiming there are no links.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteInviteLink {
+    /// Full `https://t.me/...` link.
+    pub link: String,
+    /// Administrator-provided name, when one was set.
+    pub title: Option<String>,
+    pub revoked: bool,
+    /// The chat's primary link. It can be revoked and replaced, never deleted.
+    pub permanent: bool,
+    /// Number of accounts that joined through this link.
+    pub usage: i64,
+    /// Join cap; `None` means unlimited.
+    pub limit: Option<i64>,
+    /// Unix seconds after which the link stops working; `None` means forever.
+    pub expire_date: Option<i64>,
+    /// Display name of the administrator who created the link, when the report
+    /// resolved that user.
+    pub created_by: Option<String>,
+}
+
+/// One entry of `channels.getAdminLog`.
+///
+/// [`action`](Self::action) is a stable snake_case event type such as
+/// `"participant_join"`; the UI turns it into a human sentence, so this crate
+/// never ships user-visible English.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteAdminLogEntry {
+    pub id: i64,
+    /// Display name of the account that performed the action.
+    pub user_name: String,
+    pub action: String,
+    /// Unix seconds of the event.
+    pub date: i64,
+}
+
+/// One absolute statistic and the same value for the previous period.
+///
+/// Telegram reports both periods so the UI can render a trend instead of a
+/// single number. [`growth_percent`](Self::growth_percent) turns the pair into
+/// the percentage the statistics screen shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RemoteStatValue {
+    pub current: f64,
+    pub previous: f64,
+}
+
+impl RemoteStatValue {
+    /// Change relative to the previous period, in percent.
+    ///
+    /// A zero previous value has no meaningful growth (the first period of a
+    /// chat, or a metric that was empty), so it reports `0` instead of
+    /// infinity. Negative values keep Telegram's own sign convention.
+    pub fn growth_percent(&self) -> f64 {
+        if self.previous == 0.0 {
+            return 0.0;
+        }
+        (self.current - self.previous) / self.previous * 100.0
+    }
+}
+
+/// One member of the "top posters" report of a megagroup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteTopPoster {
+    pub user_id: i64,
+    /// Display name from the report's user table; empty when the server did not
+    /// include that user.
+    pub name: String,
+    pub messages: i32,
+    pub avg_chars: i32,
+}
+
+/// One administrator of the "top admins" report of a megagroup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteTopAdmin {
+    pub user_id: i64,
+    /// Display name from the report's user table; empty when unknown.
+    pub name: String,
+    pub deleted: i32,
+    pub kicked: i32,
+    pub banned: i32,
+}
+
+/// One account from the "top inviters" report of a megagroup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteTopInviter {
+    pub user_id: i64,
+    /// Display name from the report's user table; empty when unknown.
+    pub name: String,
+    pub invited: i32,
+}
+
+/// Views, shares and reactions of one recent channel post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemotePostInteractions {
+    pub message_id: i64,
+    pub views: i32,
+    /// Telegram calls these "forwards"; the UI labels them shares.
+    pub shares: i32,
+    pub reactions: i32,
+}
+
+/// Statistics of a broadcast channel or a megagroup.
+///
+/// Both reports share the period and the trend shape but not the metrics:
+/// broadcast channels have followers and per-post numbers, megagroups have
+/// members, messages, viewers, posters and the top-account lists. Fields that
+/// the chosen report does not carry stay `None`/empty, so the UI can render the
+/// same struct for both kinds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteChatStats {
+    /// `true` for `stats.getBroadcastStats`, `false` for megagroups.
+    pub broadcast: bool,
+    /// First day of the reporting period, unix seconds.
+    pub period_min_date: i32,
+    /// Last day of the reporting period, unix seconds.
+    pub period_max_date: i32,
+    pub followers: Option<RemoteStatValue>,
+    pub views_per_post: Option<RemoteStatValue>,
+    pub shares_per_post: Option<RemoteStatValue>,
+    pub reactions_per_post: Option<RemoteStatValue>,
+    /// Subscribers who did not mute the channel, in percent.
+    pub enabled_notifications_percent: Option<f64>,
+    pub members: Option<RemoteStatValue>,
+    pub messages: Option<RemoteStatValue>,
+    pub viewers: Option<RemoteStatValue>,
+    pub posters: Option<RemoteStatValue>,
+    pub top_posters: Vec<RemoteTopPoster>,
+    pub top_admins: Vec<RemoteTopAdmin>,
+    pub top_inviters: Vec<RemoteTopInviter>,
+    /// Recent channel posts, newest first.
+    pub recent_posts: Vec<RemotePostInteractions>,
 }
 
 /// One participant who reacted to a message.
@@ -400,7 +913,7 @@ pub struct ResolvedChat {
     pub kind: RemoteChatKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RemoteUpdate {
     NewMessage(RemoteMessage),
     MessageEdited(RemoteMessage),
@@ -424,11 +937,12 @@ pub struct QrLogin {
     pub step: LoginStep,
 }
 
-/// Payload encoded into the QR code: `tg://login?token=<base64url>`.
-pub fn qr_login_url(token: &[u8]) -> String {
-    use base64::Engine;
-    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(token);
-    format!("tg://login?token={encoded}")
+/// Wall clock in Unix seconds; the QR token expiry is an absolute timestamp.
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or_default()
 }
 
 /// A connected Telegram session. Not `Sync` by itself because grammers owns
@@ -447,9 +961,16 @@ pub struct TelegramSession {
     session: Arc<FileSession>,
     login_token: Option<grammers_client::client::LoginToken>,
     password_token: Option<grammers_client::client::PasswordToken>,
+    /// State of one QR ("link a desktop device") login, kept between polls so
+    /// the code on screen does not rotate and a migration keeps its token.
+    qr: Option<qr::QrSession>,
     peers: BTreeMap<i64, PeerRef>,
     /// Resolved peer objects, kept only for profile-photo download.
     peer_objects: BTreeMap<i64, Peer>,
+    /// Display names already seen for peers, keyed by Bot API dialog id. Shared
+    /// with the update task so a later response without the peer table can
+    /// still label a forwarded message.
+    peer_names: Arc<Mutex<BTreeMap<i64, String>>>,
     /// Raw `InputUser` values for saved contacts, required to invite them to a
     /// new group. Filled by [`TelegramSession::fetch_contacts`].
     contact_inputs: BTreeMap<i64, grammers_client::tl::enums::InputUser>,
@@ -472,6 +993,7 @@ impl TelegramSession {
         session_key: Option<crate::session::SessionKey>,
     ) -> Result<Self, MtError> {
         config.validate()?;
+        let proxy_url = config.validated_proxy_url()?;
         if let Some(parent) = config.session_path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| MtError::Session(error.to_string()))?;
         }
@@ -483,7 +1005,15 @@ impl TelegramSession {
             .map_err(|error| MtError::Session(error.to_string()))?;
 
         let session = Arc::new(FileSession::open(&config.session_path, session_key)?);
-        let pool = grammers_client::SenderPool::new(Arc::clone(&session), config.api_id);
+        let params = grammers_client::sender::ConnectionParams {
+            proxy_url,
+            ..Default::default()
+        };
+        let pool = grammers_client::SenderPool::with_configuration(
+            Arc::clone(&session),
+            config.api_id,
+            params,
+        );
         let client = Client::new(pool.handle.clone());
         let runner = runtime.spawn(pool.runner.run());
         // Process updates in order through grammers' stream. The FFI layer
@@ -492,6 +1022,8 @@ impl TelegramSession {
         // the network connection.
         let updates = Arc::new(Mutex::new(VecDeque::new()));
         let queue = Arc::clone(&updates);
+        let peer_names = Arc::new(Mutex::new(BTreeMap::new()));
+        let peer_names_for_updates = Arc::clone(&peer_names);
         let client_for_updates = client.clone();
         let receiver = pool.updates;
         let start = Arc::new(Notify::new());
@@ -510,8 +1042,21 @@ impl TelegramSession {
                 Ok(stream) => stream,
                 Err(_) => return,
             };
-            while let Ok(update) = stream.next().await {
-                if let Some(item) = remote_update(&update) {
+            while let Ok((update, state, peers)) = stream.next_raw().await {
+                let update = grammers_client::update::Update::from_raw(
+                    &client_for_updates,
+                    update,
+                    state,
+                    peers.handle(),
+                );
+                if let Some(item) = remote_update(&update, &peers, |id| {
+                    peer_names_for_updates
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .get(&id)
+                        .cloned()
+                }) {
+                    remember_remote_names(&peer_names_for_updates, &item);
                     let mut queue = queue
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -532,8 +1077,10 @@ impl TelegramSession {
             session,
             login_token: None,
             password_token: None,
+            qr: None,
             peers: BTreeMap::new(),
             peer_objects: BTreeMap::new(),
+            peer_names,
             contact_inputs: BTreeMap::new(),
             stickers: BTreeMap::new(),
             me: None,
@@ -702,41 +1249,258 @@ impl TelegramSession {
         }
     }
 
-    /// One poll of Telegram's QR ("link a desktop device") login.
+    /// Exports a `tg://login?token=...` payload for the QR ("link a desktop
+    /// device") login.
     ///
-    /// `url` is the `tg://login?token=...` payload to encode into a QR image; it
-    /// is only present while Telegram hands out a fresh token. `expires_at` is a
-    /// Unix timestamp. When the account has 2FA the step becomes
-    /// [`LoginStep::AwaitingPassword`] and [`Self::submit_password`] finishes it.
-    pub fn qr_login(&mut self, except_ids: Vec<i64>) -> Result<QrLogin, MtError> {
+    /// While the cached token is more than [`qr::QR_REFRESH_MARGIN_SECS`] away
+    /// from expiry the same payload is returned without a network round: the
+    /// code on screen must stay scannable between polls. `random_id` identifies
+    /// the whole attempt and survives refreshes, so a caller never mistakes a
+    /// refreshed token for a different login.
+    ///
+    /// Returns [`QrToken::none`] when the account is still migrating to another
+    /// data centre: the caller keeps polling instead of drawing a code.
+    pub fn export_login_token(&mut self, except_ids: Vec<i64>) -> Result<QrToken, MtError> {
         if self.is_authorized()? {
-            return Ok(self.qr_result(None));
+            return Err(MtError::Login("already signed in".into()));
         }
+        let random_id = self
+            .qr
+            .as_ref()
+            .map(qr::QrSession::random_id)
+            .unwrap_or_else(rand::random);
+        // A pending DC migration owns the login: import its token first, there
+        // is no point in exporting (or reusing) a code before the account moved.
+        if let Some(migrate) = self.qr.as_ref().and_then(qr::QrSession::migrate).cloned() {
+            match self.import_login_token(&migrate.token) {
+                // An expired redirect token clears the migration; fall through
+                // and export a new code the user can scan again.
+                Ok(QrStatus::Expired) => {}
+                Ok(_) => return Ok(QrToken::none(random_id)),
+                Err(error) => return Err(error),
+            }
+        }
+        let now = unix_now();
+        if let Some(existing) = self.qr.as_ref() {
+            if existing.is_fresh(now) {
+                return Ok(existing.exported());
+            }
+        }
+        let request = tl::functions::auth::ExportLoginToken {
+            api_id: self.api_id,
+            api_hash: self.api_hash.clone(),
+            except_ids: except_ids.clone(),
+        };
+        match self.runtime.block_on(self.client.invoke(&request)) {
+            Ok(tl::enums::auth::LoginToken::Token(token)) => {
+                let session = qr::QrSession::new(
+                    random_id,
+                    token.token,
+                    i64::from(token.expires),
+                    except_ids,
+                );
+                let exported = session.exported();
+                self.qr = Some(session);
+                Ok(exported)
+            }
+            Ok(tl::enums::auth::LoginToken::Success(_)) => {
+                self.qr = None;
+                self.finish_qr_login()?;
+                Err(MtError::Login("already signed in".into()))
+            }
+            Ok(tl::enums::auth::LoginToken::MigrateTo(migrate)) => {
+                let session = self.qr.get_or_insert_with(|| {
+                    qr::QrSession::new(random_id, Vec::new(), 0, except_ids)
+                });
+                session.set_migrate(migrate.dc_id, migrate.token);
+                Err(MtError::QrMigrate {
+                    dc_id: migrate.dc_id,
+                })
+            }
+            Err(InvocationError::Rpc(error)) if error.name == "SESSION_PASSWORD_NEEDED" => {
+                self.request_qr_password()?;
+                Ok(QrToken::none(random_id))
+            }
+            Err(error) => Err(MtError::Network(error.to_string())),
+        }
+    }
+
+    /// One poll of the QR login.
+    ///
+    /// Telegram has no "was the code scanned?" method: the client repeats
+    /// `auth.exportLoginToken`, which answers `loginTokenSuccess` once the phone
+    /// confirmed the code and `loginTokenMigrateTo` when the account lives on
+    /// another data centre. The token handed to the UI is only used to detect a
+    /// rotation and to key the pending migration.
+    pub fn poll_login_token(&mut self, token: &[u8]) -> Result<QrStatus, MtError> {
+        if self.is_authorized()? {
+            self.flow.mark_authorized();
+            return Ok(QrStatus::Success);
+        }
+        // A redirect token is imported, never exported again: only the target
+        // DC can turn it into an authorisation.
+        if let Some(migrate) = self.qr.as_ref().and_then(qr::QrSession::migrate).cloned() {
+            return self.import_login_token(&migrate.token);
+        }
+        if token.is_empty() {
+            if matches!(self.flow.step(), LoginStep::AwaitingPassword { .. }) {
+                return Ok(self.qr_password_status());
+            }
+            return Err(MtError::InvalidArgument("empty login token".into()));
+        }
+        let except_ids = self
+            .qr
+            .as_ref()
+            .map(|session| session.except_ids().to_vec())
+            .unwrap_or_default();
         let request = tl::functions::auth::ExportLoginToken {
             api_id: self.api_id,
             api_hash: self.api_hash.clone(),
             except_ids,
         };
         match self.runtime.block_on(self.client.invoke(&request)) {
-            Ok(tl::enums::auth::LoginToken::Token(token)) => Ok(QrLogin {
-                url: Some(qr_login_url(&token.token)),
-                expires_at: i64::from(token.expires),
-                step: self.flow.step().clone(),
-            }),
+            Ok(tl::enums::auth::LoginToken::Token(fresh)) => {
+                let rotated = self
+                    .qr
+                    .as_ref()
+                    .map(|session| session.token() != fresh.token.as_slice())
+                    .unwrap_or(true);
+                if rotated {
+                    // Keep the session copy in sync so a refresh shows the code
+                    // the server still accepts.
+                    if let Some(session) = self.qr.as_mut() {
+                        session.replace_token(fresh.token, i64::from(fresh.expires));
+                    }
+                }
+                Ok(QrStatus::Waiting)
+            }
             Ok(tl::enums::auth::LoginToken::Success(_)) => {
+                self.qr = None;
                 self.finish_qr_login()?;
-                Ok(self.qr_result(None))
+                Ok(QrStatus::Success)
             }
             Ok(tl::enums::auth::LoginToken::MigrateTo(migrate)) => {
-                self.import_qr_token(migrate.dc_id, migrate.token)?;
-                Ok(self.qr_result(None))
+                let random_id = self
+                    .qr
+                    .as_ref()
+                    .map(qr::QrSession::random_id)
+                    .unwrap_or_else(rand::random);
+                let session = self.qr.get_or_insert_with(|| {
+                    qr::QrSession::new(random_id, Vec::new(), 0, Vec::new())
+                });
+                session.set_migrate(migrate.dc_id, migrate.token);
+                Err(MtError::QrMigrate {
+                    dc_id: migrate.dc_id,
+                })
             }
             Err(InvocationError::Rpc(error)) if error.name == "SESSION_PASSWORD_NEEDED" => {
                 self.request_qr_password()?;
-                Ok(self.qr_result(None))
+                Ok(self.qr_password_status())
             }
             Err(error) => Err(MtError::Network(error.to_string())),
         }
+    }
+
+    /// Submits a token through `auth.importLoginToken`.
+    ///
+    /// Telegram only uses this after `loginTokenMigrateTo`: the token has to be
+    /// imported on the data centre that owns the account. The token is stored
+    /// before the call, so a failed import is retried on the next poll without
+    /// asking the user to scan again.
+    pub fn import_login_token(&mut self, token: &[u8]) -> Result<QrStatus, MtError> {
+        if token.is_empty() {
+            return Err(MtError::InvalidArgument("empty login token".into()));
+        }
+        let target = self
+            .qr
+            .as_ref()
+            .and_then(qr::QrSession::migrate)
+            .filter(|migrate| migrate.token.as_slice() == token)
+            .map(|migrate| migrate.dc_id);
+        let request = tl::functions::auth::ImportLoginToken {
+            token: token.to_vec(),
+        };
+        let imported = match target {
+            Some(dc_id) => self
+                .runtime
+                .block_on(self.client.invoke_in_dc(dc_id, &request)),
+            None => self.runtime.block_on(self.client.invoke(&request)),
+        };
+        match imported {
+            Ok(tl::enums::auth::LoginToken::Success(_)) => {
+                self.adopt_home_dc(target)?;
+                self.qr = None;
+                self.finish_qr_login()?;
+                Ok(QrStatus::Success)
+            }
+            Ok(tl::enums::auth::LoginToken::MigrateTo(migrate)) => {
+                let random_id = self
+                    .qr
+                    .as_ref()
+                    .map(qr::QrSession::random_id)
+                    .unwrap_or_else(rand::random);
+                let session = self.qr.get_or_insert_with(|| {
+                    qr::QrSession::new(random_id, Vec::new(), 0, Vec::new())
+                });
+                session.set_migrate(migrate.dc_id, migrate.token);
+                Err(MtError::QrMigrate {
+                    dc_id: migrate.dc_id,
+                })
+            }
+            Ok(tl::enums::auth::LoginToken::Token(_)) => Ok(QrStatus::Waiting),
+            Err(InvocationError::Rpc(error)) if error.name == "SESSION_PASSWORD_NEEDED" => {
+                self.adopt_home_dc(target)?;
+                self.request_qr_password()?;
+                Ok(self.qr_password_status())
+            }
+            Err(InvocationError::Rpc(error))
+                if error.name.starts_with("AUTH_TOKEN_EXPIRED")
+                    || error.name.starts_with("AUTH_TOKEN_INVALID") =>
+            {
+                // The scanned code is gone; the UI shows a fresh one.
+                self.qr = None;
+                Ok(QrStatus::Expired)
+            }
+            Err(error) => Err(MtError::Network(error.to_string())),
+        }
+    }
+
+    /// Accepts a code on the *already signed-in* device
+    /// (`auth.acceptLoginToken`), i.e. the phone side of "link a desktop
+    /// device". The Android UI shows codes instead, so it does not call this;
+    /// the method exists for a future manual-token entry and for tooling.
+    pub fn accept_login_token(&mut self, token: &[u8]) -> Result<(), MtError> {
+        if token.is_empty() {
+            return Err(MtError::InvalidArgument("empty login token".into()));
+        }
+        if !self.is_authorized()? {
+            return Err(MtError::NotAuthorized);
+        }
+        let request = tl::functions::auth::AcceptLoginToken {
+            token: token.to_vec(),
+        };
+        self.runtime
+            .block_on(self.client.invoke(&request))
+            .map(|_| ())
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Legacy one-shot used by the terminal tool: export a code, then poll once.
+    pub fn qr_login(&mut self, except_ids: Vec<i64>) -> Result<QrLogin, MtError> {
+        let token = self.export_login_token(except_ids)?;
+        if token.is_empty() {
+            return Ok(self.qr_result(None));
+        }
+        let status = self.poll_login_token(&token.token)?;
+        Ok(QrLogin {
+            url: if status == QrStatus::Waiting {
+                Some(token.url)
+            } else {
+                None
+            },
+            expires_at: token.expires_at,
+            step: self.flow.step().clone(),
+        })
     }
 
     fn qr_result(&self, url: Option<String>) -> QrLogin {
@@ -747,6 +1511,25 @@ impl TelegramSession {
         }
     }
 
+    fn qr_password_status(&self) -> QrStatus {
+        let hint = match self.flow.step() {
+            LoginStep::AwaitingPassword { hint } => hint.clone(),
+            _ => None,
+        };
+        QrStatus::Password { hint }
+    }
+
+    /// A QR login that needed `loginTokenMigrateTo` must keep using the target
+    /// DC for every later request.
+    fn adopt_home_dc(&mut self, dc_id: Option<i32>) -> Result<(), MtError> {
+        let Some(dc_id) = dc_id else {
+            return Ok(());
+        };
+        self.runtime
+            .block_on(self.session.set_home_dc_id(dc_id))
+            .map_err(|error| MtError::Session(error.to_string()))
+    }
+
     fn finish_qr_login(&mut self) -> Result<(), MtError> {
         if let Ok(user) = self.runtime.block_on(self.client.get_me()) {
             self.me = Some(user.full_name());
@@ -754,31 +1537,6 @@ impl TelegramSession {
         self.flow.mark_authorized();
         self.updates_start.notify_one();
         Ok(())
-    }
-
-    /// Telegram answered `loginTokenMigrateTo`: the account lives on another DC,
-    /// so the token has to be imported there and that DC becomes the home one.
-    fn import_qr_token(&mut self, dc_id: i32, token: Vec<u8>) -> Result<(), MtError> {
-        let request = tl::functions::auth::ImportLoginToken { token };
-        let imported = self
-            .runtime
-            .block_on(self.client.invoke_in_dc(dc_id, &request));
-        match imported {
-            Ok(tl::enums::auth::LoginToken::Success(_)) => {
-                self.runtime
-                    .block_on(self.session.set_home_dc_id(dc_id))
-                    .map_err(|error| MtError::Session(error.to_string()))?;
-                self.finish_qr_login()
-            }
-            Ok(_) => Err(MtError::Login("unexpected QR login token state".into())),
-            Err(InvocationError::Rpc(error)) if error.name == "SESSION_PASSWORD_NEEDED" => {
-                self.runtime
-                    .block_on(self.session.set_home_dc_id(dc_id))
-                    .map_err(|error| MtError::Session(error.to_string()))?;
-                self.request_qr_password()
-            }
-            Err(error) => Err(MtError::Network(error.to_string())),
-        }
     }
 
     fn request_qr_password(&mut self) -> Result<(), MtError> {
@@ -801,6 +1559,7 @@ impl TelegramSession {
         self.flow.reset();
         self.login_token = None;
         self.password_token = None;
+        self.qr = None;
         self.peers.clear();
         self.peer_objects.clear();
         self.contact_inputs.clear();
@@ -900,6 +1659,12 @@ impl TelegramSession {
                         reply_keyboard: None,
                         forward_from_name: None,
                         forward_from_id: None,
+                        sender_name: None,
+                        anonymous_admin: raw_message_is_anonymous_admin(&message, chat_id),
+                        web_page: None,
+                        contact: None,
+                        dice: None,
+                        location: None,
                     },
                 );
             }
@@ -966,7 +1731,14 @@ impl TelegramSession {
                     RemoteChatKind::Private
                 },
                 title,
-                unread_count: dialog.unread_count.max(0) as u32,
+                // `unread_mark` is the "mark as unread" flag: the dialog has
+                // no unread messages but the user asked to keep it unread.
+                // There is no separate column locally, so it surfaces as one
+                // unread message and clears on the next server sync.
+                unread_count: dialog
+                    .unread_count
+                    .max(if dialog.unread_mark { 1 } else { 0 })
+                    as u32,
                 pinned: dialog.pinned,
                 archived: true,
                 muted,
@@ -984,6 +1756,115 @@ impl TelegramSession {
     /// (shared chat folders) are skipped: they need a separate peer context and
     /// do not appear in the normal tab strip.
     pub fn fetch_folders(&mut self) -> Result<Vec<RemoteFolder>, MtError> {
+        let filters = self.raw_dialog_filters()?;
+        let mut result = Vec::new();
+        for (index, filter) in filters.iter().enumerate() {
+            let tl::enums::DialogFilter::Filter(filter) = filter else {
+                continue;
+            };
+            result.push(remote_folder_from_filter(index, filter));
+        }
+        Ok(result)
+    }
+
+    /// Saves a dialog folder and returns its id.
+    ///
+    /// `draft.id == 0` creates a folder with the next free id; any other id
+    /// updates that folder in place. Type switches, pinned peers and the colour
+    /// of an existing folder are preserved, because
+    /// `messages.updateDialogFilter` replaces the whole definition.
+    pub fn save_folder(&mut self, draft: FolderDraft) -> Result<i64, MtError> {
+        use grammers_client::tl;
+        let draft = draft.validate()?;
+        let filters = self.raw_dialog_filters()?;
+        let mut used_ids = Vec::new();
+        let mut base = None;
+        for filter in &filters {
+            let Some(id) = dialog_filter_id(filter) else {
+                continue;
+            };
+            used_ids.push(id);
+            if draft.id != 0 && id == draft.id {
+                if let tl::enums::DialogFilter::Filter(filter) = filter {
+                    base = Some(filter.clone());
+                }
+            }
+        }
+        let (id, base) = if draft.id == 0 {
+            let id = crate::folders::next_folder_id(&used_ids)
+                .ok_or_else(|| MtError::InvalidArgument(FolderError::NoFreeId.to_string()))?;
+            (id, None)
+        } else {
+            let base = base.ok_or_else(|| {
+                MtError::InvalidArgument(format!("folder {} does not exist", draft.id))
+            })?;
+            (draft.id, Some(base))
+        };
+        let mut include_peers = Vec::with_capacity(draft.include_peers.len());
+        for chat_id in &draft.include_peers {
+            include_peers.push(self.input_peer_for(*chat_id)?);
+        }
+        let mut exclude_peers = Vec::with_capacity(draft.exclude_peers.len());
+        for chat_id in &draft.exclude_peers {
+            exclude_peers.push(self.input_peer_for(*chat_id)?);
+        }
+        let filter = tl::types::DialogFilter {
+            contacts: base.as_ref().is_some_and(|item| item.contacts),
+            non_contacts: base.as_ref().is_some_and(|item| item.non_contacts),
+            groups: base.as_ref().is_some_and(|item| item.groups),
+            broadcasts: base.as_ref().is_some_and(|item| item.broadcasts),
+            bots: base.as_ref().is_some_and(|item| item.bots),
+            exclude_muted: base.as_ref().is_some_and(|item| item.exclude_muted),
+            exclude_read: base.as_ref().is_some_and(|item| item.exclude_read),
+            exclude_archived: base.as_ref().is_some_and(|item| item.exclude_archived),
+            title_noanimate: base.as_ref().is_some_and(|item| item.title_noanimate),
+            id: id as i32,
+            title: tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+                text: draft.title,
+                entities: Vec::new(),
+            }),
+            emoticon: draft.emoticon,
+            color: base.as_ref().and_then(|item| item.color),
+            pinned_peers: base
+                .as_ref()
+                .map(|item| item.pinned_peers.clone())
+                .unwrap_or_default(),
+            include_peers,
+            exclude_peers,
+        };
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::UpdateDialogFilter {
+                        id: id as i32,
+                        filter: Some(tl::enums::DialogFilter::Filter(filter)),
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(id)
+    }
+
+    /// Deletes a dialog folder. Folder 0 (All chats) and the archive (1) are
+    /// never deleted.
+    pub fn delete_folder(&mut self, id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+        if !(crate::folders::FIRST_FOLDER_ID..=crate::folders::LAST_FOLDER_ID).contains(&id) {
+            return Err(MtError::InvalidArgument(format!("folder {id} is reserved")));
+        }
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::UpdateDialogFilter {
+                        id: id as i32,
+                        filter: None,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Raw dialog filters as returned by `messages.getDialogFilters`.
+    fn raw_dialog_filters(&mut self) -> Result<Vec<tl::enums::DialogFilter>, MtError> {
         use grammers_client::tl;
         let response = self
             .runtime
@@ -993,36 +1874,7 @@ impl TelegramSession {
             )
             .map_err(|error| MtError::Network(error.to_string()))?;
         let tl::enums::messages::DialogFilters::Filters(filters) = response;
-        let mut result = Vec::new();
-        for (index, filter) in filters.filters.iter().enumerate() {
-            let tl::enums::DialogFilter::Filter(filter) = filter else {
-                continue;
-            };
-            let peers = |list: &[tl::enums::InputPeer]| -> Vec<i64> {
-                list.iter().filter_map(input_peer_dialog_id).collect()
-            };
-            let title = match &filter.title {
-                tl::enums::TextWithEntities::Entities(text) => text.text.clone(),
-            };
-            result.push(RemoteFolder {
-                id: i64::from(filter.id),
-                title,
-                emoticon: filter.emoticon.clone(),
-                sort_order: index as i64,
-                pinned_peers: peers(&filter.pinned_peers),
-                include_peers: peers(&filter.include_peers),
-                exclude_peers: peers(&filter.exclude_peers),
-                contacts: filter.contacts,
-                non_contacts: filter.non_contacts,
-                groups: filter.groups,
-                broadcasts: filter.broadcasts,
-                bots: filter.bots,
-                exclude_muted: filter.exclude_muted,
-                exclude_read: filter.exclude_read,
-                exclude_archived: filter.exclude_archived,
-            });
-        }
-        Ok(result)
+        Ok(filters.filters)
     }
 
     /// Returns peer ids in the server's pinned order (most recently pinned
@@ -1075,6 +1927,9 @@ impl TelegramSession {
             let peer_ref = dialog.peer_ref();
             self.peers.insert(chat_id, peer_ref);
             self.peer_objects.insert(chat_id, dialog.peer().clone());
+            if let Some(name) = peer_forward_name(dialog.peer()) {
+                self.remember_peer_name(chat_id, &name);
+            }
             let kind = match dialog.peer() {
                 Peer::User(user) if user.is_self() => RemoteChatKind::SavedMessages,
                 Peer::User(_) => RemoteChatKind::Private,
@@ -1085,6 +1940,9 @@ impl TelegramSession {
             let (is_bot, is_contact, is_group, is_broadcast) = dialog_flags(&dialog);
             let last_message = dialog.last_message.as_ref().map(|message| {
                 let media = message.media();
+                let raw_media = raw_message_media(&message.raw);
+                let (forward_from_name, forward_from_id) =
+                    message_forward(message, |chat_id| self.cached_forward_name(chat_id));
                 RemoteMessage {
                     id: i64::from(message.id()),
                     chat_id,
@@ -1092,7 +1950,7 @@ impl TelegramSession {
                         .sender()
                         .and_then(|peer| peer.id().bot_api_dialog_id()),
                     sent_at: message.date().as_second(),
-                    text: location_fallback(message.text(), media.as_ref()),
+                    text: message_text(message.text(), media.as_ref(), raw_media),
                     outgoing: message.outgoing(),
                     reply_to: message.reply_to_message_id().map(i64::from),
                     media: media.as_ref().and_then(media_metadata).map(|mut media| {
@@ -1105,8 +1963,14 @@ impl TelegramSession {
                     markup: message_markup(message),
                     entities: message_entities(message),
                     reply_keyboard: message_reply_keyboard(message),
-                    forward_from_name: message_forward(message).0,
-                    forward_from_id: message_forward(message).1,
+                    forward_from_name,
+                    forward_from_id,
+                    sender_name: peer_display_name(message),
+                    anonymous_admin: grammers_message_is_anonymous_admin(message, chat_id),
+                    web_page: media.as_ref().and_then(web_page_metadata),
+                    contact: media.as_ref().and_then(contact_metadata),
+                    dice: media.as_ref().and_then(dice_metadata),
+                    location: media.as_ref().and_then(geo_metadata),
                 }
             });
             result.push(RemoteDialog {
@@ -1131,49 +1995,122 @@ impl TelegramSession {
         Ok(result)
     }
 
+    /// Loads a page of chat history.
+    ///
+    /// The request is issued directly instead of through `iter_messages`
+    /// because Telegram sends the `users`/`chats` table next to the messages
+    /// there, and that table is the only source of a forwarded sender's name
+    /// when the server omitted `fwd_from.from_name`.
     pub fn fetch_history(
         &mut self,
         chat_id: i64,
         limit: usize,
         before_id: Option<i64>,
     ) -> Result<Vec<RemoteMessage>, MtError> {
-        let peer = self.peer_ref(chat_id)?;
-        let mut messages = self.client.iter_messages(peer).limit(limit);
-        if let Some(before_id) = before_id {
-            messages = messages.offset_id(before_id.min(i32::MAX as i64) as i32);
+        if limit == 0 {
+            return Ok(Vec::new());
         }
+        let peer = self.peer_ref(chat_id)?;
         let mut result = Vec::new();
-        while let Some(message) = self
-            .runtime
-            .block_on(messages.next())
-            .map_err(|error| MtError::Network(error.to_string()))?
-        {
-            let media = message.media();
-            result.push(RemoteMessage {
-                id: i64::from(message.id()),
-                chat_id,
-                sender_id: message
-                    .sender()
-                    .and_then(|peer| peer.id().bot_api_dialog_id()),
-                sent_at: message.date().as_second(),
-                text: location_fallback(message.text(), media.as_ref()),
-                outgoing: message.outgoing(),
-                reply_to: message.reply_to_message_id().map(i64::from),
-                media: media.as_ref().and_then(media_metadata).map(|mut media| {
-                    media.spoiler = message_spoiler(&message);
-                    media
-                }),
-                reactions: remote_reactions(&message),
-                poll: media.as_ref().and_then(media_poll),
-                grouped_id: message.grouped_id(),
-                markup: message_markup(&message),
-                entities: message_entities(&message),
-                reply_keyboard: message_reply_keyboard(&message),
-                forward_from_name: message_forward(&message).0,
-                forward_from_id: message_forward(&message).1,
-            });
+        let mut offset_id = before_id.unwrap_or(0).clamp(0, i32::MAX as i64) as i32;
+        let mut remaining = limit;
+        while remaining > 0 {
+            let page_size = remaining.min(100);
+            let request = tl::functions::messages::GetHistory {
+                peer: (&peer).into(),
+                offset_id,
+                offset_date: 0,
+                add_offset: 0,
+                limit: page_size as i32,
+                max_id: 0,
+                min_id: 0,
+                hash: 0,
+            };
+            let response = self
+                .runtime
+                .block_on(self.client.invoke(&request))
+                .map_err(|error| MtError::Network(error.to_string()))?;
+            let (messages, users, chats) = match response {
+                tl::enums::messages::Messages::Messages(list) => {
+                    (list.messages, list.users, list.chats)
+                }
+                tl::enums::messages::Messages::Slice(list) => {
+                    (list.messages, list.users, list.chats)
+                }
+                tl::enums::messages::Messages::ChannelMessages(list) => {
+                    (list.messages, list.users, list.chats)
+                }
+                tl::enums::messages::Messages::NotModified(_) => break,
+            };
+            if messages.is_empty() {
+                break;
+            }
+            self.cache_history_peers(&users, &chats);
+            let fetched = messages.len();
+            for message in &messages {
+                if let Some(remote) =
+                    history_remote_message(message, chat_id, &users, &chats, |id| {
+                        self.cached_forward_name(id)
+                    })
+                {
+                    if let (Some(id), Some(name)) =
+                        (remote.forward_from_id, remote.forward_from_name.as_deref())
+                    {
+                        self.remember_peer_name(id, name);
+                    }
+                    result.push(remote);
+                }
+            }
+            remaining = remaining.saturating_sub(fetched);
+            let next_offset = messages.last().map(|message| message.id()).unwrap_or(0);
+            if fetched < page_size || next_offset <= 0 || next_offset == offset_id {
+                break;
+            }
+            offset_id = next_offset;
         }
         Ok(result)
+    }
+
+    /// Persists the peer table of a history page in the session cache.
+    ///
+    /// grammers' update stream resolves gaps against cached peers and normally
+    /// does this inside `iter_messages`; the direct request above must keep that
+    /// side effect. A failed cache write must not fail the history page.
+    fn cache_history_peers(&mut self, users: &[tl::enums::User], chats: &[tl::enums::Chat]) {
+        if users.is_empty() && chats.is_empty() {
+            return;
+        }
+        let mut infos = Vec::with_capacity(users.len() + chats.len());
+        infos.extend(users.iter().map(grammers_session::types::PeerInfo::from));
+        infos.extend(chats.iter().map(grammers_session::types::PeerInfo::from));
+        let _ = self.runtime.block_on(self.session.cache_peers(infos));
+    }
+
+    /// "Forwarded from" name from the cache of peers resolved for dialogs and
+    /// opened chats; used when a response carried no peer table.
+    fn cached_forward_name(&self, chat_id: i64) -> Option<String> {
+        if let Some(name) = self
+            .peer_names
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&chat_id)
+            .cloned()
+        {
+            return forward_name(Some(&name));
+        }
+        self.peer_objects.get(&chat_id).and_then(peer_forward_name)
+    }
+
+    /// Remembers a peer display name for later messages whose response omits
+    /// the peer table.
+    fn remember_peer_name(&self, chat_id: i64, name: &str) {
+        let Some(name) = forward_name(Some(name)) else {
+            return;
+        };
+        self.peer_names
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(chat_id, name);
     }
 
     /// Sends a text message as soon as the peer comes online.
@@ -1210,11 +2147,46 @@ impl TelegramSession {
         if text.is_empty() {
             return Err(MtError::Config("message text is empty".into()));
         }
-        let peer = self.peer_ref(chat_id)?;
         let input = InputMessage::new()
             .text(text)
             .reply_to(reply_to.map(|id| id.min(i32::MAX as i64) as i32))
             .silent(silent);
+        self.send_text_input(chat_id, reply_to, input)
+    }
+
+    /// Sends Markdown text with Telegram formatting entities.
+    ///
+    /// The markers are parsed before sending, so other clients show the
+    /// formatting instead of the raw `**`, `_`, `~~` and backticks. The
+    /// 4096-character limit is checked after parsing, on the text Telegram
+    /// actually receives.
+    pub fn send_text_formatted(
+        &mut self,
+        chat_id: i64,
+        text: &str,
+        reply_to: Option<i64>,
+        silent: bool,
+    ) -> Result<RemoteMessage, MtError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(MtError::Config("message text is empty".into()));
+        }
+        let (clean, entities) = compose_markdown::parse(text).map_err(MtError::Config)?;
+        let input = InputMessage::new()
+            .text(clean)
+            .fmt_entities(entities)
+            .reply_to(reply_to.map(|id| id.min(i32::MAX as i64) as i32))
+            .silent(silent);
+        self.send_text_input(chat_id, reply_to, input)
+    }
+
+    fn send_text_input(
+        &mut self,
+        chat_id: i64,
+        reply_to: Option<i64>,
+        input: InputMessage,
+    ) -> Result<RemoteMessage, MtError> {
+        let peer = self.peer_ref(chat_id)?;
         let message = self
             .runtime
             .block_on(self.client.send_message(peer, input))
@@ -1234,10 +2206,16 @@ impl TelegramSession {
             poll: None,
             grouped_id: None,
             markup: Vec::new(),
-            entities: Vec::new(),
+            entities: message_entities(&message),
             reply_keyboard: None,
             forward_from_name: None,
             forward_from_id: None,
+            sender_name: peer_display_name(&message),
+            anonymous_admin: grammers_message_is_anonymous_admin(&message, chat_id),
+            web_page: message.media().and_then(|media| web_page_metadata(&media)),
+            contact: message.media().and_then(|media| contact_metadata(&media)),
+            dice: message.media().and_then(|media| dice_metadata(&media)),
+            location: message.media().and_then(|media| geo_metadata(&media)),
         })
     }
 
@@ -1311,6 +2289,29 @@ impl TelegramSession {
                 accuracy_radius: None,
             }),
         });
+        let peer = self.peer_ref(chat_id)?;
+        let message = self
+            .runtime
+            .block_on(
+                self.client
+                    .send_message(peer, InputMessage::new().media(media)),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
+    }
+
+    /// Shares a phone contact card built from a number and two name parts.
+    ///
+    /// Telegram ignores the vCard body, so it stays empty; the bubble draws the
+    /// name and the number only.
+    pub fn send_contact(
+        &mut self,
+        chat_id: i64,
+        phone: &str,
+        first_name: &str,
+        last_name: &str,
+    ) -> Result<RemoteMessage, MtError> {
+        let media = input_contact_media(phone, first_name, last_name)?;
         let peer = self.peer_ref(chat_id)?;
         let message = self
             .runtime
@@ -1766,9 +2767,55 @@ impl TelegramSession {
         Ok(())
     }
 
-    /// Adds a user to the account's contacts. `phone` must be in international
-    /// format; Telegram matches the contact by it.
-    pub fn add_contact(
+    /// Deletes every message with `id <= max_id` in a chat.
+    ///
+    /// This is the "clear history up to this message" action: it revokes the
+    /// messages for everyone where Telegram allows it (`revoke = true` /
+    /// `for_everyone = true`). Channels and megagroups use
+    /// `channels.deleteHistory`, the other peer kinds `messages.deleteHistory`.
+    pub fn delete_history_until(&mut self, chat_id: i64, max_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        if max_id <= 0 {
+            return Err(MtError::InvalidArgument(
+                "max_id must be a positive message id".into(),
+            ));
+        }
+        let peer = self.peer_ref(chat_id)?;
+        let request = delete_history_request(peer.id.kind() == PeerKind::Channel, max_id);
+        if request.channel {
+            let bare = peer
+                .id
+                .bare_id()
+                .ok_or_else(|| MtError::Config("channel has no id".into()))?;
+            let channel = input_channel(peer, bare);
+            self.runtime
+                .block_on(self.client.invoke(&tl::functions::channels::DeleteHistory {
+                    for_everyone: request.revoke,
+                    channel,
+                    max_id: request.max_id,
+                }))
+                .map_err(|error| MtError::Network(error.to_string()))?;
+        } else {
+            let input = input_peer(peer)?;
+            self.runtime
+                .block_on(self.client.invoke(&tl::functions::messages::DeleteHistory {
+                    just_clear: false,
+                    revoke: request.revoke,
+                    peer: input,
+                    max_id: request.max_id,
+                    min_date: None,
+                    max_date: None,
+                }))
+                .map_err(|error| MtError::Network(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Adds an already known peer to the account's contacts. `phone` must be in
+    /// international format; Telegram matches the contact by it.
+    pub fn add_contact_for_user(
         &mut self,
         user_id: i64,
         first_name: &str,
@@ -1791,18 +2838,167 @@ impl TelegramSession {
         Ok(())
     }
 
-    /// Removes a user from the contact list (the account itself is untouched).
-    pub fn delete_contact(&mut self, user_id: i64) -> Result<(), MtError> {
+    /// Imports one phone number through `contacts.importContacts` (layer 233)
+    /// and returns the matched Telegram user.
+    ///
+    /// This is the only way to add a contact without knowing its peer first:
+    /// Telegram resolves the number server-side. A number that is not
+    /// registered comes back in `retry_contacts`, which is reported as
+    /// [`RemoteImportedContact::imported`] being `false` instead of an error.
+    pub fn add_contact(
+        &mut self,
+        phone: &str,
+        first_name: &str,
+        last_name: &str,
+    ) -> Result<RemoteImportedContact, MtError> {
         use grammers_client::tl;
 
-        let user = self.input_user(user_id)?;
+        let phone = phone.trim().to_string();
+        let first_name = first_name.trim().to_string();
+        let last_name = last_name.trim().to_string();
+        if phone.is_empty() {
+            return Err(MtError::Config("phone is empty".into()));
+        }
+        if first_name.is_empty() {
+            return Err(MtError::Config("first name is empty".into()));
+        }
+        let client_id = contact_client_id(&phone);
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::contacts::ImportContacts {
+                        contacts: vec![input_phone_contact(
+                            client_id,
+                            &phone,
+                            &first_name,
+                            &last_name,
+                        )],
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::contacts::ImportedContacts::Contacts(imported) = response;
+        let Some(tl::enums::ImportedContact::Contact(entry)) = imported.imported.first() else {
+            // `retry_contacts`: the phone has no Telegram account.
+            return Ok(RemoteImportedContact {
+                user_id: 0,
+                name: format!("{first_name} {last_name}").trim().to_string(),
+                username: None,
+                phone: Some(phone),
+                access_hash: 0,
+                imported: false,
+            });
+        };
+        let user = imported.users.iter().find_map(|user| match user {
+            tl::enums::User::User(user) if user.id == entry.user_id => Some(user),
+            _ => None,
+        });
+        let mut contact = match user {
+            Some(user) => {
+                let mut contact = remote_contact_from_user(user);
+                if contact.phone.is_none() {
+                    contact.phone = Some(phone.clone());
+                }
+                contact
+            }
+            None => RemoteContact {
+                user_id: entry.user_id,
+                name: format!("{first_name} {last_name}").trim().to_string(),
+                username: None,
+                phone: Some(phone),
+                access_hash: 0,
+            },
+        };
+        if contact.name.is_empty() {
+            contact.name = format!("User {}", contact.user_id);
+        }
+        if contact.access_hash != 0 {
+            self.contact_inputs.insert(
+                contact.user_id,
+                tl::enums::InputUser::User(tl::types::InputUser {
+                    user_id: contact.user_id,
+                    access_hash: contact.access_hash,
+                }),
+            );
+        }
+        Ok(RemoteImportedContact {
+            user_id: contact.user_id,
+            name: contact.name,
+            username: contact.username,
+            phone: contact.phone,
+            access_hash: contact.access_hash,
+            imported: true,
+        })
+    }
+
+    /// Removes a user from the contact list (the account itself is untouched).
+    ///
+    /// `access_hash` comes from [`RemoteContact`]; zero falls back to the peer
+    /// cache, which is enough for contacts opened from a chat.
+    pub fn delete_contact(&mut self, user_id: i64, access_hash: i64) -> Result<bool, MtError> {
+        use grammers_client::tl;
+
+        if user_id == 0 {
+            return Err(MtError::Config("user id is missing".into()));
+        }
+        let user = if access_hash != 0 {
+            tl::enums::InputUser::User(tl::types::InputUser {
+                user_id,
+                access_hash,
+            })
+        } else {
+            self.input_user(user_id)?
+        };
         self.runtime
             .block_on(
                 self.client
                     .invoke(&tl::functions::contacts::DeleteContacts { id: vec![user] }),
             )
             .map_err(|error| MtError::Network(error.to_string()))?;
-        Ok(())
+        self.contact_inputs.remove(&user_id);
+        Ok(true)
+    }
+
+    /// Contacts matching `query` by name or username, as resolved by
+    /// `contacts.search` (limited to [`CONTACT_SEARCH_LIMIT`]).
+    ///
+    /// An empty query falls back to the full saved list, so the screen can use
+    /// one call for both the initial load and filtering.
+    pub fn search_contacts(&mut self, query: &str) -> Result<Vec<RemoteContact>, MtError> {
+        use grammers_client::tl;
+
+        let query = query.trim();
+        if query.is_empty() {
+            return self.fetch_contacts();
+        }
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::contacts::Search {
+                broadcasts: false,
+                bots: false,
+                q: query.to_string(),
+                limit: CONTACT_SEARCH_LIMIT as i32,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::contacts::Found::Found(found) = response;
+        let mut result = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for peer in found.my_results.iter().chain(found.results.iter()) {
+            let tl::enums::Peer::User(peer) = peer else {
+                continue;
+            };
+            if !seen.insert(peer.user_id) {
+                continue;
+            }
+            let Some(user) = found.users.iter().find_map(|user| match user {
+                tl::enums::User::User(user) if user.id == peer.user_id => Some(user),
+                _ => None,
+            }) else {
+                continue;
+            };
+            result.push(remote_contact_from_user(user));
+        }
+        Ok(result)
     }
 
     /// `InputUser` with the cached access hash of `chat_id`.
@@ -2015,19 +3211,7 @@ impl TelegramSession {
                     }),
                 );
             }
-            let first = user.first_name.clone().unwrap_or_default();
-            let last = user.last_name.clone().unwrap_or_default();
-            let name = format!("{first} {last}").trim().to_string();
-            result.push(RemoteContact {
-                user_id: user.id,
-                name: if name.is_empty() {
-                    format!("User {}", user.id)
-                } else {
-                    name
-                },
-                username: user.username.clone(),
-                phone: user.phone.clone(),
-            });
+            result.push(remote_contact_from_user(&user));
         }
         result.sort_by_key(|contact| contact.name.to_lowercase());
         Ok(result)
@@ -2549,15 +3733,135 @@ impl TelegramSession {
                 };
                 Ok(participants
                     .iter()
-                    .map(tl::enums::ChatParticipant::user_id)
-                    .filter_map(|user_id| users.get(&user_id))
-                    .map(remote_participant)
+                    .filter_map(|participant| {
+                        let user_id = participant.user_id();
+                        let admin = basic_group_participant_is_admin(participant);
+                        users.get(&user_id).map(|user| {
+                            let mut row = remote_participant(user);
+                            row.admin = admin;
+                            row
+                        })
+                    })
                     .take(limit)
                     .collect())
             }
             PeerKind::User => Err(MtError::Config(
                 "participants are only available for groups and channels".into(),
             )),
+        }
+    }
+
+    /// Whether the signed-in account may send a new message to this chat.
+    ///
+    /// Private chats and basic groups always allow posting. Channels ask
+    /// `channels.getParticipant` for the account itself: the owner and admins
+    /// with `post_messages` may post, while a subscriber may not unless the
+    /// channel is a megagroup that does not mute its members. Network failures
+    /// surface as [`MtError::Network`] so the UI can keep the last known state
+    /// instead of guessing.
+    pub fn can_post(&mut self, chat_id: i64) -> Result<bool, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        if !matches!(peer.id.kind(), PeerKind::Channel) {
+            return Ok(true);
+        }
+        let channel_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Session("channel has no id".into()))?;
+        // Cached dialog data separates broadcast channels from megagroups and
+        // carries the default rights applied to ordinary members.
+        let (broadcast, members_muted) = match self.peer_objects.get(&chat_id) {
+            Some(Peer::Channel(channel)) => (
+                channel.raw.broadcast && !channel.raw.megagroup,
+                channel
+                    .raw
+                    .default_banned_rights
+                    .as_ref()
+                    .map(|rights| match rights {
+                        tl::enums::ChatBannedRights::Rights(rights) => rights.send_messages,
+                    })
+                    .unwrap_or(false),
+            ),
+            _ => (false, false),
+        };
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::channels::GetParticipant {
+                        channel: input_channel(peer, channel_id),
+                        participant: tl::enums::InputPeer::PeerSelf,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::channels::ChannelParticipant::Participant(result) = response;
+        Ok(channel_can_post(
+            &result.participant,
+            broadcast,
+            members_muted,
+        ))
+    }
+
+    /// Default writing rights of an ordinary member in this chat plus the
+    /// account's own admin/owner flag.
+    ///
+    /// Megagroups expose the member restrictions through
+    /// `channel.default_banned_rights`; `channels.getParticipant(PeerSelf)`
+    /// tells whether the signed-in account is an owner or administrator.
+    /// Basic groups have no default member restrictions in Telegram, so they
+    /// report all actions as allowed.
+    pub fn group_permissions(&mut self, chat_id: i64) -> Result<RemoteGroupPermissions, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        match peer.id.kind() {
+            PeerKind::User => Err(MtError::Config(
+                "permissions are only available for groups and channels".into(),
+            )),
+            PeerKind::Chat => Ok(RemoteGroupPermissions {
+                can_post: true,
+                can_send_media: true,
+                can_create_polls: true,
+                is_admin: false,
+            }),
+            PeerKind::Channel => {
+                let channel_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Session("channel has no id".into()))?;
+                // `channels.getParticipant` reports the role; the member
+                // defaults live on the cached channel object. Without it the
+                // section is better hidden than filled with guessed values.
+                let Some(Peer::Channel(channel)) = self.peer_objects.get(&chat_id) else {
+                    return Err(MtError::Session("channel rights are not cached yet".into()));
+                };
+                if channel.raw.min {
+                    // A min peer carries no rights; do not report defaults.
+                    return Err(MtError::Session("channel rights are not loaded yet".into()));
+                }
+                let broadcast = channel.raw.broadcast && !channel.raw.megagroup;
+                let default_rights = channel.raw.default_banned_rights.clone();
+                let response = self
+                    .runtime
+                    .block_on(
+                        self.client
+                            .invoke(&tl::functions::channels::GetParticipant {
+                                channel: input_channel(peer, channel_id),
+                                participant: tl::enums::InputPeer::PeerSelf,
+                            }),
+                    )
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+                let tl::enums::channels::ChannelParticipant::Participant(result) = response;
+                Ok(group_permissions_for_participant(
+                    &result.participant,
+                    broadcast,
+                    default_rights.as_ref(),
+                ))
+            }
         }
     }
 
@@ -2696,6 +4000,32 @@ impl TelegramSession {
         Ok(())
     }
 
+    /// Removes a chat from the list: users lose the revoked history, groups and
+    /// channels are left. The caller drops the local row.
+    pub fn delete_dialog(&mut self, chat_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        if peer.id.kind() == PeerKind::User {
+            self.runtime
+                .block_on(self.client.invoke(&tl::functions::messages::DeleteHistory {
+                    just_clear: false,
+                    revoke: true,
+                    peer: peer.into(),
+                    max_id: 0,
+                    min_date: None,
+                    max_date: None,
+                }))
+                .map_err(|error| MtError::Network(error.to_string()))?;
+            self.peers.remove(&chat_id);
+            self.peer_objects.remove(&chat_id);
+            Ok(())
+        } else {
+            self.leave_chat(chat_id)
+        }
+    }
+
     /// Removes a member from a group, megagroup or channel.
     ///
     /// The account needs the "ban users" right; the server rejects the call
@@ -2771,6 +4101,64 @@ impl TelegramSession {
         }
     }
 
+    /// Renames a group or channel and, when [about] is not empty, replaces its
+    /// description.
+    ///
+    /// Megagroups and channels use `channels.editTitle`; basic groups use
+    /// `messages.editChatTitle`. A non-empty description goes through
+    /// `messages.editChatAbout` for both kinds, so an empty value leaves the
+    /// current description untouched instead of clearing it. Permissions are
+    /// checked by the server and its error is returned unchanged.
+    pub fn update_chat_info(
+        &mut self,
+        chat_id: i64,
+        title: &str,
+        about: &str,
+    ) -> Result<(), MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let (title, about) = normalize_chat_info(title, about)?;
+        let peer = self.peer_ref(chat_id)?;
+        let raw_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Session("chat has no id".into()))?;
+        match peer.id.kind() {
+            PeerKind::Channel => self
+                .runtime
+                .block_on(self.client.invoke(&tl::functions::channels::EditTitle {
+                    channel: input_channel(peer, raw_id),
+                    title: title.clone(),
+                }))
+                .map(drop)
+                .map_err(|error| MtError::Network(error.to_string()))?,
+            PeerKind::Chat => self
+                .runtime
+                .block_on(self.client.invoke(&tl::functions::messages::EditChatTitle {
+                    chat_id: raw_id,
+                    title: title.clone(),
+                }))
+                .map(drop)
+                .map_err(|error| MtError::Network(error.to_string()))?,
+            PeerKind::User => {
+                return Err(MtError::Config(
+                    "only groups and channels have a title".into(),
+                ))
+            }
+        }
+        if !about.is_empty() {
+            self.runtime
+                .block_on(self.client.invoke(&tl::functions::messages::EditChatAbout {
+                    peer: input_peer(peer)?,
+                    about,
+                }))
+                .map(drop)
+                .map_err(|error| MtError::Network(error.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Sets the slow-mode interval of a megagroup or channel, in seconds
     /// (`0` turns it off). Basic groups reject the call.
     pub fn set_slow_mode(&mut self, chat_id: i64, seconds: i64) -> Result<(), MtError> {
@@ -2797,6 +4185,186 @@ impl TelegramSession {
             )
             .map(drop)
             .map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Pending join requests of a channel or megagroup.
+    ///
+    /// Uses `messages.getChatInviteImporters` with `requested`, which only the
+    /// server keeps for chats that require an admin approval. A non-admin
+    /// account gets `CHAT_ADMIN_REQUIRED` and therefore an error, never an
+    /// empty list: the UI must hide the section rather than show "no requests".
+    pub fn join_requests(&mut self, chat_id: i64) -> Result<Vec<RemoteJoinRequest>, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let report = self.invite_importers(peer)?;
+        Ok(join_requests_from_report(
+            report.importers.as_slice(),
+            &participant_users(report.users),
+        ))
+    }
+
+    /// Approves or declines one pending join request.
+    ///
+    /// `hideChatJoinRequest` needs the requester's `access_hash`, which the
+    /// client only learns from the importer report, so the pending list is read
+    /// first. Returns `false` when the user has no pending request (already
+    /// handled by another admin, or never asked); a permission failure is an
+    /// error instead of a silent `false`.
+    pub fn resolve_join_request(
+        &mut self,
+        chat_id: i64,
+        user_id: i64,
+        approve: bool,
+    ) -> Result<bool, MtError> {
+        use grammers_client::tl;
+
+        let peer = self.peer_ref(chat_id)?;
+        let report = self.invite_importers(peer)?;
+        let users = participant_users(report.users);
+        let Some(user) = users.get(&user_id) else {
+            return Ok(false);
+        };
+        let access_hash = user
+            .access_hash
+            .ok_or_else(|| MtError::Network("join request user carries no access hash".into()))?;
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::HideChatJoinRequest {
+                        approved: approve,
+                        peer: input_peer(peer)?,
+                        user_id: tl::enums::InputUser::User(tl::types::InputUser {
+                            user_id,
+                            access_hash,
+                        }),
+                    }),
+            )
+            .map(drop)
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(true)
+    }
+
+    /// The last [`ADMIN_LOG_LIMIT`] administrator actions, newest first.
+    ///
+    /// `events_filter` and `admins` stay empty so the list is the full journal
+    /// Telegram keeps for the chat. Only administrators may read it; everybody
+    /// else gets `CHAT_ADMIN_REQUIRED`, surfaced as [`MtError::Network`].
+    pub fn admin_log(&mut self, chat_id: i64) -> Result<Vec<RemoteAdminLogEntry>, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        let peer = self.peer_ref(chat_id)?;
+        if peer.id.kind() != PeerKind::Channel {
+            return Err(MtError::Config(
+                "the admin log is only available in channels and megagroups".into(),
+            ));
+        }
+        let channel_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Session("channel has no id".into()))?;
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::channels::GetAdminLog {
+                channel: input_channel(peer, channel_id),
+                q: String::new(),
+                events_filter: None,
+                admins: None,
+                max_id: 0,
+                min_id: 0,
+                limit: ADMIN_LOG_LIMIT,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::channels::AdminLogResults::Results(results) = response;
+        Ok(admin_log_entries_from_report(
+            results.events.as_slice(),
+            &participant_users(results.users),
+        ))
+    }
+
+    /// Statistics of a broadcast channel or a megagroup.
+    ///
+    /// Telegram exposes two different reports and requires the account to be an
+    /// administrator: everybody else gets `CHAT_ADMIN_REQUIRED`, surfaced as
+    /// [`MtError::Network`] so the UI can hide the section. Basic groups and
+    /// private chats have no statistics at all and fail with
+    /// [`MtError::Config`].
+    pub fn chat_stats(&mut self, chat_id: i64) -> Result<RemoteChatStats, MtError> {
+        use grammers_client::tl;
+
+        let peer = self.peer_ref(chat_id)?;
+        if peer.auth.hash() == 0 {
+            return Err(MtError::Session("channel has no access hash".into()));
+        }
+        let (broadcast, megagroup) = channel_flags(self.peer_objects.get(&chat_id));
+        let kind = stats_kind(broadcast, megagroup)?;
+        let channel_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Session("channel has no id".into()))?;
+        let channel = input_channel(peer, channel_id);
+        match kind {
+            ChatStatsKind::Broadcast => {
+                let response = self
+                    .runtime
+                    .block_on(
+                        self.client
+                            .invoke(&tl::functions::stats::GetBroadcastStats {
+                                dark: false,
+                                channel,
+                            }),
+                    )
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+                let tl::enums::stats::BroadcastStats::Stats(stats) = response;
+                Ok(broadcast_stats(stats))
+            }
+            ChatStatsKind::Megagroup => {
+                let response = self
+                    .runtime
+                    .block_on(
+                        self.client
+                            .invoke(&tl::functions::stats::GetMegagroupStats {
+                                dark: false,
+                                channel,
+                            }),
+                    )
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+                let tl::enums::stats::MegagroupStats::Stats(stats) = response;
+                Ok(megagroup_stats(stats))
+            }
+        }
+    }
+
+    /// Reads the pending importer report of a channel or megagroup.
+    fn invite_importers(
+        &mut self,
+        peer: PeerRef,
+    ) -> Result<grammers_client::tl::types::messages::ChatInviteImporters, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        if peer.id.kind() != PeerKind::Channel {
+            return Err(MtError::Config(
+                "join requests are only available in channels and megagroups".into(),
+            ));
+        }
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::GetChatInviteImporters {
+                        requested: true,
+                        subscription_expired: false,
+                        peer: input_peer(peer)?,
+                        link: None,
+                        q: None,
+                        offset_date: 0,
+                        offset_user: tl::enums::InputUser::Empty,
+                        limit: JOIN_REQUEST_LIMIT,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::messages::ChatInviteImporters::Importers(report) = response;
+        Ok(report)
     }
 
     /// Returns the primary invite link for a group or channel, creating one on
@@ -2828,7 +4396,207 @@ impl TelegramSession {
         }
     }
 
+    /// All invite links of a group or channel: active rows first, revoked rows
+    /// after them.
+    ///
+    /// Telegram returns the revoked list only to administrators, so a non-admin
+    /// gets `CHAT_ADMIN_REQUIRED` as [`MtError::Network`] instead of an empty
+    /// list. `admin_id` is the signed-in account because the account's own
+    /// links are the ones being managed.
+    pub fn exported_invites(&mut self, chat_id: i64) -> Result<Vec<RemoteInviteLink>, MtError> {
+        use grammers_client::tl;
+
+        let peer = self.peer_ref(chat_id)?;
+        let mut links = Vec::new();
+        for revoked in [false, true] {
+            let response =
+                self.runtime
+                    .block_on(self.client.invoke(
+                        &tl::functions::messages::GetExportedChatInvites {
+                            revoked,
+                            peer: input_peer(peer)?,
+                            admin_id: tl::enums::InputUser::UserSelf,
+                            offset_date: None,
+                            offset_link: None,
+                            limit: INVITE_LINK_LIMIT,
+                        },
+                    ))
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+            let tl::enums::messages::ExportedChatInvites::Invites(report) = response;
+            let users = participant_users(report.users);
+            links.extend(invite_links_from_report(&report.invites, &users));
+        }
+        Ok(links)
+    }
+
+    /// Creates a new invite link.
+    ///
+    /// `expire_seconds` counts from now and `usage_limit` caps successful
+    /// joins. Zero and negative values mean "no limit", matching the create
+    /// dialog. A blank title is omitted instead of being sent as an empty name.
+    pub fn create_invite_link(
+        &mut self,
+        chat_id: i64,
+        title: &str,
+        expire_seconds: Option<i64>,
+        usage_limit: Option<i64>,
+    ) -> Result<RemoteInviteLink, MtError> {
+        let peer = self.peer_ref(chat_id)?;
+        let expire_date = expire_seconds
+            .filter(|seconds| *seconds > 0)
+            .map(|seconds| unix_now().saturating_add(seconds).min(i64::from(i32::MAX)) as i32);
+        let usage_limit = usage_limit
+            .filter(|limit| *limit > 0)
+            .map(|limit| limit.min(i64::from(i32::MAX)) as i32);
+        let title = title.trim();
+        let request = export_invite_request(
+            input_peer(peer)?,
+            (!title.is_empty()).then(|| title.to_string()),
+            expire_date,
+            usage_limit,
+        );
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&request))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        invite_link_from_export(response)
+    }
+
+    /// Revokes one invite link and returns it in its revoked state.
+    ///
+    /// Revoking the primary link also makes Telegram issue a new primary link;
+    /// the next list refresh shows both rows. The returned row is the link that
+    /// was revoked.
+    pub fn revoke_invite_link(
+        &mut self,
+        chat_id: i64,
+        link: &str,
+    ) -> Result<RemoteInviteLink, MtError> {
+        use grammers_client::tl;
+
+        let link = invite_link_argument(link)?;
+        let peer = self.peer_ref(chat_id)?;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::EditExportedChatInvite {
+                        revoked: true,
+                        peer: input_peer(peer)?,
+                        link,
+                        expire_date: None,
+                        usage_limit: None,
+                        request_needed: None,
+                        title: None,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        invite_link_from_response(response)
+    }
+
+    /// Removes a revoked invite link from the chat's list.
+    ///
+    /// Telegram refuses to delete an active link, so the UI only offers this
+    /// for revoked rows. The server's error is returned unchanged.
+    pub fn delete_revoked_invite(&mut self, chat_id: i64, link: &str) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        let link = invite_link_argument(link)?;
+        let peer = self.peer_ref(chat_id)?;
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::DeleteExportedChatInvite {
+                        peer: input_peer(peer)?,
+                        link,
+                    }),
+            )
+            .map(drop)
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Replaces the signed-in account's profile photo.
+    ///
+    /// The image is uploaded first (`upload_file`) and then attached with
+    /// `photos.uploadProfilePhoto`, which is the layer 233 field layout without
+    /// the optional video. Validation happens before the upload, so a rejected
+    /// file costs no bandwidth.
+    pub fn set_own_photo(&mut self, path: &std::path::Path) -> Result<bool, MtError> {
+        use grammers_client::tl;
+        validate_avatar_file(path)?;
+        let uploaded = self.upload(path)?;
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::photos::UploadProfilePhoto {
+                        fallback: false,
+                        bot: None,
+                        file: Some(uploaded.raw),
+                        video: None,
+                        video_start_ts: None,
+                        video_emoji_markup: None,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(true)
+    }
+
+    /// Replaces a group's or channel's photo.
+    ///
+    /// Megagroups and channels use `channels.editPhoto`, basic groups use
+    /// `messages.editChatPhoto`. The server enforces the admin right and its
+    /// error is returned unchanged; user peers have no chat photo at all.
+    pub fn set_chat_photo(
+        &mut self,
+        chat_id: i64,
+        path: &std::path::Path,
+    ) -> Result<bool, MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+
+        validate_avatar_file(path)?;
+        let peer = self.peer_ref(chat_id)?;
+        let raw_id = peer
+            .id
+            .bare_id()
+            .ok_or_else(|| MtError::Session("chat has no id".into()))?;
+        let uploaded = self.upload(path)?;
+        let photo =
+            tl::enums::InputChatPhoto::InputChatUploadedPhoto(tl::types::InputChatUploadedPhoto {
+                file: Some(uploaded.raw),
+                video: None,
+                video_start_ts: None,
+                video_emoji_markup: None,
+            });
+        let result = match peer.id.kind() {
+            PeerKind::Channel => {
+                self.runtime
+                    .block_on(self.client.invoke(&tl::functions::channels::EditPhoto {
+                        channel: input_channel(peer, raw_id),
+                        photo,
+                    }))
+            }
+            PeerKind::Chat => {
+                self.runtime
+                    .block_on(self.client.invoke(&tl::functions::messages::EditChatPhoto {
+                        chat_id: raw_id,
+                        photo,
+                    }))
+            }
+            PeerKind::User => {
+                return Err(MtError::Config(
+                    "only groups and channels have a photo".into(),
+                ))
+            }
+        };
+        result.map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(true)
+    }
+
     /// Updates the signed-in account's name and bio.
+    ///
+    /// Blank values are omitted, so a missing bio fetch can never wipe the
+    /// stored one; only the username has an explicit "clear" path.
     pub fn update_profile(
         &mut self,
         first_name: &str,
@@ -2840,23 +4608,58 @@ impl TelegramSession {
             .block_on(self.client.invoke(&tl::functions::account::UpdateProfile {
                 first_name: Some(first_name.trim().to_string()).filter(|value| !value.is_empty()),
                 last_name: Some(last_name.trim().to_string()).filter(|value| !value.is_empty()),
-                about: Some(about.trim().to_string()).filter(|value| !value.is_empty()),
+                about: Some(about.trim().to_string()),
             }))
             .map_err(|error| MtError::Network(error.to_string()))?;
         Ok(())
     }
 
-    /// Identity of the signed-in account (name, username, phone).
+    /// Changes the signed-in account's public username. `None` or a blank value
+    /// removes it. Returns the username that is now set (also `None` when cleared).
+    pub fn update_username(&mut self, username: Option<String>) -> Result<Option<String>, MtError> {
+        use grammers_client::tl;
+        let normalized = normalize_username(username.as_deref())?;
+        let user = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::account::UpdateUsername {
+                username: normalized.clone().unwrap_or_default(),
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        // Prefer the value Telegram stored: it is the authoritative casing, and
+        // `None` there means the account really has no username now.
+        Ok(match user {
+            tl::enums::User::User(raw) => raw.username.or(normalized),
+            tl::enums::User::Empty(_) => normalized,
+        })
+    }
+
+    /// Identity of the signed-in account (name, username, phone, bio).
     pub fn fetch_self_profile(&mut self) -> Result<RemoteSelfProfile, MtError> {
+        use grammers_client::tl;
         let user = self
             .runtime
             .block_on(self.client.get_me())
             .map_err(|error| MtError::Network(error.to_string()))?;
+        // The bio lives on `UserFull`, so one extra round-trip is needed. A
+        // failure here must not hide the name/username the profile screen can
+        // already show, hence the empty fallback.
+        let about =
+            match self
+                .runtime
+                .block_on(self.client.invoke(&tl::functions::users::GetFullUser {
+                    id: tl::enums::InputUser::UserSelf,
+                })) {
+                Ok(tl::enums::users::UserFull::Full(full)) => match full.full_user {
+                    tl::enums::UserFull::Full(raw) => raw.about.unwrap_or_default(),
+                },
+                Err(_) => String::new(),
+            };
         Ok(RemoteSelfProfile {
             id: user.id().bot_api_dialog_id().unwrap_or(0),
             name: user.full_name(),
             username: user.username().map(str::to_string),
             phone: user.phone().map(str::to_string),
+            about,
             premium: match &user.raw {
                 grammers_client::tl::enums::User::User(raw) => raw.premium,
                 grammers_client::tl::enums::User::Empty(_) => false,
@@ -3014,6 +4817,120 @@ impl TelegramSession {
         Ok(result)
     }
 
+    /// Downloads Telegram custom emoji documents into `directory`.
+    ///
+    /// Ids are deduplicated, non-positive values are dropped and the batch is
+    /// clamped to [`CUSTOM_EMOJI_LIMIT`]. Files already cached (non-empty
+    /// `<directory>/<id>.jpg` first, then older `<id>.<extension>`) are returned
+    /// without downloading; when every requested id is cached the method does
+    /// not touch the network at all. Missing documents are fetched with
+    /// `messages.getCustomEmojiDocuments`; the largest static thumbnail is saved
+    /// as `<id>.jpg` so animated emoji can be rendered by an image loader, and
+    /// the full document is downloaded only when no thumbnail exists. Both
+    /// downloads are best-effort: a document the server omits, or one whose
+    /// transfer fails, is skipped instead of failing the whole batch.
+    pub fn load_custom_emoji(
+        &mut self,
+        document_ids: &[i64],
+        directory: &std::path::Path,
+    ) -> Result<Vec<CustomEmojiFile>, MtError> {
+        let ids = sanitize_custom_emoji_ids(document_ids);
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        std::fs::create_dir_all(directory).map_err(|error| MtError::Session(error.to_string()))?;
+
+        let mut files: BTreeMap<i64, CustomEmojiFile> = BTreeMap::new();
+        let mut missing = Vec::new();
+        for id in &ids {
+            match cached_custom_emoji(*id, directory) {
+                Some(file) => {
+                    files.insert(*id, file);
+                }
+                None => missing.push(*id),
+            }
+        }
+
+        if !missing.is_empty() {
+            let documents =
+                self.runtime
+                    .block_on(self.client.invoke(
+                        &tl::functions::messages::GetCustomEmojiDocuments {
+                            document_id: missing,
+                        },
+                    ))
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+            for document in documents {
+                let tl::enums::Document::Document(document) = document else {
+                    continue;
+                };
+                let media = grammers_client::media::Document {
+                    raw: tl::types::MessageMediaDocument {
+                        nopremium: false,
+                        spoiler: false,
+                        video: false,
+                        round: false,
+                        voice: false,
+                        document: Some(tl::enums::Document::Document(document.clone())),
+                        alt_documents: None,
+                        video_cover: None,
+                        video_timestamp: None,
+                        ttl_seconds: None,
+                    },
+                };
+                // Animated emoji (`tgs`/`webm`) cannot be rendered by an image
+                // loader, so the static JPEG thumbnail wins when one exists.
+                if let Some(thumb) = pick_custom_emoji_thumb(&media.thumbs()) {
+                    let file = custom_emoji_file(document.id, CUSTOM_EMOJI_THUMB_MIME, directory);
+                    if custom_emoji_file_ready(&file)
+                        || self
+                            .download_custom_emoji_media(&thumb, std::path::Path::new(&file.path))
+                    {
+                        files.insert(document.id, file);
+                        continue;
+                    }
+                }
+                // No usable thumbnail (or its download failed): fall back to the
+                // full document, the only option for static emoji.
+                let file = custom_emoji_file(document.id, &document.mime_type, directory);
+                if custom_emoji_file_ready(&file)
+                    || self.download_custom_emoji_media(&media, std::path::Path::new(&file.path))
+                {
+                    files.insert(document.id, file);
+                }
+            }
+        }
+
+        Ok(ids.iter().filter_map(|id| files.get(id).cloned()).collect())
+    }
+
+    /// Downloads one custom emoji asset, removing a partial file on failure.
+    ///
+    /// Returns `false` when the transfer failed or produced no bytes, so the
+    /// caller can try the next representation.
+    fn download_custom_emoji_media<D: grammers_client::media::Downloadable>(
+        &mut self,
+        media: &D,
+        destination: &std::path::Path,
+    ) -> bool {
+        if self
+            .runtime
+            .block_on(self.client.download_media(media, destination))
+            .is_err()
+        {
+            let _ = std::fs::remove_file(destination);
+            return false;
+        }
+        let written = destination
+            .metadata()
+            .map(|metadata| metadata.len() > 0)
+            .unwrap_or(false);
+        if !written {
+            let _ = std::fs::remove_file(destination);
+        }
+        written
+    }
+
     /// Downloads a static preview of a recent sticker.
     pub fn download_sticker_thumb(
         &mut self,
@@ -3072,6 +4989,233 @@ impl TelegramSession {
             )
             .map_err(|error| MtError::Network(error.to_string()))?;
         remote_message(&message).ok_or_else(|| MtError::Session("unsupported peer".into()))
+    }
+
+    /// Installed regular sticker sets, in the order the account shows them.
+    ///
+    /// Uses `messages.getAllStickers` (layer 233), which covers regular sets;
+    /// masks and emoji sets have their own `getMaskStickers`/`getEmojiStickers`
+    /// methods. A non-zero hash can only yield `allStickersNotModified`, so the
+    /// request always asks for the full list and never returns a stale cache.
+    pub fn installed_sticker_sets(&mut self) -> Result<Vec<RemoteStickerSet>, MtError> {
+        use grammers_client::tl;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::GetAllStickers { hash: 0 }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let tl::enums::messages::AllStickers::Stickers(all) = response else {
+            return Ok(Vec::new());
+        };
+        Ok(all
+            .sets
+            .iter()
+            .enumerate()
+            .map(|(index, set)| {
+                let tl::enums::StickerSet::Set(set) = set;
+                remote_sticker_set(set, index as i64)
+            })
+            .collect())
+    }
+
+    /// Removes an installed sticker set. Repeating the call is harmless: the
+    /// server treats an already removed set as success.
+    pub fn uninstall_sticker_set(&mut self, id: u64, access_hash: i64) -> Result<bool, MtError> {
+        use grammers_client::tl;
+        let stickerset = sticker_set_input(id, access_hash)?;
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::UninstallStickerSet { stickerset }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Stores a new display order for the installed regular sticker sets.
+    ///
+    /// `messages.reorderStickerSets` (layer 233) takes `mask` and `emoji` flags
+    /// plus the id order; regular sets are reordered with both flags off.
+    /// `ids` is the complete list in the desired order: an empty list, a zero id
+    /// or a duplicate is rejected before any network call.
+    pub fn reorder_sticker_sets(&mut self, ids: &[u64]) -> Result<bool, MtError> {
+        use grammers_client::tl;
+        let order = sticker_set_order(ids)?;
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::ReorderStickerSets {
+                        masks: false,
+                        emojis: false,
+                        order,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Loads one sticker set for the preview grid.
+    ///
+    /// Uses `messages.getStickerSet` (layer 233) with `hash = 0`, so the server
+    /// always answers with the full set instead of `stickerSetNotModified`.
+    /// Only metadata is returned: downloading preview bytes is a separate call
+    /// that uses [`RemoteStickerItem::id`] and exposed hashes.
+    pub fn sticker_set_preview(
+        &mut self,
+        id: u64,
+        access_hash: i64,
+    ) -> Result<RemoteStickerPreview, MtError> {
+        let stickerset = sticker_set_input(id, access_hash)?;
+        self.sticker_set_preview_for(stickerset)
+    }
+
+    /// Loads one public sticker set referenced by its short name or by a
+    /// `t.me/addstickers/<name>` link.
+    ///
+    /// The name is normalised first (trimmed, lower-cased, link prefix
+    /// removed), so the caller may pass either the bare name or a full link.
+    /// As in [`TelegramSession::sticker_set_preview`], `hash = 0` forces the
+    /// server to answer with the full set instead of `stickerSetNotModified`.
+    pub fn sticker_set_preview_by_name(
+        &mut self,
+        short_name: &str,
+    ) -> Result<RemoteStickerPreview, MtError> {
+        let stickerset = sticker_set_input_by_name(short_name)?;
+        self.sticker_set_preview_for(stickerset)
+    }
+
+    /// Performs `messages.getStickerSet` for an already validated input.
+    fn sticker_set_preview_for(
+        &mut self,
+        stickerset: tl::enums::InputStickerSet,
+    ) -> Result<RemoteStickerPreview, MtError> {
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::messages::GetStickerSet {
+                stickerset,
+                hash: 0,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        match response {
+            tl::enums::messages::StickerSet::Set(set) => Ok(remote_sticker_preview(&set)),
+            tl::enums::messages::StickerSet::NotModified => Err(MtError::Network(
+                "Telegram returned no sticker set for an empty hash".into(),
+            )),
+        }
+    }
+
+    /// Installs one sticker set, optionally into the archived list.
+    ///
+    /// Uses `messages.installStickerSet` (layer 233). Both success variants
+    /// mean the set is now installed; `Archive` additionally reports sets the
+    /// server moved out of the main list to make room.
+    pub fn install_sticker_set(
+        &mut self,
+        id: u64,
+        access_hash: i64,
+        archived: bool,
+    ) -> Result<bool, MtError> {
+        use grammers_client::tl;
+        let stickerset = sticker_set_input(id, access_hash)?;
+        let result = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::InstallStickerSet {
+                        stickerset,
+                        archived,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(matches!(
+            result,
+            tl::enums::messages::StickerSetInstallResult::Success
+                | tl::enums::messages::StickerSetInstallResult::Archive(_)
+        ))
+    }
+
+    /// Publishes a photo or video story on the account's own profile and
+    /// returns its server id. `kind` is `photo` or `video`, `privacy` is
+    /// `everyone` or `contacts`. Stories expire after 24 hours.
+    pub fn post_story(
+        &mut self,
+        kind: &str,
+        path: &std::path::Path,
+        caption: &str,
+        privacy: &str,
+    ) -> Result<i64, MtError> {
+        let kind = StoryKind::parse(kind)?;
+        let privacy = StoryPrivacy::parse(privacy)?;
+        let caption = story_caption(caption)?;
+        story_file_size(path)?;
+        let uploaded = self.upload(path)?;
+        let media = if kind.is_video() {
+            tl::enums::InputMedia::UploadedDocument(tl::types::InputMediaUploadedDocument {
+                nosound_video: false,
+                force_file: false,
+                spoiler: false,
+                file: uploaded.raw,
+                thumb: None,
+                mime_type: story_mime(path, kind).to_string(),
+                attributes: vec![tl::enums::DocumentAttribute::Video(
+                    tl::types::DocumentAttributeVideo {
+                        round_message: false,
+                        supports_streaming: true,
+                        nosound: false,
+                        // The FFI receives only a path, so the dimensions and
+                        // duration are unknown and stay zero.
+                        duration: 0.0,
+                        w: 0,
+                        h: 0,
+                        preload_prefix_size: None,
+                        video_start_ts: None,
+                        video_codec: None,
+                    },
+                )],
+                stickers: None,
+                video_cover: None,
+                video_timestamp: None,
+                ttl_seconds: None,
+            })
+        } else {
+            tl::enums::InputMedia::UploadedPhoto(tl::types::InputMediaUploadedPhoto {
+                spoiler: false,
+                live_photo: false,
+                file: uploaded.raw,
+                stickers: None,
+                ttl_seconds: None,
+                video: None,
+            })
+        };
+        let (caption, entities) = match caption {
+            Some(caption) => {
+                let (text, entities) = grammers_client::parsers::parse_markdown_message(&caption);
+                (Some(text), (!entities.is_empty()).then_some(entities))
+            }
+            None => (None, None),
+        };
+        let updates = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::stories::SendStory {
+                pinned: false,
+                noforwards: false,
+                fwd_modified: false,
+                peer: tl::enums::InputPeer::PeerSelf,
+                media,
+                media_areas: None,
+                caption,
+                entities,
+                privacy_rules: privacy.rules(),
+                random_id: rand::random(),
+                period: Some(86_400),
+                fwd_from_id: None,
+                fwd_from_story: None,
+                albums: None,
+                music: None,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        story_id_from_updates(&updates)
+            .ok_or_else(|| MtError::Network("stories.sendStory returned no story id".into()))
     }
 
     /// Publishes a photo or video story to the account's own profile. Privacy is
@@ -3275,6 +5419,55 @@ impl TelegramSession {
                 peer: input,
                 story_id: story_id.clamp(1, i32::MAX as i64) as i32,
                 reaction,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Replies to a story with a plain text message. Telegram encodes this as
+    /// `messages.sendMessage` with `InputReplyToStory`, so the reply lands in
+    /// the author's chat instead of on the story itself. The body is trimmed
+    /// and capped to Telegram's 4096-character message limit.
+    pub fn reply_to_story(
+        &mut self,
+        peer_id: i64,
+        story_id: i64,
+        text: &str,
+    ) -> Result<(), MtError> {
+        use grammers_client::tl;
+        let text = story_reply_text(text)?;
+        let peer = self.peer_ref(peer_id)?;
+        let input: tl::enums::InputPeer = peer.into();
+        let story_id = story_id.clamp(1, i32::MAX as i64) as i32;
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::messages::SendMessage {
+                no_webpage: false,
+                silent: false,
+                background: false,
+                clear_draft: false,
+                noforwards: false,
+                update_stickersets_order: false,
+                invert_media: false,
+                allow_paid_floodskip: false,
+                peer: input.clone(),
+                reply_to: Some(tl::enums::InputReplyTo::Story(
+                    tl::types::InputReplyToStory {
+                        peer: input,
+                        story_id,
+                    },
+                )),
+                message: text,
+                random_id: rand::random(),
+                reply_markup: None,
+                entities: None,
+                schedule_date: None,
+                schedule_repeat_period: None,
+                send_as: None,
+                quick_reply_shortcut: None,
+                effect: None,
+                allow_paid_stars: None,
+                suggested_post: None,
+                rich_message: None,
             }))
             .map_err(|error| MtError::Network(error.to_string()))?;
         Ok(())
@@ -3650,6 +5843,33 @@ impl TelegramSession {
         Ok(())
     }
 
+    /// Uploads the composer draft of `chat_id` to Telegram.
+    ///
+    /// The body is stored exactly as typed — no trimming — up to
+    /// [`DRAFT_MAX_CHARS`] code points. An empty body removes the server draft,
+    /// which is also how Telegram clients clear it.
+    pub fn save_draft(&mut self, chat_id: i64, text: &str) -> Result<bool, MtError> {
+        let peer = self.input_peer_for(chat_id)?;
+        self.runtime
+            .block_on(self.client.invoke(&save_draft_request(peer, text)))
+            .map_err(|error| MtError::Network(error.to_string()))
+    }
+
+    /// Cloud drafts of the account as `(chat_id, text)`, without empty entries.
+    ///
+    /// Telegram has no pagination for `messages.getAllDrafts`; the result is
+    /// capped at [`DRAFT_FETCH_LIMIT`] rows to keep one sync bounded.
+    pub fn fetch_drafts(&mut self) -> Result<Vec<(i64, String)>, MtError> {
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::messages::GetAllDrafts {}),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(drafts_from_updates(&response, DRAFT_FETCH_LIMIT))
+    }
+
     /// Mutes or unmutes a dialog on the server ("forever" when muting).
     pub fn set_muted(&mut self, chat_id: i64, muted: bool) -> Result<(), MtError> {
         self.set_mute_until(chat_id, if muted { Some(i32::MAX as i64) } else { None })
@@ -3855,6 +6075,81 @@ impl TelegramSession {
             .map_err(|error| MtError::Network(error.to_string()))
     }
 
+    /// Sets or clears Telegram's "mark as unread" flag on a dialog
+    /// (`messages.markDialogUnread`).
+    ///
+    /// This is a server-side dialog flag, not a read receipt: it never sends
+    /// `messages.readHistory` and is therefore independent of Ghost Mode. Saved
+    /// messages have no dialog peer, so the caller must reject them before
+    /// reaching this method.
+    pub fn set_dialog_unread(&mut self, chat_id: i64, unread: bool) -> Result<(), MtError> {
+        let peer = self.input_peer_for(chat_id)?;
+        let request = mark_dialog_unread_request(peer, unread);
+        self.runtime
+            .block_on(self.client.invoke(&request))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Moves a dialog into the archive (folder 1) or back to the main list.
+    ///
+    /// This is the server-side archive Telegram uses, so the change survives a
+    /// restart and is visible on other devices after the next dialog sync.
+    pub fn set_archived(&mut self, chat_id: i64, archived: bool) -> Result<(), MtError> {
+        use grammers_client::tl;
+        let peer = self.peer_ref(chat_id)?;
+        let input = input_peer(peer)?;
+        self.runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::folders::EditPeerFolders {
+                        folder_peers: vec![tl::enums::InputFolderPeer::Peer(
+                            tl::types::InputFolderPeer {
+                                peer: input,
+                                folder_id: if archived { 1 } else { 0 },
+                            },
+                        )],
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Marks the chat read up to and including `max_id`.
+    ///
+    /// This is the explicit "Read until" action: it always sends the server
+    /// call, even when Ghost Mode hides ordinary read receipts, because the
+    /// user asked for exactly this receipt.
+    pub fn read_until(&mut self, chat_id: i64, max_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+        use grammers_session::types::PeerKind;
+        let peer = self.peer_ref(chat_id)?;
+        let max_id = max_id.clamp(0, i32::MAX as i64) as i32;
+        match peer.id.kind() {
+            PeerKind::Channel => {
+                let channel_id = peer
+                    .id
+                    .bare_id()
+                    .ok_or_else(|| MtError::Session("channel has no id".into()))?;
+                self.runtime
+                    .block_on(self.client.invoke(&tl::functions::channels::ReadHistory {
+                        channel: input_channel(peer, channel_id),
+                        max_id,
+                    }))
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+            }
+            _ => {
+                self.runtime
+                    .block_on(self.client.invoke(&tl::functions::messages::ReadHistory {
+                        peer: input_peer(peer)?,
+                        max_id,
+                    }))
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     fn peer_ref(&mut self, chat_id: i64) -> Result<PeerRef, MtError> {
         if let Some(peer) = self.peers.get(&chat_id) {
             return Ok(*peer);
@@ -3864,6 +6159,10 @@ impl TelegramSession {
             .runtime
             .block_on(self.client.resolve_peer(id.to_ambient_ref()))
             .map_err(|error| MtError::Network(error.to_string()))?;
+        // Keep the resolved object so later permission checks can read the
+        // channel's `broadcast`/`default_banned_rights` fields without another
+        // request (archived chats are never filled by `fetch_dialogs`).
+        self.peer_objects.insert(chat_id, peer.clone());
         let reference = self
             .runtime
             .block_on(peer.to_ref())
@@ -3872,12 +6171,165 @@ impl TelegramSession {
         self.peers.insert(chat_id, reference);
         Ok(reference)
     }
+
+    /// Cached `InputPeer` for a dialog id, resolving the authority on demand.
+    fn input_peer_for(&mut self, chat_id: i64) -> Result<tl::enums::InputPeer, MtError> {
+        let reference = self.peer_ref(chat_id)?;
+        input_peer(reference)
+    }
 }
 
 impl Drop for TelegramSession {
     fn drop(&mut self) {
         self._pool.abort();
         self._updates.abort();
+    }
+}
+
+/// Longest draft body Telegram stores, in code points.
+pub const DRAFT_MAX_CHARS: usize = 4096;
+
+/// Upper bound of [`TelegramSession::fetch_drafts`]; the account may hold more.
+pub const DRAFT_FETCH_LIMIT: usize = 200;
+
+/// Draft body as it is sent to Telegram: exactly what the user typed (no
+/// trimming) up to [`DRAFT_MAX_CHARS`] code points. A draft that somehow grew
+/// past the limit keeps its prefix instead of being dropped silently.
+fn draft_body(text: &str) -> String {
+    text.chars().take(DRAFT_MAX_CHARS).collect()
+}
+
+/// `messages.saveDraft` for [text] on [peer]. Kept separate from the session
+/// method so serialisation is testable without a network.
+fn save_draft_request(
+    peer: tl::enums::InputPeer,
+    text: &str,
+) -> tl::functions::messages::SaveDraft {
+    tl::functions::messages::SaveDraft {
+        no_webpage: false,
+        invert_media: false,
+        reply_to: None,
+        peer,
+        message: draft_body(text),
+        entities: None,
+        media: None,
+        effect: None,
+        suggested_post: None,
+        rich_message: None,
+    }
+}
+
+/// Text stored in a raw `draftMessage`/`draftMessageEmpty` container.
+fn raw_draft_text(draft: &tl::enums::DraftMessage) -> String {
+    match draft {
+        tl::enums::DraftMessage::Message(message) => message.message.clone(),
+        tl::enums::DraftMessage::Empty(_) => String::new(),
+    }
+}
+
+/// Non-empty drafts carried by the `updates` container of
+/// `messages.getAllDrafts`, in server order and capped at [limit].
+///
+/// Deleted drafts arrive as `draftMessageEmpty` and are skipped; a chat with a
+/// whitespace-only draft keeps it, because the composer text is preserved
+/// verbatim.
+fn drafts_from_updates(updates: &tl::enums::Updates, limit: usize) -> Vec<(i64, String)> {
+    let list: &[tl::enums::Update] = match updates {
+        tl::enums::Updates::Updates(value) => &value.updates,
+        tl::enums::Updates::Combined(value) => &value.updates,
+        tl::enums::Updates::UpdateShort(value) => std::slice::from_ref(&value.update),
+        _ => return Vec::new(),
+    };
+    let mut drafts: Vec<(i64, String)> = Vec::new();
+    for update in list {
+        let tl::enums::Update::DraftMessage(update) = update else {
+            continue;
+        };
+        let Some(chat_id) = raw_peer_id(&update.peer) else {
+            continue;
+        };
+        let text = raw_draft_text(&update.draft);
+        if text.is_empty() || drafts.iter().any(|(id, _)| *id == chat_id) {
+            continue;
+        }
+        drafts.push((chat_id, text));
+        if drafts.len() >= limit {
+            break;
+        }
+    }
+    drafts
+}
+
+/// Whether an account with [participant] rights may post in a channel.
+///
+/// [broadcast] is true for channels that are not megagroups; [members_muted]
+/// reflects the channel's default `send_messages` ban. Extracted from
+/// [`TelegramSession::can_post`] so the decision is testable without a network.
+fn channel_can_post(
+    participant: &grammers_client::tl::enums::ChannelParticipant,
+    broadcast: bool,
+    members_muted: bool,
+) -> bool {
+    use grammers_client::tl;
+    match participant {
+        tl::enums::ChannelParticipant::Creator(_) => true,
+        tl::enums::ChannelParticipant::Admin(admin) => match &admin.admin_rights {
+            tl::enums::ChatAdminRights::Rights(rights) => rights.post_messages,
+        },
+        tl::enums::ChannelParticipant::Banned(_) | tl::enums::ChannelParticipant::Left(_) => false,
+        tl::enums::ChannelParticipant::ParticipantSelf(_)
+        | tl::enums::ChannelParticipant::Participant(_) => !broadcast && !members_muted,
+    }
+}
+
+/// Member rights encoded by `channel.default_banned_rights`:
+/// `(can_post, can_send_media, can_create_polls)`.
+///
+/// Telegram stores bans as set flags, so an absent block means everything is
+/// allowed. Sending media and polls still requires the base "send messages"
+/// right: a member muted in the group cannot send any of them.
+fn member_permissions(
+    default_rights: Option<&grammers_client::tl::enums::ChatBannedRights>,
+) -> (bool, bool, bool) {
+    use grammers_client::tl;
+    let Some(tl::enums::ChatBannedRights::Rights(rights)) = default_rights else {
+        return (true, true, true);
+    };
+    let can_post = !rights.send_messages;
+    (
+        can_post,
+        can_post && !rights.send_media,
+        can_post && !rights.send_polls,
+    )
+}
+
+/// Rights of an ordinary member in a channel plus the signed-in account's
+/// admin/owner flag.
+///
+/// The three action flags always describe a plain participant: they come from
+/// `channel.default_banned_rights` in a megagroup and are all `false` in a
+/// broadcast channel, where subscribers never post. Being an administrator is
+/// reported separately by `is_admin` so the UI can say "you can, members cannot".
+fn group_permissions_for_participant(
+    participant: &grammers_client::tl::enums::ChannelParticipant,
+    broadcast: bool,
+    default_rights: Option<&grammers_client::tl::enums::ChatBannedRights>,
+) -> RemoteGroupPermissions {
+    use grammers_client::tl;
+    let is_admin = matches!(
+        participant,
+        tl::enums::ChannelParticipant::Creator(_) | tl::enums::ChannelParticipant::Admin(_)
+    );
+    let (can_post, can_send_media, can_create_polls) = if broadcast {
+        (false, false, false)
+    } else {
+        member_permissions(default_rights)
+    };
+    RemoteGroupPermissions {
+        can_post,
+        can_send_media,
+        can_create_polls,
+        is_admin,
     }
 }
 
@@ -3898,6 +6350,55 @@ fn dialog_flags(dialog: &grammers_client::peer::Dialog) -> (bool, bool, bool, bo
     }
 }
 
+/// A stable `client_id` for one imported phone number. Telegram echoes it back
+/// in `imported`/`retry_contacts`; FNV-1a keeps it deterministic so a retry
+/// refers to the same entry.
+fn contact_client_id(phone: &str) -> i64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in phone.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    // Stay in the positive half so the value is safe for TL serialisation.
+    (hash & i64::MAX as u64) as i64
+}
+
+/// Builds the single `InputPhoneContact` entry used by `contacts.importContacts`.
+fn input_phone_contact(
+    client_id: i64,
+    phone: &str,
+    first_name: &str,
+    last_name: &str,
+) -> grammers_client::tl::enums::InputContact {
+    use grammers_client::tl;
+
+    tl::enums::InputContact::InputPhoneContact(tl::types::InputPhoneContact {
+        client_id,
+        phone: phone.trim().to_string(),
+        first_name: first_name.trim().to_string(),
+        last_name: last_name.trim().to_string(),
+        note: None,
+    })
+}
+
+/// Converts a raw Telegram user into the contact shape shared with the UI.
+fn remote_contact_from_user(user: &grammers_client::tl::types::User) -> RemoteContact {
+    let first = user.first_name.clone().unwrap_or_default();
+    let last = user.last_name.clone().unwrap_or_default();
+    let name = format!("{first} {last}").trim().to_string();
+    RemoteContact {
+        user_id: user.id,
+        name: if name.is_empty() {
+            format!("User {}", user.id)
+        } else {
+            name
+        },
+        username: user.username.clone(),
+        phone: user.phone.clone(),
+        access_hash: user.access_hash.unwrap_or(0),
+    }
+}
+
 /// Maps an MTProto peer to the Bot API dialog id.
 fn raw_peer_id(peer: &grammers_client::tl::enums::Peer) -> Option<i64> {
     use grammers_client::tl::enums::Peer as RawPeer;
@@ -3905,6 +6406,28 @@ fn raw_peer_id(peer: &grammers_client::tl::enums::Peer) -> Option<i64> {
         RawPeer::User(peer) => Some(peer.user_id),
         RawPeer::Chat(peer) => Some(-peer.chat_id),
         RawPeer::Channel(peer) => Some(-(1_000_000_000_000 + peer.channel_id)),
+    }
+}
+
+/// True when the author of a raw message is the chat itself. Telegram encodes
+/// anonymous administrators ("send as channel") by putting the group's channel
+/// peer into `from_id`, so its id equals the chat id. Broadcast channel posts
+/// also point at the channel, but carry the `post` flag and are not anonymous
+/// administrators, so they are excluded.
+fn raw_message_is_anonymous_admin(raw: &grammers_client::tl::types::Message, chat_id: i64) -> bool {
+    !raw.post && raw.from_id.as_ref().and_then(raw_peer_id) == Some(chat_id)
+}
+
+/// Same check for a grammers message, including service/empty variants.
+fn grammers_message_is_anonymous_admin(
+    message: &grammers_client::message::Message,
+    chat_id: i64,
+) -> bool {
+    match &message.raw {
+        grammers_client::tl::enums::Message::Message(raw) => {
+            raw_message_is_anonymous_admin(raw, chat_id)
+        }
+        _ => false,
     }
 }
 
@@ -3919,12 +6442,557 @@ fn input_peer_dialog_id(peer: &grammers_client::tl::enums::InputPeer) -> Option<
     }
 }
 
+/// Folder id of a dialog filter, including the shared chatlist variant. `None`
+/// for the default (empty) entry, which carries no id.
+fn dialog_filter_id(filter: &grammers_client::tl::enums::DialogFilter) -> Option<i64> {
+    use grammers_client::tl::enums::DialogFilter;
+    match filter {
+        DialogFilter::Filter(filter) => Some(i64::from(filter.id)),
+        DialogFilter::Chatlist(filter) => Some(i64::from(filter.id)),
+        DialogFilter::Default => None,
+    }
+}
+
+/// Parses one `messages.getDialogFilters` entry into the folder model.
+///
+/// Pure by design: the network half lives in
+/// [`TelegramSession::fetch_folders`], so a captured filter fixture can be
+/// tested without a session.
+fn remote_folder_from_filter(
+    index: usize,
+    filter: &grammers_client::tl::types::DialogFilter,
+) -> RemoteFolder {
+    let peers = |list: &[grammers_client::tl::enums::InputPeer]| -> Vec<i64> {
+        list.iter().filter_map(input_peer_dialog_id).collect()
+    };
+    let title = match &filter.title {
+        grammers_client::tl::enums::TextWithEntities::Entities(text) => text.text.clone(),
+    };
+    RemoteFolder {
+        id: i64::from(filter.id),
+        title,
+        emoticon: filter.emoticon.clone(),
+        sort_order: index as i64,
+        pinned_peers: peers(&filter.pinned_peers),
+        include_peers: peers(&filter.include_peers),
+        exclude_peers: peers(&filter.exclude_peers),
+        contacts: filter.contacts,
+        non_contacts: filter.non_contacts,
+        groups: filter.groups,
+        broadcasts: filter.broadcasts,
+        bots: filter.bots,
+        exclude_muted: filter.exclude_muted,
+        exclude_read: filter.exclude_read,
+        exclude_archived: filter.exclude_archived,
+    }
+}
+
+/// Parses one `stickerSet` from `messages.getAllStickers` into the list model.
+///
+/// Pure by design: a captured TL fixture can be round-tripped through the wire
+/// format and checked without a session. `sort_order` is the position in the
+/// response, because Telegram returns installed sets in display order.
+fn remote_sticker_set(
+    set: &grammers_client::tl::types::StickerSet,
+    sort_order: i64,
+) -> RemoteStickerSet {
+    RemoteStickerSet {
+        id: set.id as u64,
+        access_hash: set.access_hash,
+        title: set.title.clone(),
+        short_name: set.short_name.clone(),
+        count: set.count.max(0) as u32,
+        sort_order,
+        has_thumb: set.thumbs.as_ref().is_some_and(|thumbs| !thumbs.is_empty())
+            || set.thumb_document_id.is_some(),
+        archived: set.archived,
+    }
+}
+
+/// Flattens one `messages.stickerSet` into the preview model.
+///
+/// Pure by design: a captured TL fixture can be checked without a session.
+/// Empty document placeholders are skipped, and every document keeps its id,
+/// hash, emoji, mime type and dimensions so the picker can send or fetch it
+/// later without another `getStickerSet` call.
+fn remote_sticker_preview(
+    full: &grammers_client::tl::types::messages::StickerSet,
+) -> RemoteStickerPreview {
+    let grammers_client::tl::enums::StickerSet::Set(meta) = &full.set;
+    let stickers = full
+        .documents
+        .iter()
+        .filter_map(|document| {
+            let grammers_client::tl::enums::Document::Document(document) = document else {
+                return None;
+            };
+            Some(remote_sticker_item(document))
+        })
+        .take(STICKER_PREVIEW_LIMIT)
+        .collect();
+    RemoteStickerPreview {
+        id: meta.id as u64,
+        access_hash: meta.access_hash,
+        title: meta.title.clone(),
+        short_name: meta.short_name.clone(),
+        set_type: sticker_set_type(meta).to_string(),
+        count: meta.count.max(0) as u32,
+        archived: meta.archived,
+        stickers,
+    }
+}
+
+/// Maps one sticker document onto the metadata the preview grid needs.
+fn remote_sticker_item(document: &grammers_client::tl::types::Document) -> RemoteStickerItem {
+    use grammers_client::tl;
+    let emoji = document
+        .attributes
+        .iter()
+        .find_map(|attribute| match attribute {
+            tl::enums::DocumentAttribute::Sticker(sticker) => Some(sticker.alt.trim().to_string()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let (width, height) = sticker_dimensions(document);
+    RemoteStickerItem {
+        id: document.id,
+        access_hash: document.access_hash,
+        emoji,
+        mime_type: document.mime_type.clone(),
+        width,
+        height,
+    }
+}
+
+/// Reads the pixel size of a sticker: static and animated stickers expose
+/// `imageSize`, video stickers expose `video`. Missing or negative values
+/// collapse to zero so the UI can fall back to a square cell.
+fn sticker_dimensions(document: &grammers_client::tl::types::Document) -> (u32, u32) {
+    use grammers_client::tl;
+    let image = document
+        .attributes
+        .iter()
+        .find_map(|attribute| match attribute {
+            tl::enums::DocumentAttribute::ImageSize(size) => Some((size.w, size.h)),
+            _ => None,
+        });
+    let video = document
+        .attributes
+        .iter()
+        .find_map(|attribute| match attribute {
+            tl::enums::DocumentAttribute::Video(video) => Some((video.w, video.h)),
+            _ => None,
+        });
+    let (width, height) = image.or(video).unwrap_or((0, 0));
+    (width.max(0) as u32, height.max(0) as u32)
+}
+
+/// Stable machine value for `RemoteStickerPreview::set_type`; the UI localizes
+/// it, so no user-visible English leaves this crate.
+fn sticker_set_type(set: &grammers_client::tl::types::StickerSet) -> &'static str {
+    if set.masks {
+        "mask"
+    } else if set.emojis {
+        "emoji"
+    } else {
+        "regular"
+    }
+}
+
+/// Builds the `InputStickerSet` for `messages.uninstallStickerSet`.
+///
+/// Only the id is validated: zero is not a sticker set, while `access_hash`
+/// may legitimately be zero for public sets.
+fn sticker_set_input(
+    id: u64,
+    access_hash: i64,
+) -> Result<grammers_client::tl::enums::InputStickerSet, MtError> {
+    use grammers_client::tl;
+    if id == 0 {
+        return Err(MtError::InvalidArgument(
+            "sticker set id must not be zero".into(),
+        ));
+    }
+    Ok(tl::enums::InputStickerSet::Id(
+        tl::types::InputStickerSetId {
+            id: id as i64,
+            access_hash,
+        },
+    ))
+}
+
+/// Builds the `InputStickerSet` for a public set referenced by short name.
+fn sticker_set_input_by_name(
+    short_name: &str,
+) -> Result<grammers_client::tl::enums::InputStickerSet, MtError> {
+    use grammers_client::tl;
+    let short_name = normalize_sticker_set_name(short_name)?;
+    Ok(tl::enums::InputStickerSet::ShortName(
+        tl::types::InputStickerSetShortName { short_name },
+    ))
+}
+
+/// Normalises a sticker set reference into the bare lower-case short name.
+///
+/// Accepts the name itself, `t.me/addstickers/<name>`, the full
+/// `https://t.me/addstickers/<name>` form and `tg://addstickers?set=<name>`.
+/// Telegram short names are ASCII letters, digits and underscores, so any
+/// other character (including an extra path segment or query) is rejected
+/// instead of being forwarded to the server.
+fn normalize_sticker_set_name(raw: &str) -> Result<String, MtError> {
+    let trimmed = raw.trim();
+    let mut name = trimmed;
+    for prefix in [
+        "https://t.me/addstickers/",
+        "http://t.me/addstickers/",
+        "t.me/addstickers/",
+        "tg://addstickers?set=",
+    ] {
+        if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, prefix) {
+            name = rest;
+            break;
+        }
+    }
+    let name = name.to_ascii_lowercase();
+    let valid = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    if !valid {
+        return Err(MtError::Config("invalid sticker set name".into()));
+    }
+    Ok(name)
+}
+
+/// Case-insensitive ASCII prefix strip, used for URL schemes and hosts.
+fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        value.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
+/// Validates and converts the display order for `messages.reorderStickerSets`.
+///
+/// The server replaces the stored order with exactly this vector, so an empty
+/// list, a zero id or a duplicate would corrupt or silently truncate the list.
+/// `u64` ids are cast bit-for-bit to `i64`, the width Telegram uses on the wire.
+fn sticker_set_order(ids: &[u64]) -> Result<Vec<i64>, MtError> {
+    if ids.is_empty() {
+        return Err(MtError::InvalidArgument(
+            "sticker set order must not be empty".into(),
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for id in ids {
+        if *id == 0 {
+            return Err(MtError::InvalidArgument(
+                "sticker set id must not be zero".into(),
+            ));
+        }
+        if !seen.insert(*id) {
+            return Err(MtError::InvalidArgument(format!(
+                "sticker set order contains duplicate id {id}"
+            )));
+        }
+    }
+    Ok(ids.iter().map(|id| *id as i64).collect())
+}
+
 /// Builds the `InputChannel` used by `channels.*` methods from a cached peer.
 fn input_channel(peer: PeerRef, channel_id: i64) -> grammers_client::tl::enums::InputChannel {
     use grammers_client::tl;
     tl::enums::InputChannel::Channel(tl::types::InputChannel {
         channel_id,
         access_hash: peer.auth.hash(),
+    })
+}
+
+/// Server method [`TelegramSession::chat_stats`] picks for a peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChatStatsKind {
+    Broadcast,
+    Megagroup,
+}
+
+/// Both reports are capped server-side; the local cap guards against a future
+/// server sending more rows than the screen can render.
+const STATS_TOP_LIMIT: usize = 50;
+
+/// `(broadcast, megagroup)` flags of a resolved peer.
+///
+/// `Peer::Channel` only represents broadcast channels; a megagroup is a
+/// `Peer::Group` wrapping a `Chat::Channel`/`Chat::ChannelForbidden`, which is
+/// where its flags live. Private chats and basic groups have none.
+fn channel_flags(peer: Option<&Peer>) -> (bool, bool) {
+    use grammers_client::tl;
+
+    match peer {
+        Some(Peer::Channel(_)) => (true, false),
+        Some(Peer::Group(group)) => match &group.raw {
+            tl::enums::Chat::Channel(channel) => (channel.broadcast, channel.megagroup),
+            tl::enums::Chat::ChannelForbidden(channel) => (channel.broadcast, channel.megagroup),
+            _ => (false, false),
+        },
+        _ => (false, false),
+    }
+}
+
+/// Picks the statistics report for a peer, rejecting chats that have none.
+///
+/// Kept separate from the RPC so the error for a private chat or a basic group
+/// is testable without a network.
+fn stats_kind(broadcast: bool, megagroup: bool) -> Result<ChatStatsKind, MtError> {
+    if broadcast && !megagroup {
+        Ok(ChatStatsKind::Broadcast)
+    } else if megagroup && !broadcast {
+        Ok(ChatStatsKind::Megagroup)
+    } else {
+        Err(MtError::Config(
+            "statistics are available only for channels and supergroups".into(),
+        ))
+    }
+}
+
+/// `StatsAbsValueAndPrev` as the UI model.
+fn stats_value(value: &grammers_client::tl::enums::StatsAbsValueAndPrev) -> RemoteStatValue {
+    use grammers_client::tl;
+    let tl::enums::StatsAbsValueAndPrev::Prev(value) = value;
+    RemoteStatValue {
+        current: value.current,
+        previous: value.previous,
+    }
+}
+
+/// `StatsPercentValue` as a percentage, or `None` when the total is unusable.
+fn stats_percent(part: f64, total: f64) -> Option<f64> {
+    if total > 0.0 {
+        Some(part / total * 100.0)
+    } else {
+        None
+    }
+}
+
+/// First and last day of a report, in unix seconds.
+fn stats_period(period: &grammers_client::tl::enums::StatsDateRangeDays) -> (i32, i32) {
+    use grammers_client::tl;
+    let tl::enums::StatsDateRangeDays::Days(period) = period;
+    (period.min_date, period.max_date)
+}
+
+/// Display name for a statistics row.
+///
+/// First and last name are trimmed and joined with a single space; when both
+/// are empty the `@username` is used. An account the server sent without any
+/// name stays empty so the UI can fall back to the numeric id.
+fn stats_display_name(first: Option<&str>, last: Option<&str>, username: Option<&str>) -> String {
+    let first = first.unwrap_or_default().trim();
+    let last = last.unwrap_or_default().trim();
+    let mut name = String::with_capacity(first.len() + last.len() + 1);
+    for part in [first, last] {
+        if part.is_empty() {
+            continue;
+        }
+        if !name.is_empty() {
+            name.push(' ');
+        }
+        name.push_str(part);
+    }
+    if !name.is_empty() {
+        return name;
+    }
+    let username = username
+        .unwrap_or_default()
+        .trim()
+        .trim_start_matches('@')
+        .trim();
+    if username.is_empty() {
+        String::new()
+    } else {
+        format!("@{username}")
+    }
+}
+
+/// Name table of the `users` vector carried by a megagroup report.
+fn stats_user_names(users: &[grammers_client::tl::enums::User]) -> BTreeMap<i64, String> {
+    use grammers_client::tl;
+    users
+        .iter()
+        .filter_map(|user| match user {
+            tl::enums::User::User(user) => Some((
+                user.id,
+                stats_display_name(
+                    user.first_name.as_deref(),
+                    user.last_name.as_deref(),
+                    user.username.as_deref(),
+                ),
+            )),
+            tl::enums::User::Empty(_) => None,
+        })
+        .collect()
+}
+
+/// Name of a statistics row; empty when its user is missing from the report.
+fn stats_user_name(user_id: i64, names: &BTreeMap<i64, String>) -> String {
+    names.get(&user_id).cloned().unwrap_or_default()
+}
+
+/// Top posters of a megagroup report, in server order and capped locally.
+fn top_posters(
+    rows: &[grammers_client::tl::enums::StatsGroupTopPoster],
+    names: &BTreeMap<i64, String>,
+) -> Vec<RemoteTopPoster> {
+    use grammers_client::tl;
+    rows.iter()
+        .take(STATS_TOP_LIMIT)
+        .map(|row| {
+            let tl::enums::StatsGroupTopPoster::Poster(row) = row;
+            RemoteTopPoster {
+                user_id: row.user_id,
+                name: stats_user_name(row.user_id, names),
+                messages: row.messages,
+                avg_chars: row.avg_chars,
+            }
+        })
+        .collect()
+}
+
+/// Top administrators of a megagroup report.
+fn top_admins(
+    rows: &[grammers_client::tl::enums::StatsGroupTopAdmin],
+    names: &BTreeMap<i64, String>,
+) -> Vec<RemoteTopAdmin> {
+    use grammers_client::tl;
+    rows.iter()
+        .take(STATS_TOP_LIMIT)
+        .map(|row| {
+            let tl::enums::StatsGroupTopAdmin::Admin(row) = row;
+            RemoteTopAdmin {
+                user_id: row.user_id,
+                name: stats_user_name(row.user_id, names),
+                deleted: row.deleted,
+                kicked: row.kicked,
+                banned: row.banned,
+            }
+        })
+        .collect()
+}
+
+/// Top inviters of a megagroup report.
+fn top_inviters(
+    rows: &[grammers_client::tl::enums::StatsGroupTopInviter],
+    names: &BTreeMap<i64, String>,
+) -> Vec<RemoteTopInviter> {
+    use grammers_client::tl;
+    rows.iter()
+        .take(STATS_TOP_LIMIT)
+        .map(|row| {
+            let tl::enums::StatsGroupTopInviter::Inviter(row) = row;
+            RemoteTopInviter {
+                user_id: row.user_id,
+                name: stats_user_name(row.user_id, names),
+                invited: row.invitations,
+            }
+        })
+        .collect()
+}
+
+/// Per-post counters of a broadcast report, newest post first.
+///
+/// Story counters share the enum but carry a story id instead of a message id,
+/// so they are skipped.
+fn recent_post_interactions(
+    rows: &[grammers_client::tl::enums::PostInteractionCounters],
+) -> Vec<RemotePostInteractions> {
+    use grammers_client::tl;
+    let mut posts: Vec<RemotePostInteractions> = rows
+        .iter()
+        .filter_map(|row| match row {
+            tl::enums::PostInteractionCounters::Message(row) => Some(RemotePostInteractions {
+                message_id: i64::from(row.msg_id),
+                views: row.views,
+                shares: row.forwards,
+                reactions: row.reactions,
+            }),
+            tl::enums::PostInteractionCounters::Story(_) => None,
+        })
+        .collect();
+    posts.sort_by_key(|post| std::cmp::Reverse(post.message_id));
+    posts
+}
+
+/// Maps `stats.broadcastStats` into the shared statistics model.
+fn broadcast_stats(stats: grammers_client::tl::types::stats::BroadcastStats) -> RemoteChatStats {
+    let (period_min_date, period_max_date) = stats_period(&stats.period);
+    RemoteChatStats {
+        broadcast: true,
+        period_min_date,
+        period_max_date,
+        followers: Some(stats_value(&stats.followers)),
+        views_per_post: Some(stats_value(&stats.views_per_post)),
+        shares_per_post: Some(stats_value(&stats.shares_per_post)),
+        reactions_per_post: Some(stats_value(&stats.reactions_per_post)),
+        enabled_notifications_percent: {
+            let grammers_client::tl::enums::StatsPercentValue::Value(value) =
+                &stats.enabled_notifications;
+            stats_percent(value.part, value.total)
+        },
+        members: None,
+        messages: None,
+        viewers: None,
+        posters: None,
+        top_posters: Vec::new(),
+        top_admins: Vec::new(),
+        top_inviters: Vec::new(),
+        recent_posts: recent_post_interactions(&stats.recent_posts_interactions),
+    }
+}
+
+/// Maps `stats.megagroupStats` (and its user table) into the shared model.
+fn megagroup_stats(stats: grammers_client::tl::types::stats::MegagroupStats) -> RemoteChatStats {
+    let (period_min_date, period_max_date) = stats_period(&stats.period);
+    let names = stats_user_names(&stats.users);
+    RemoteChatStats {
+        broadcast: false,
+        period_min_date,
+        period_max_date,
+        followers: None,
+        views_per_post: None,
+        shares_per_post: None,
+        reactions_per_post: None,
+        enabled_notifications_percent: None,
+        members: Some(stats_value(&stats.members)),
+        messages: Some(stats_value(&stats.messages)),
+        viewers: Some(stats_value(&stats.viewers)),
+        posters: Some(stats_value(&stats.posters)),
+        top_posters: top_posters(&stats.top_posters, &names),
+        top_admins: top_admins(&stats.top_admins, &names),
+        top_inviters: top_inviters(&stats.top_inviters, &names),
+        recent_posts: Vec::new(),
+    }
+}
+
+/// Builds the `InputPeer` used by `messages.*` methods from a cached peer.
+fn input_peer(peer: PeerRef) -> Result<grammers_client::tl::enums::InputPeer, MtError> {
+    use grammers_client::tl;
+    use grammers_session::types::PeerKind;
+    let id = peer
+        .id
+        .bare_id()
+        .ok_or_else(|| MtError::Session("peer has no id".into()))?;
+    Ok(match peer.id.kind() {
+        PeerKind::User => tl::enums::InputPeer::User(tl::types::InputPeerUser {
+            user_id: id,
+            access_hash: peer.auth.hash(),
+        }),
+        PeerKind::Chat => tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: id }),
+        PeerKind::Channel => tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+            channel_id: id,
+            access_hash: peer.auth.hash(),
+        }),
     })
 }
 
@@ -3940,6 +7008,264 @@ fn participant_users(
             _ => None,
         })
         .collect()
+}
+
+/// Telegram caps one `messages.getChatInviteImporters` page at 100 rows.
+const JOIN_REQUEST_LIMIT: i32 = 100;
+
+/// How many administrator actions the chat info screen asks for.
+const ADMIN_LOG_LIMIT: i32 = 50;
+
+/// Telegram caps one `messages.getExportedChatInvites` page at 100 rows.
+const INVITE_LINK_LIMIT: i32 = 100;
+
+/// Builds `messages.exportChatInvite` with the optional restrictions the create
+/// dialog can set. Kept separate from the session method so the wire layout is
+/// unit-testable without a network.
+fn export_invite_request(
+    peer: grammers_client::tl::enums::InputPeer,
+    title: Option<String>,
+    expire_date: Option<i32>,
+    usage_limit: Option<i32>,
+) -> grammers_client::tl::functions::messages::ExportChatInvite {
+    use grammers_client::tl;
+    tl::functions::messages::ExportChatInvite {
+        legacy_revoke_permanent: false,
+        request_needed: false,
+        peer,
+        expire_date,
+        usage_limit,
+        title,
+        subscription_pricing: None,
+    }
+}
+
+/// Normalizes an invite link argument before it is sent back to Telegram.
+fn invite_link_argument(link: &str) -> Result<String, MtError> {
+    let link = link.trim();
+    if link.is_empty() {
+        return Err(MtError::Config("invite link is empty".into()));
+    }
+    Ok(link.to_string())
+}
+
+/// One exported invite as the chat info screen shows it.
+fn invite_link_from_exported(
+    invite: grammers_client::tl::types::ChatInviteExported,
+    users: &BTreeMap<i64, grammers_client::tl::types::User>,
+) -> RemoteInviteLink {
+    RemoteInviteLink {
+        link: invite.link,
+        title: invite
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_string),
+        revoked: invite.revoked,
+        permanent: invite.permanent,
+        usage: i64::from(invite.usage.unwrap_or(0)),
+        limit: invite.usage_limit.map(i64::from).filter(|limit| *limit > 0),
+        expire_date: invite.expire_date.map(i64::from).filter(|date| *date > 0),
+        created_by: users.get(&invite.admin_id).map(user_name),
+    }
+}
+
+/// Turns a `messages.exportedChatInvites` report into display rows.
+///
+/// A creator missing from the users list keeps `created_by = None` instead of
+/// dropping the row, so a link never disappears silently.
+fn invite_links_from_report(
+    invites: &[grammers_client::tl::enums::ExportedChatInvite],
+    users: &BTreeMap<i64, grammers_client::tl::types::User>,
+) -> Vec<RemoteInviteLink> {
+    use grammers_client::tl;
+    invites
+        .iter()
+        .filter_map(|invite| match invite {
+            tl::enums::ExportedChatInvite::ChatInviteExported(invite) => {
+                Some(invite_link_from_exported(invite.clone(), users))
+            }
+            tl::enums::ExportedChatInvite::ChatInvitePublicJoinRequests => None,
+        })
+        .collect()
+}
+
+/// Extracts the exported invite from a create/revoke response.
+fn invite_link_from_response(
+    response: grammers_client::tl::enums::messages::ExportedChatInvite,
+) -> Result<RemoteInviteLink, MtError> {
+    let users = participant_users(response.users());
+    invite_link_from_export_with_users(response.invite(), &users)
+}
+
+/// Extracts the invite from a bare `messages.exportChatInvite` response, which
+/// has no user report: the creator is always the signed-in account.
+fn invite_link_from_export(
+    response: grammers_client::tl::enums::ExportedChatInvite,
+) -> Result<RemoteInviteLink, MtError> {
+    invite_link_from_export_with_users(response, &BTreeMap::new())
+}
+
+fn invite_link_from_export_with_users(
+    invite: grammers_client::tl::enums::ExportedChatInvite,
+    users: &BTreeMap<i64, grammers_client::tl::types::User>,
+) -> Result<RemoteInviteLink, MtError> {
+    use grammers_client::tl;
+    match invite {
+        tl::enums::ExportedChatInvite::ChatInviteExported(invite) => {
+            Ok(invite_link_from_exported(invite, users))
+        }
+        tl::enums::ExportedChatInvite::ChatInvitePublicJoinRequests => Err(MtError::Config(
+            "the chat only accepts join requests, not invite links".into(),
+        )),
+    }
+}
+
+/// Display name of a raw user, or `User <id>` when the server sent no name.
+fn user_name(user: &grammers_client::tl::types::User) -> String {
+    let first = user.first_name.clone().unwrap_or_default();
+    let last = user.last_name.clone().unwrap_or_default();
+    let name = format!("{first} {last}").trim().to_string();
+    if name.is_empty() {
+        format!("User {}", user.id)
+    } else {
+        name
+    }
+}
+
+/// Display name of the account behind an administrator-log event.
+///
+/// System events (`user_id` zero or negative) have no actor, so their name is
+/// empty and the UI shows the action alone.
+fn admin_log_user_name(
+    user_id: i64,
+    users: &BTreeMap<i64, grammers_client::tl::types::User>,
+) -> String {
+    if user_id <= 0 {
+        return String::new();
+    }
+    users
+        .get(&user_id)
+        .map(user_name)
+        .unwrap_or_else(|| format!("User {user_id}"))
+}
+
+/// Turns a `messages.chatInviteImporters` report into the rows the chat info
+/// screen shows. An importer without a resolved user keeps the numeric
+/// fallback so a request never disappears silently.
+fn join_requests_from_report(
+    importers: &[grammers_client::tl::enums::ChatInviteImporter],
+    users: &BTreeMap<i64, grammers_client::tl::types::User>,
+) -> Vec<RemoteJoinRequest> {
+    use grammers_client::tl;
+    importers
+        .iter()
+        .map(|importer| {
+            let tl::enums::ChatInviteImporter::Importer(importer) = importer;
+            let user = users.get(&importer.user_id);
+            RemoteJoinRequest {
+                user_id: importer.user_id,
+                name: user
+                    .map(user_name)
+                    .unwrap_or_else(|| format!("User {}", importer.user_id)),
+                username: user.and_then(|user| user.username.clone()),
+                date: i64::from(importer.date),
+                bio: importer
+                    .about
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|bio| !bio.is_empty())
+                    .map(str::to_string),
+            }
+        })
+        .collect()
+}
+
+/// Turns a `channels.adminLogResults` payload into display rows.
+fn admin_log_entries_from_report(
+    events: &[grammers_client::tl::enums::ChannelAdminLogEvent],
+    users: &BTreeMap<i64, grammers_client::tl::types::User>,
+) -> Vec<RemoteAdminLogEntry> {
+    use grammers_client::tl;
+    events
+        .iter()
+        .map(|event| {
+            let tl::enums::ChannelAdminLogEvent::Event(event) = event;
+            RemoteAdminLogEntry {
+                id: event.id,
+                user_name: admin_log_user_name(event.user_id, users),
+                action: admin_log_action_type(&event.action).to_string(),
+                date: i64::from(event.date),
+            }
+        })
+        .collect()
+}
+
+/// Stable snake_case type of one administrator action.
+///
+/// The strings are the Kotlin-side contract (`humanizeAdminAction`), not user
+/// text: keeping them in Rust means the UI owns every translation. The match is
+/// exhaustive, so a grammers upgrade that adds an event fails to compile here
+/// instead of silently dropping rows.
+fn admin_log_action_type(
+    action: &grammers_client::tl::enums::ChannelAdminLogEventAction,
+) -> &'static str {
+    use grammers_client::tl::enums::ChannelAdminLogEventAction as Action;
+    match action {
+        Action::ChangeTitle(_) => "change_title",
+        Action::ChangeAbout(_) => "change_about",
+        Action::ChangeUsername(_) => "change_username",
+        Action::ChangePhoto(_) => "change_photo",
+        Action::ToggleInvites(_) => "toggle_invites",
+        Action::ToggleSignatures(_) => "toggle_signatures",
+        Action::UpdatePinned(_) => "update_pinned",
+        Action::EditMessage(_) => "edit_message",
+        Action::DeleteMessage(_) => "delete_message",
+        Action::ParticipantJoin => "participant_join",
+        Action::ParticipantLeave => "participant_leave",
+        Action::ParticipantInvite(_) => "participant_invite",
+        Action::ParticipantToggleBan(_) => "participant_toggle_ban",
+        Action::ParticipantToggleAdmin(_) => "participant_toggle_admin",
+        Action::ChangeStickerSet(_) => "change_sticker_set",
+        Action::TogglePreHistoryHidden(_) => "toggle_pre_history_hidden",
+        Action::DefaultBannedRights(_) => "default_banned_rights",
+        Action::StopPoll(_) => "stop_poll",
+        Action::ChangeLinkedChat(_) => "change_linked_chat",
+        Action::ChangeLocation(_) => "change_location",
+        Action::ToggleSlowMode(_) => "toggle_slow_mode",
+        Action::StartGroupCall(_) => "start_group_call",
+        Action::DiscardGroupCall(_) => "discard_group_call",
+        Action::ParticipantMute(_) => "participant_mute",
+        Action::ParticipantUnmute(_) => "participant_unmute",
+        Action::ToggleGroupCallSetting(_) => "toggle_group_call_setting",
+        Action::ParticipantJoinByInvite(_) => "participant_join_by_invite",
+        Action::ExportedInviteDelete(_) => "exported_invite_delete",
+        Action::ExportedInviteRevoke(_) => "exported_invite_revoke",
+        Action::ExportedInviteEdit(_) => "exported_invite_edit",
+        Action::ParticipantVolume(_) => "participant_volume",
+        Action::ChangeHistoryTtl(_) => "change_history_ttl",
+        Action::ParticipantJoinByRequest(_) => "participant_join_by_request",
+        Action::ToggleNoForwards(_) => "toggle_no_forwards",
+        Action::SendMessage(_) => "send_message",
+        Action::ChangeAvailableReactions(_) => "change_available_reactions",
+        Action::ChangeUsernames(_) => "change_usernames",
+        Action::ToggleForum(_) => "toggle_forum",
+        Action::CreateTopic(_) => "create_topic",
+        Action::EditTopic(_) => "edit_topic",
+        Action::DeleteTopic(_) => "delete_topic",
+        Action::PinTopic(_) => "pin_topic",
+        Action::ToggleAntiSpam(_) => "toggle_anti_spam",
+        Action::ChangePeerColor(_) => "change_peer_color",
+        Action::ChangeProfilePeerColor(_) => "change_profile_peer_color",
+        Action::ChangeWallpaper(_) => "change_wallpaper",
+        Action::ChangeEmojiStatus(_) => "change_emoji_status",
+        Action::ChangeEmojiStickerSet(_) => "change_emoji_sticker_set",
+        Action::ToggleSignatureProfiles(_) => "toggle_signature_profiles",
+        Action::ParticipantSubExtend(_) => "participant_sub_extend",
+        Action::ToggleAutotranslation(_) => "toggle_autotranslation",
+        Action::ParticipantEditRank(_) => "participant_edit_rank",
+    }
 }
 
 /// The bare user id carried by a `channels.channelParticipants` entry.
@@ -3964,17 +7290,21 @@ fn channel_participant_user_id(
 }
 
 /// Maps a raw user into the membership record shown by the member list.
+/// Basic groups (`ChatParticipant`) use the same admin flag as channels.
+fn basic_group_participant_is_admin(
+    participant: &grammers_client::tl::enums::ChatParticipant,
+) -> bool {
+    use grammers_client::tl;
+    matches!(
+        participant,
+        tl::enums::ChatParticipant::Creator(_) | tl::enums::ChatParticipant::Admin(_)
+    )
+}
+
 fn remote_participant(user: &grammers_client::tl::types::User) -> RemoteParticipant {
-    let first = user.first_name.clone().unwrap_or_default();
-    let last = user.last_name.clone().unwrap_or_default();
-    let name = format!("{first} {last}").trim().to_string();
     RemoteParticipant {
         user_id: user.id,
-        name: if name.is_empty() {
-            format!("User {}", user.id)
-        } else {
-            name
-        },
+        name: user_name(user),
         username: user.username.clone(),
         bot: user.bot,
         admin: false,
@@ -3995,7 +7325,17 @@ fn remote_participant_from_peer(
 fn raw_dialog_flags(dialog: &grammers_client::peer::Dialog) -> (u32, bool) {
     use grammers_client::tl;
     match &dialog.raw {
-        tl::enums::Dialog::Dialog(value) => (value.unread_count.max(0) as u32, value.pinned),
+        // `unread_mark` is Telegram's "mark as unread" flag, distinct from the
+        // unread message count. The local schema has only the counter, so the
+        // mark is folded into it as a single unread message; opening the chat
+        // clears both server-side.
+        tl::enums::Dialog::Dialog(value) => (
+            value
+                .unread_count
+                .max(if value.unread_mark { 1 } else { 0 })
+                .max(0) as u32,
+            value.pinned,
+        ),
         tl::enums::Dialog::Folder(value) => (0, value.pinned),
         tl::enums::Dialog::Community(_) => (0, false),
     }
@@ -4019,17 +7359,18 @@ fn raw_dialog_muted(dialog: &grammers_client::peer::Dialog, now_secs: i64) -> bo
     }
 }
 
-/// Update list and sibling chat objects carried by a full `updates` container.
+/// Update list and sibling peer objects carried by a full `updates` container.
 fn updates_payload(
     updates: &grammers_client::tl::enums::Updates,
 ) -> Option<(
     &[grammers_client::tl::enums::Update],
+    &[grammers_client::tl::enums::User],
     &[grammers_client::tl::enums::Chat],
 )> {
     use grammers_client::tl::enums::Updates;
     match updates {
-        Updates::Updates(value) => Some((&value.updates, &value.chats)),
-        Updates::Combined(value) => Some((&value.updates, &value.chats)),
+        Updates::Updates(value) => Some((&value.updates, &value.users, &value.chats)),
+        Updates::Combined(value) => Some((&value.updates, &value.users, &value.chats)),
         _ => None,
     }
 }
@@ -4055,7 +7396,7 @@ fn album_messages(
     chat_id: i64,
 ) -> Vec<RemoteMessage> {
     use grammers_client::tl;
-    let Some((updates, _)) = updates_payload(updates) else {
+    let Some((updates, users, chats)) = updates_payload(updates) else {
         return Vec::new();
     };
     updates
@@ -4069,7 +7410,9 @@ fn album_messages(
             tl::enums::Message::Message(message) => raw_peer_id(&message.peer_id) == Some(chat_id),
             _ => false,
         })
-        .filter_map(|message| raw_remote_message(message, chat_id))
+        .filter_map(|message| {
+            raw_remote_message_with_peers(message, chat_id, users, chats, |_| None)
+        })
         .collect()
 }
 
@@ -4104,7 +7447,7 @@ fn locate_created_group(
 ) -> Option<(i64, Option<grammers_client::tl::types::Chat>)> {
     use grammers_client::tl::enums::Updates;
 
-    if let Some((list, chats)) = updates_payload(updates) {
+    if let Some((list, _users, chats)) = updates_payload(updates) {
         let mut fallback = None;
         let mut fallback_count = 0;
         for chat in chats {
@@ -4142,7 +7485,7 @@ fn locate_created_channel(
 ) -> Option<grammers_client::tl::types::Channel> {
     use grammers_client::tl::enums::Chat;
 
-    let (_, chats) = updates_payload(updates)?;
+    let (_updates, _users, chats) = updates_payload(updates)?;
     let mut fallback = None;
     let mut fallback_count = 0;
     for chat in chats {
@@ -4161,11 +7504,43 @@ fn locate_created_channel(
     None
 }
 
-fn remote_update(update: &grammers_client::update::Update) -> Option<RemoteUpdate> {
+/// Stores the names a freshly mapped update already resolved, so a later
+/// response that omits the peer table can reuse them.
+fn remember_remote_names(names: &Mutex<BTreeMap<i64, String>>, update: &RemoteUpdate) {
+    let message = match update {
+        RemoteUpdate::NewMessage(message) | RemoteUpdate::MessageEdited(message) => message,
+        _ => return,
+    };
+    let mut names = names
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let (Some(id), Some(name)) = (
+        message.forward_from_id,
+        message.forward_from_name.as_deref(),
+    ) {
+        if let Some(name) = forward_name(Some(name)) {
+            names.insert(id, name);
+        }
+    }
+    if let (Some(id), Some(name)) = (message.sender_id, message.sender_name.as_deref()) {
+        if let Some(name) = forward_name(Some(name)) {
+            names.insert(id, name);
+        }
+    }
+}
+
+fn remote_update(
+    update: &grammers_client::update::Update,
+    peers: &grammers_client::peer::PeerMap,
+    cached_name: impl Fn(i64) -> Option<String>,
+) -> Option<RemoteUpdate> {
     use grammers_client::update::Update;
     match update {
-        Update::NewMessage(message) => remote_message(message).map(RemoteUpdate::NewMessage),
-        Update::MessageEdited(message) => remote_message(message).map(RemoteUpdate::MessageEdited),
+        Update::NewMessage(message) => {
+            remote_message_from_update(message, peers, &cached_name).map(RemoteUpdate::NewMessage)
+        }
+        Update::MessageEdited(message) => remote_message_from_update(message, peers, &cached_name)
+            .map(RemoteUpdate::MessageEdited),
         Update::MessageDeleted(deletion) => {
             let chat_id = deletion
                 .channel_id()
@@ -4220,6 +7595,76 @@ fn typing_kind(action: &grammers_client::tl::enums::SendMessageAction) -> Typing
         tl::enums::SendMessageAction::SendMessageChooseStickerAction => TypingKind::Choosing,
         _ => TypingKind::Other,
     }
+}
+
+/// Normalises a contact phone number to `+<digits>` or `<digits>`.
+///
+/// Spaces, hyphens and parentheses are formatting, not data, so they are
+/// dropped. An optional leading `+` is kept, every remaining character must be
+/// an ASCII digit and the number must hold 3..20 digits.
+fn normalize_contact_phone(phone: &str) -> Result<String, MtError> {
+    let compact: String = phone
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && !matches!(ch, '-' | '(' | ')'))
+        .collect();
+    if compact.is_empty() {
+        return Err(MtError::Config("contact phone is empty".into()));
+    }
+    let plus = compact.starts_with('+');
+    let digits = compact.strip_prefix('+').unwrap_or(compact.as_str());
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(MtError::Config(
+            "contact phone must contain only digits and an optional leading +".into(),
+        ));
+    }
+    if !(3..=20).contains(&digits.len()) {
+        return Err(MtError::Config(
+            "contact phone must have 3 to 20 digits".into(),
+        ));
+    }
+    Ok(if plus {
+        format!("+{digits}")
+    } else {
+        digits.to_string()
+    })
+}
+
+/// Trims both name parts and enforces Telegram's 64-character limit.
+///
+/// A card needs at least one name part; a number alone cannot label the bubble
+/// the app renders.
+fn contact_names(first_name: &str, last_name: &str) -> Result<(String, String), MtError> {
+    let first = first_name.trim();
+    let last = last_name.trim();
+    if first.is_empty() && last.is_empty() {
+        return Err(MtError::Config("contact needs a name".into()));
+    }
+    if first.chars().count() > 64 || last.chars().count() > 64 {
+        return Err(MtError::Config(
+            "contact name is longer than 64 characters".into(),
+        ));
+    }
+    Ok((first.to_string(), last.to_string()))
+}
+
+/// Builds the TL media for [`TelegramSession::send_contact`]. Kept separate so
+/// the validation rules and the wire payload are testable without a session.
+fn input_contact_media(
+    phone: &str,
+    first_name: &str,
+    last_name: &str,
+) -> Result<grammers_client::tl::enums::InputMedia, MtError> {
+    use grammers_client::tl;
+    let phone_number = normalize_contact_phone(phone)?;
+    let (first_name, last_name) = contact_names(first_name, last_name)?;
+    Ok(tl::enums::InputMedia::Contact(
+        tl::types::InputMediaContact {
+            phone_number,
+            first_name,
+            last_name,
+            vcard: String::new(),
+        },
+    ))
 }
 
 /// Builds the TL media for [`TelegramSession::send_poll`]. Kept separate so the
@@ -4384,6 +7829,7 @@ fn media_metadata(media: &Media) -> Option<MediaRef> {
                 duration_secs: None,
                 file_name: None,
                 spoiler: false,
+                waveform: None,
             })
         }
         Media::Document(document) => {
@@ -4416,6 +7862,7 @@ fn media_metadata(media: &Media) -> Option<MediaRef> {
                 duration_secs: document.duration().map(|seconds| seconds.max(0.0) as u32),
                 file_name: document.name().map(str::to_string),
                 spoiler: false,
+                waveform: document_waveform(document),
             })
         }
         Media::Sticker(sticker) => {
@@ -4438,10 +7885,299 @@ fn media_metadata(media: &Media) -> Option<MediaRef> {
                 duration_secs: None,
                 file_name: None,
                 spoiler: false,
+                waveform: None,
             })
         }
         _ => None,
     }
+}
+
+/// Link preview carried by `messageMediaWebPage`.
+///
+/// Only a populated `webPage` yields a preview: `webPageEmpty` means the server
+/// stripped it, `webPagePending` will arrive later and `webPageNotModified`
+/// carries no new data. Photos/videos/documents produce media instead, so a
+/// message with real media never reaches this branch.
+fn web_page_metadata(media: &Media) -> Option<RemoteWebPage> {
+    let Media::WebPage(page) = media else {
+        return None;
+    };
+    let tl::enums::WebPage::Page(page) = &page.raw.webpage else {
+        return None;
+    };
+    Some(RemoteWebPage {
+        title: non_empty_text(page.title.as_deref()),
+        description: non_empty_text(page.description.as_deref()),
+        url: non_empty_text(Some(page.url.as_str())),
+        site_name: non_empty_text(page.site_name.as_deref()),
+        kind: non_empty_text(page.r#type.as_deref()),
+        has_large_media: page.has_large_media,
+    })
+}
+
+/// Phone card carried by `messageMediaContact`.
+///
+/// The vCard body is ignored: the bubble only draws the name and the number.
+/// A card without any of the three visible fields is dropped so the bubble
+/// never renders an empty shell.
+fn contact_metadata(media: &Media) -> Option<RemoteContactCard> {
+    let Media::Contact(contact) = media else {
+        return None;
+    };
+    let phone = contact.phone_number().trim();
+    let first_name = contact.first_name().trim();
+    let last_name = contact.last_name().trim();
+    if phone.is_empty() && first_name.is_empty() && last_name.is_empty() {
+        return None;
+    }
+    Some(RemoteContactCard {
+        phone: phone.to_string(),
+        first_name: first_name.to_string(),
+        last_name: last_name.to_string(),
+        user_id: contact.raw.user_id,
+    })
+}
+
+/// Dice throw carried by `messageMediaDice`.
+///
+/// The emoticon is the die itself (`🎲`, `🎯`, `🏀`, …); the value is the rolled
+/// face. Both are stored so the bubble can render the result without animation.
+fn dice_metadata(media: &Media) -> Option<RemoteDiceRoll> {
+    let Media::Dice(dice) = media else {
+        return None;
+    };
+    let emoticon = dice.emoji().trim();
+    if emoticon.is_empty() {
+        return None;
+    }
+    Some(RemoteDiceRoll {
+        emoticon: emoticon.to_string(),
+        value: dice.value(),
+    })
+}
+
+/// Static location carried by `messageMediaGeo` or `messageMediaVenue`.
+///
+/// Live locations (`messageMediaGeoLive`) keep moving, so a cached static card
+/// would be wrong; they are intentionally not mapped here. A pin without
+/// coordinates has nothing to show and yields `None`.
+fn geo_metadata(media: &Media) -> Option<RemoteGeoPlace> {
+    let (geo, title, address) = match media {
+        Media::Geo(geo) => (geo, None, None),
+        Media::Venue(venue) => (
+            venue.geo.as_ref()?,
+            non_empty_text(Some(venue.title())),
+            non_empty_text(Some(venue.address())),
+        ),
+        _ => return None,
+    };
+    Some(RemoteGeoPlace {
+        lat: geo.raw.lat,
+        long: geo.raw.long,
+        title,
+        address,
+    })
+}
+
+/// Telegram's maximum message length, counted in Unicode code points. Story
+/// replies are ordinary messages, so the same limit applies.
+pub const STORY_REPLY_MAX_CHARS: usize = 4096;
+
+/// Normalises a story reply body: surrounding whitespace is dropped, an empty
+/// result is rejected and the rest is capped at [`STORY_REPLY_MAX_CHARS`]
+/// without splitting a character.
+pub fn story_reply_text(text: &str) -> Result<String, MtError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(MtError::Config("message text is empty".into()));
+    }
+    Ok(trimmed.chars().take(STORY_REPLY_MAX_CHARS).collect())
+}
+
+/// Largest photo or video `stories.sendStory` accepts for one story.
+pub const STORY_MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Story captions are limited to 200 Unicode code points.
+pub const STORY_CAPTION_MAX_CHARS: usize = 200;
+
+/// Media a new story carries. The wire values are `photo` and `video`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoryKind {
+    Photo,
+    Video,
+}
+
+impl StoryKind {
+    /// Parses the value the FFI receives from the UI.
+    pub fn parse(value: &str) -> Result<Self, MtError> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "photo" => Ok(Self::Photo),
+            "video" => Ok(Self::Video),
+            other => Err(MtError::Config(format!(
+                "unsupported story media kind: {other}"
+            ))),
+        }
+    }
+
+    fn is_video(self) -> bool {
+        self == Self::Video
+    }
+}
+
+/// Audience of a new story. Telegram expresses this through
+/// `InputPrivacyRule` values instead of a dedicated stories setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoryPrivacy {
+    Everyone,
+    Contacts,
+}
+
+impl StoryPrivacy {
+    /// Parses the value the FFI receives from the UI.
+    pub fn parse(value: &str) -> Result<Self, MtError> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "everyone" => Ok(Self::Everyone),
+            "contacts" => Ok(Self::Contacts),
+            other => Err(MtError::Config(format!(
+                "unsupported story privacy: {other}"
+            ))),
+        }
+    }
+
+    fn rules(self) -> Vec<tl::enums::InputPrivacyRule> {
+        match self {
+            Self::Everyone => vec![tl::enums::InputPrivacyRule::InputPrivacyValueAllowAll],
+            Self::Contacts => vec![tl::enums::InputPrivacyRule::InputPrivacyValueAllowContacts],
+        }
+    }
+}
+
+/// Trims a caption and enforces [`STORY_CAPTION_MAX_CHARS`]. `None` means the
+/// story is published without the optional caption field.
+pub fn story_caption(caption: &str) -> Result<Option<String>, MtError> {
+    let trimmed = caption.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > STORY_CAPTION_MAX_CHARS {
+        return Err(MtError::Config(format!(
+            "story caption is limited to {STORY_CAPTION_MAX_CHARS} characters"
+        )));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// Validates a story file before any bytes are uploaded, so a rejected request
+/// costs no bandwidth. Returns the file size on success.
+pub fn story_file_size(path: &std::path::Path) -> Result<u64, MtError> {
+    if !path.is_file() {
+        return Err(MtError::Config(format!(
+            "file does not exist: {}",
+            path.display()
+        )));
+    }
+    let size = file_size(path)?;
+    if size == 0 {
+        return Err(MtError::Config("story file is empty".into()));
+    }
+    if size > STORY_MAX_FILE_BYTES {
+        return Err(MtError::Config(format!(
+            "story file is larger than {} MB",
+            STORY_MAX_FILE_BYTES / (1024 * 1024)
+        )));
+    }
+    Ok(size)
+}
+
+/// Mime type sent with an uploaded story document. Telegram mainly uses it to
+/// decide how to render the media; the extension is the only hint available
+/// because the FFI passes a file path.
+fn story_mime(path: &std::path::Path, kind: StoryKind) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match (kind, extension.as_str()) {
+        (StoryKind::Photo, "png") => "image/png",
+        (StoryKind::Photo, "webp") => "image/webp",
+        (StoryKind::Photo, "heic" | "heif") => "image/heic",
+        (StoryKind::Photo, _) => "image/jpeg",
+        (StoryKind::Video, "mov") => "video/quicktime",
+        (StoryKind::Video, "webm") => "video/webm",
+        (StoryKind::Video, "mkv") => "video/x-matroska",
+        (StoryKind::Video, _) => "video/mp4",
+    }
+}
+
+/// Largest image Telegram accepts for a profile or chat photo.
+pub const AVATAR_MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Mime type of an avatar, decided by the file extension. Telegram renders
+/// JPEG, PNG and WebP profile pictures, so every other container is rejected
+/// before any bytes are uploaded.
+pub fn avatar_mime(path: &std::path::Path) -> Result<&'static str, MtError> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "jpg" | "jpeg" => Ok("image/jpeg"),
+        "png" => Ok("image/png"),
+        "webp" => Ok("image/webp"),
+        other => Err(MtError::Config(format!(
+            "unsupported avatar image type: {other}"
+        ))),
+    }
+}
+
+/// Validates an avatar file before upload: the file exists, is not empty,
+/// fits [`AVATAR_MAX_FILE_BYTES`] and has a supported image extension.
+pub fn validate_avatar_file(path: &std::path::Path) -> Result<(), MtError> {
+    if !path.is_file() {
+        return Err(MtError::Config(format!(
+            "file does not exist: {}",
+            path.display()
+        )));
+    }
+    avatar_mime(path)?;
+    let size = file_size(path)?;
+    if size == 0 {
+        return Err(MtError::Config("avatar file is empty".into()));
+    }
+    if size > AVATAR_MAX_FILE_BYTES {
+        return Err(MtError::Config(format!(
+            "avatar file is larger than {} MB",
+            AVATAR_MAX_FILE_BYTES / (1024 * 1024)
+        )));
+    }
+    Ok(())
+}
+
+/// Pulls the id of a freshly published story out of the `Updates` envelope.
+/// Telegram answers `stories.sendStory` with `updateStoryID`, either embedded
+/// in a full update list or in an `updateShort` wrapper.
+fn story_id_from_updates(updates: &tl::enums::Updates) -> Option<i64> {
+    let list: &[tl::enums::Update] = match updates {
+        tl::enums::Updates::Updates(value) => &value.updates,
+        tl::enums::Updates::Combined(value) => &value.updates,
+        tl::enums::Updates::UpdateShort(value) => std::slice::from_ref(&value.update),
+        _ => return None,
+    };
+    list.iter().find_map(|update| match update {
+        tl::enums::Update::StoryId(update) => Some(i64::from(update.id)),
+        _ => None,
+    })
+}
+
+/// Trims a server string and treats an empty value as absent so storage and the
+/// UI never receive whitespace-only fields.
+fn non_empty_text(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 /// Width of a thumbnail in pixels, when known.
@@ -4453,6 +8189,123 @@ fn thumb_width(thumb: &grammers_client::media::PhotoSize) -> Option<u32> {
         PhotoSize::Progressive(size) => u32::try_from(size.width).ok(),
         PhotoSize::Stripped(_) | PhotoSize::Path(_) | PhotoSize::Empty(_) => None,
     }
+}
+
+/// Pixel area of a thumbnail, `0` when no dimensions are known.
+fn thumb_area(thumb: &grammers_client::media::PhotoSize) -> u64 {
+    use grammers_client::media::PhotoSize;
+    let (width, height) = match thumb {
+        PhotoSize::Size(size) => (size.width, size.height),
+        PhotoSize::Cached(size) => (size.width, size.height),
+        PhotoSize::Progressive(size) => (size.width, size.height),
+        PhotoSize::Stripped(_) | PhotoSize::Path(_) | PhotoSize::Empty(_) => return 0,
+    };
+    (width.max(0) as u64) * (height.max(0) as u64)
+}
+
+/// Largest downloadable thumbnail, ignoring empty and stripped variants.
+///
+/// Animated custom emoji (`tgs`/`webm`) are not renderable by an image loader,
+/// so a static JPEG thumbnail is preferred whenever Telegram ships one.
+fn pick_custom_emoji_thumb(
+    thumbs: &[grammers_client::media::PhotoSize],
+) -> Option<grammers_client::media::PhotoSize> {
+    thumbs
+        .iter()
+        .filter(|thumb| thumb.size() > 0 && thumb_area(thumb) > 0)
+        .max_by_key(|thumb| thumb_area(thumb))
+        .cloned()
+}
+
+/// `true` when the cache file exists and has bytes.
+fn custom_emoji_file_ready(file: &CustomEmojiFile) -> bool {
+    std::path::Path::new(&file.path)
+        .metadata()
+        .map(|metadata| metadata.len() > 0)
+        .unwrap_or(false)
+}
+
+/// Extensions understood by the custom emoji cache, in lookup order.
+///
+/// `jpg` comes first: new versions cache a static JPEG thumbnail so animated
+/// emoji can be rendered by an image loader.
+const CUSTOM_EMOJI_EXTENSIONS: [&str; 7] = ["jpg", "tgs", "webm", "webp", "png", "gif", "bin"];
+
+/// Custom emoji thumbnails are always saved as JPEG.
+const CUSTOM_EMOJI_THUMB_MIME: &str = "image/jpeg";
+
+/// File extension for a custom emoji MIME type.
+///
+/// Telegram serves premium emoji as Lottie (`tgs`), WebM, WebP, PNG or GIF;
+/// anything unexpected falls back to `bin` so the file is still cached.
+fn custom_emoji_extension(mime_type: &str) -> &'static str {
+    match mime_type {
+        "image/jpeg" => "jpg",
+        "application/x-tgsticker" => "tgs",
+        "video/webm" => "webm",
+        "image/webp" => "webp",
+        "image/png" => "png",
+        "image/gif" => "gif",
+        _ => "bin",
+    }
+}
+
+/// MIME type for a file found in the custom emoji cache.
+///
+/// Used only when the request is answered from disk without a network call;
+/// freshly downloaded files keep the exact type Telegram returned.
+fn custom_emoji_mime_type(extension: &str) -> &'static str {
+    match extension {
+        "jpg" => "image/jpeg",
+        "tgs" => "application/x-tgsticker",
+        "webm" => "video/webm",
+        "webp" => "image/webp",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Keeps the first occurrence of every positive id and clamps the batch.
+fn sanitize_custom_emoji_ids(ids: &[i64]) -> Vec<i64> {
+    let mut seen = BTreeSet::new();
+    ids.iter()
+        .copied()
+        .filter(|id| *id > 0 && seen.insert(*id))
+        .take(CUSTOM_EMOJI_LIMIT)
+        .collect()
+}
+
+/// Describes the cache file of one custom emoji inside `directory`.
+fn custom_emoji_file(
+    document_id: i64,
+    mime_type: &str,
+    directory: &std::path::Path,
+) -> CustomEmojiFile {
+    let path = directory.join(format!(
+        "{document_id}.{}",
+        custom_emoji_extension(mime_type)
+    ));
+    CustomEmojiFile {
+        document_id,
+        path: path.to_string_lossy().into_owned(),
+        mime_type: mime_type.to_string(),
+    }
+}
+
+/// File already downloaded for `document_id`, when it is non-empty.
+fn cached_custom_emoji(document_id: i64, directory: &std::path::Path) -> Option<CustomEmojiFile> {
+    CUSTOM_EMOJI_EXTENSIONS.iter().find_map(|extension| {
+        let path = directory.join(format!("{document_id}.{extension}"));
+        path.metadata()
+            .map(|metadata| metadata.len() > 0)
+            .unwrap_or(false)
+            .then(|| CustomEmojiFile {
+                document_id,
+                path: path.to_string_lossy().into_owned(),
+                mime_type: custom_emoji_mime_type(extension).to_string(),
+            })
+    })
 }
 
 fn file_size(path: &std::path::Path) -> Result<u64, MtError> {
@@ -4529,6 +8382,35 @@ fn document_is_voice(document: &grammers_client::media::Document) -> bool {
         .unwrap_or(false)
 }
 
+/// Largest waveform the UI caches per message.
+///
+/// Telegram's own voice notes stay far below this (a 60-second note has a few
+/// hundred samples), so the cap only guards against malformed payloads.
+const MAX_WAVEFORM_BYTES: usize = 4096;
+
+/// Voice-note waveform carried by `documentAttributeAudio.waveform`.
+///
+/// Telegram packs one 5-bit amplitude (`0..=31`) per sample; the bytes are
+/// stored unchanged and the UI scales them. Returns `None` when the document
+/// has no audio attribute or an empty waveform, and trims oversized payloads
+/// to [`MAX_WAVEFORM_BYTES`] from the tail.
+fn document_waveform(document: &grammers_client::media::Document) -> Option<Vec<u8>> {
+    let grammers_client::tl::enums::Document::Document(inner) = document.raw.document.as_ref()?
+    else {
+        return None;
+    };
+    let waveform = inner.attributes.iter().find_map(|attr| match attr {
+        grammers_client::tl::enums::DocumentAttribute::Audio(audio) => audio
+            .waveform
+            .as_ref()
+            .filter(|waveform| !waveform.is_empty()),
+        _ => None,
+    })?;
+    let mut bytes = waveform.clone();
+    bytes.truncate(MAX_WAVEFORM_BYTES);
+    Some(bytes)
+}
+
 fn document_is_animated(document: &grammers_client::media::Document) -> bool {
     document
         .raw
@@ -4561,6 +8443,26 @@ fn full_chat_ttl(response: grammers_client::tl::enums::messages::ChatFull) -> Op
 }
 
 fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteMessage> {
+    remote_message_with_peer_name(message, |_| None)
+}
+
+/// Same mapping, but "Forwarded from" may also be resolved from the peer table
+/// that arrived with the update, or from a name cached by an earlier update.
+fn remote_message_from_update(
+    message: &grammers_client::message::Message,
+    peers: &grammers_client::peer::PeerMap,
+    cached_name: impl Fn(i64) -> Option<String>,
+) -> Option<RemoteMessage> {
+    remote_message_with_peer_name(message, |chat_id| {
+        peer_map_name(peers, chat_id).or_else(|| cached_name(chat_id))
+    })
+}
+
+fn remote_message_with_peer_name(
+    message: &grammers_client::message::Message,
+    peers: impl Fn(i64) -> Option<String>,
+) -> Option<RemoteMessage> {
+    let (forward_from_name, forward_from_id) = message_forward(message, peers);
     let chat_id = message.peer_id().bot_api_dialog_id()?;
     let media = message.media();
     Some(RemoteMessage {
@@ -4570,7 +8472,11 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
             .sender()
             .and_then(|peer| peer.id().bot_api_dialog_id()),
         sent_at: message.date().as_second(),
-        text: location_fallback(message.text(), media.as_ref()),
+        text: message_text(
+            message.text(),
+            media.as_ref(),
+            raw_message_media(&message.raw),
+        ),
         outgoing: message.outgoing(),
         reply_to: message.reply_to_message_id().map(i64::from),
         media: media.as_ref().and_then(media_metadata).map(|mut media| {
@@ -4583,8 +8489,14 @@ fn remote_message(message: &grammers_client::message::Message) -> Option<RemoteM
         markup: message_markup(message),
         entities: message_entities(message),
         reply_keyboard: message_reply_keyboard(message),
-        forward_from_name: message_forward(message).0,
-        forward_from_id: message_forward(message).1,
+        forward_from_name,
+        forward_from_id,
+        sender_name: peer_display_name(message),
+        anonymous_admin: grammers_message_is_anonymous_admin(message, chat_id),
+        web_page: media.as_ref().and_then(web_page_metadata),
+        contact: media.as_ref().and_then(contact_metadata),
+        dice: media.as_ref().and_then(dice_metadata),
+        location: media.as_ref().and_then(geo_metadata),
     })
 }
 
@@ -4603,23 +8515,169 @@ fn raw_media_spoiler(media: &Option<grammers_client::tl::enums::MessageMedia>) -
     )
 }
 
-/// "Forwarded from" name/id of a grammers message.
-fn message_forward(message: &grammers_client::message::Message) -> (Option<String>, Option<i64>) {
+/// Display name of a message sender from the peer table delivered with the
+/// message. No extra request is made; `None` means the server omitted the peer.
+fn peer_display_name(message: &grammers_client::message::Message) -> Option<String> {
+    message
+        .sender()
+        .and_then(|peer| peer.name())
+        .map(str::to_string)
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+}
+
+/// Maximum length of a "Forwarded from" label. Telegram itself keeps titles
+/// short; the cap keeps a hostile header from bloating every cached row.
+const FORWARD_NAME_MAX_CHARS: usize = 128;
+
+/// Trims a display name, drops empty values and caps the result at
+/// [`FORWARD_NAME_MAX_CHARS`] Unicode code points.
+fn forward_name(value: Option<&str>) -> Option<String> {
+    let name = value?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(name.chars().take(FORWARD_NAME_MAX_CHARS).collect())
+}
+
+/// "Forwarded from" display name of a raw forward header.
+///
+/// Priority: the server-provided `from_name` (Telegram sends it for hidden and
+/// anonymous senders), the author signature of a channel post, the user/chat
+/// object delivered next to the message, then the cache of peers already known
+/// to the session.
+fn forward_sender_name(
+    fwd_from: &tl::types::MessageFwdHeader,
+    users: &[tl::enums::User],
+    chats: &[tl::enums::Chat],
+    peers: impl Fn(i64) -> Option<String>,
+) -> Option<String> {
+    if let Some(name) = forward_name(fwd_from.from_name.as_deref())
+        .or_else(|| forward_name(fwd_from.post_author.as_deref()))
+    {
+        return Some(name);
+    }
+    let chat_id = fwd_from.from_id.as_ref().and_then(raw_peer_id)?;
+    if let Some(name) = peer_table_name(users, chats, chat_id) {
+        return forward_name(Some(&name));
+    }
+    peers(chat_id).and_then(|name| forward_name(Some(&name)))
+}
+
+/// Name of the user or chat with this Bot API dialog id in a TL peer table.
+fn peer_table_name(
+    users: &[tl::enums::User],
+    chats: &[tl::enums::Chat],
+    chat_id: i64,
+) -> Option<String> {
+    users
+        .iter()
+        .find(|user| user.id() == chat_id)
+        .and_then(raw_user_name)
+        .or_else(|| {
+            chats
+                .iter()
+                .find(|chat| raw_chat_id(chat) == Some(chat_id))
+                .and_then(raw_chat_title)
+        })
+}
+
+/// `First Last`, or `@username` when the account exposes no usable name.
+fn raw_user_name(user: &tl::enums::User) -> Option<String> {
+    let tl::enums::User::User(user) = user else {
+        return None;
+    };
+    let first = user.first_name.as_deref().unwrap_or_default().trim();
+    let last = user.last_name.as_deref().unwrap_or_default().trim();
+    let mut name = String::new();
+    if !first.is_empty() {
+        name.push_str(first);
+    }
+    if !last.is_empty() {
+        if !name.is_empty() {
+            name.push(' ');
+        }
+        name.push_str(last);
+    }
+    if name.is_empty() {
+        user.username
+            .as_deref()
+            .map(|username| format!("@{username}"))
+    } else {
+        Some(name)
+    }
+}
+
+fn raw_chat_title(chat: &tl::enums::Chat) -> Option<String> {
+    use tl::enums::Chat;
+    match chat {
+        Chat::Chat(chat) => Some(chat.title.clone()),
+        Chat::Channel(channel) => Some(channel.title.clone()),
+        Chat::Community(community) => Some(community.title.clone()),
+        Chat::Forbidden(chat) => Some(chat.title.clone()),
+        Chat::ChannelForbidden(channel) => Some(channel.title.clone()),
+        Chat::CommunityForbidden(community) => Some(community.title.clone()),
+        Chat::Empty(_) => None,
+    }
+}
+
+/// Bot API dialog id of a chat object, matching [`raw_peer_id`].
+fn raw_chat_id(chat: &tl::enums::Chat) -> Option<i64> {
+    use tl::enums::Chat;
+    match chat {
+        Chat::Empty(chat) => Some(-chat.id),
+        Chat::Chat(chat) => Some(-chat.id),
+        Chat::Forbidden(chat) => Some(-chat.id),
+        Chat::Channel(channel) => Some(-(1_000_000_000_000 + channel.id)),
+        Chat::ChannelForbidden(channel) => Some(-(1_000_000_000_000 + channel.id)),
+        Chat::Community(community) => Some(-(1_000_000_000_000 + community.id)),
+        Chat::CommunityForbidden(community) => Some(-(1_000_000_000_000 + community.id)),
+    }
+}
+
+/// Display name of a resolved grammers peer, used by the peer-cache fallback.
+fn peer_forward_name(peer: &Peer) -> Option<String> {
+    let name = match peer {
+        Peer::User(user) => {
+            let name = user.full_name();
+            if name.trim().is_empty() {
+                user.username().map(|username| format!("@{username}"))
+            } else {
+                Some(name)
+            }
+        }
+        Peer::Group(group) => group.title().map(str::to_string),
+        Peer::Channel(channel) => Some(channel.title().to_string()),
+        Peer::Community(community) => Some(community.title().to_string()),
+    };
+    forward_name(name.as_deref())
+}
+
+fn peer_map_name(peers: &grammers_client::peer::PeerMap, chat_id: i64) -> Option<String> {
+    let id = PeerId::from_bot_api_dialog_id(chat_id)?;
+    peer_forward_name(peers.get(id)?)
+}
+
+fn message_forward(
+    message: &grammers_client::message::Message,
+    peers: impl Fn(i64) -> Option<String>,
+) -> (Option<String>, Option<i64>) {
     match &message.raw {
-        grammers_client::tl::enums::Message::Message(raw) => forward_origin(raw),
+        grammers_client::tl::enums::Message::Message(raw) => forward_origin(raw, &[], &[], peers),
         _ => (None, None),
     }
 }
 
-fn forward_origin(raw: &grammers_client::tl::types::Message) -> (Option<String>, Option<i64>) {
-    use grammers_client::tl;
+fn forward_origin(
+    raw: &grammers_client::tl::types::Message,
+    users: &[tl::enums::User],
+    chats: &[tl::enums::Chat],
+    peers: impl Fn(i64) -> Option<String>,
+) -> (Option<String>, Option<i64>) {
     match &raw.fwd_from {
-        Some(tl::enums::MessageFwdHeader::Header(header)) => (
-            header
-                .from_name
-                .clone()
-                .or_else(|| header.post_author.clone()),
-            header.from_id.as_ref().and_then(raw_peer_id),
+        Some(tl::enums::MessageFwdHeader::Header(fwd_from)) => (
+            forward_sender_name(fwd_from, users, chats, peers),
+            fwd_from.from_id.as_ref().and_then(raw_peer_id),
         ),
         _ => (None, None),
     }
@@ -4697,32 +8755,35 @@ fn remote_entities(
     entities
         .iter()
         .map(|entity| {
-            let (kind, url) = match entity {
-                tl::enums::MessageEntity::Bold(_) => (EntityKind::Bold, None),
-                tl::enums::MessageEntity::Italic(_) => (EntityKind::Italic, None),
-                tl::enums::MessageEntity::Underline(_) => (EntityKind::Underline, None),
-                tl::enums::MessageEntity::Strike(_) => (EntityKind::Strike, None),
-                tl::enums::MessageEntity::Code(_) => (EntityKind::Code, None),
-                tl::enums::MessageEntity::Pre(_) => (EntityKind::Pre, None),
-                tl::enums::MessageEntity::Blockquote(_) => (EntityKind::Blockquote, None),
-                tl::enums::MessageEntity::Spoiler(_) => (EntityKind::Spoiler, None),
+            let (kind, url, document_id) = match entity {
+                tl::enums::MessageEntity::Bold(_) => (EntityKind::Bold, None, None),
+                tl::enums::MessageEntity::Italic(_) => (EntityKind::Italic, None, None),
+                tl::enums::MessageEntity::Underline(_) => (EntityKind::Underline, None, None),
+                tl::enums::MessageEntity::Strike(_) => (EntityKind::Strike, None, None),
+                tl::enums::MessageEntity::Code(_) => (EntityKind::Code, None, None),
+                tl::enums::MessageEntity::Pre(_) => (EntityKind::Pre, None, None),
+                tl::enums::MessageEntity::Blockquote(_) => (EntityKind::Blockquote, None, None),
+                tl::enums::MessageEntity::Spoiler(_) => (EntityKind::Spoiler, None, None),
                 tl::enums::MessageEntity::TextUrl(link) => {
-                    (EntityKind::TextUrl, Some(link.url.clone()))
+                    (EntityKind::TextUrl, Some(link.url.clone()), None)
                 }
-                tl::enums::MessageEntity::Url(_) => (EntityKind::Url, None),
-                tl::enums::MessageEntity::Email(_) => (EntityKind::Email, None),
-                tl::enums::MessageEntity::Phone(_) => (EntityKind::Phone, None),
-                tl::enums::MessageEntity::Mention(_) => (EntityKind::Mention, None),
-                tl::enums::MessageEntity::Hashtag(_) => (EntityKind::Hashtag, None),
-                tl::enums::MessageEntity::BotCommand(_) => (EntityKind::BotCommand, None),
-                tl::enums::MessageEntity::CustomEmoji(_) => (EntityKind::CustomEmoji, None),
-                _ => (EntityKind::Other, None),
+                tl::enums::MessageEntity::Url(_) => (EntityKind::Url, None, None),
+                tl::enums::MessageEntity::Email(_) => (EntityKind::Email, None, None),
+                tl::enums::MessageEntity::Phone(_) => (EntityKind::Phone, None, None),
+                tl::enums::MessageEntity::Mention(_) => (EntityKind::Mention, None, None),
+                tl::enums::MessageEntity::Hashtag(_) => (EntityKind::Hashtag, None, None),
+                tl::enums::MessageEntity::BotCommand(_) => (EntityKind::BotCommand, None, None),
+                tl::enums::MessageEntity::CustomEmoji(emoji) => {
+                    (EntityKind::CustomEmoji, None, Some(emoji.document_id))
+                }
+                _ => (EntityKind::Other, None, None),
             };
             MessageEntity {
                 kind,
                 offset: entity.offset().max(0) as u32,
                 length: entity.length().max(0) as u32,
                 url,
+                document_id,
             }
         })
         .collect()
@@ -4738,16 +8799,103 @@ fn message_markup(message: &grammers_client::message::Message) -> Vec<Vec<Inline
     }
 }
 
-/// Telegram stores no text for a location pin. A readable coordinate line keeps
-/// the bubble and dialog preview meaningful until a map renderer exists.
-fn location_fallback(text: &str, media: Option<&Media>) -> String {
+/// Readable stand-in for media that carries no text of its own.
+///
+/// Telegram stores no text for a pin, a dice throw or a phone card, so the
+/// dialog preview and the row keep a short human-readable line until the bubble
+/// renders the dedicated card. A caption always wins.
+fn media_fallback_text(text: &str, media: Option<&Media>) -> String {
     if !text.is_empty() {
         return text.to_string();
     }
     match media {
-        Some(Media::Geo(geo)) => format!("📍 {:.5}, {:.5}", geo.raw.lat, geo.raw.long),
+        Some(Media::Geo(geo)) => coordinates_fallback(&geo.raw),
+        Some(Media::Venue(venue)) => non_empty_text(Some(venue.title()))
+            .or_else(|| non_empty_text(Some(venue.address())))
+            .or_else(|| venue.geo.as_ref().map(|geo| coordinates_fallback(&geo.raw)))
+            .unwrap_or_default(),
+        Some(Media::Contact(contact)) => {
+            let name = [contact.first_name().trim(), contact.last_name().trim()]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if name.is_empty() {
+                contact.phone_number().trim().to_string()
+            } else {
+                name
+            }
+        }
+        Some(Media::Dice(dice)) => {
+            let emoticon = dice.emoji().trim();
+            if emoticon.is_empty() {
+                dice.value().to_string()
+            } else {
+                format!("{emoticon} {}", dice.value())
+            }
+        }
         _ => String::new(),
     }
+}
+
+/// Bracketed stand-in for media this build cannot render.
+///
+/// Games, invoices, stories, giveaways, paid media, to-do lists, video
+/// streams, widgets, unsupported attachments and live locations have no text
+/// of their own, so the bubble and the dialog preview would otherwise show an
+/// empty string. Recognised attachments (photo, document and its
+/// video/voice/video-note/sticker flavours, poll, contact, dice, location,
+/// venue) return `None`: their dedicated card already fills the bubble.
+fn unsupported_media_label(media: &tl::enums::MessageMedia) -> Option<&'static str> {
+    match media {
+        tl::enums::MessageMedia::Game(_) => Some("[game]"),
+        tl::enums::MessageMedia::Invoice(_) => Some("[invoice]"),
+        tl::enums::MessageMedia::Story(_) => Some("[story]"),
+        tl::enums::MessageMedia::Giveaway(_) | tl::enums::MessageMedia::GiveawayResults(_) => {
+            Some("[giveaway]")
+        }
+        tl::enums::MessageMedia::PaidMedia(_) | tl::enums::MessageMedia::Unsupported => {
+            Some("[media]")
+        }
+        tl::enums::MessageMedia::ToDo(_) => Some("[to-do]"),
+        tl::enums::MessageMedia::VideoStream(_) => Some("[video stream]"),
+        tl::enums::MessageMedia::Widget(_) => Some("[widget]"),
+        tl::enums::MessageMedia::GeoLive(_) => Some("[geo live]"),
+        _ => None,
+    }
+}
+
+/// Media carried by a grammers message, if it is a regular (non-service) one.
+fn raw_message_media(
+    message: &grammers_client::tl::enums::Message,
+) -> Option<&grammers_client::tl::enums::MessageMedia> {
+    match message {
+        grammers_client::tl::enums::Message::Message(raw) => raw.media.as_ref(),
+        _ => None,
+    }
+}
+
+/// Row text for a message: the text or caption always wins, then the readable
+/// fallback for known media, then a bracket label for media this build cannot
+/// render. Service messages carry no media, so they keep their empty text.
+fn message_text(
+    text: &str,
+    media: Option<&Media>,
+    raw_media: Option<&tl::enums::MessageMedia>,
+) -> String {
+    let fallback = media_fallback_text(text, media);
+    if !fallback.is_empty() {
+        return fallback;
+    }
+    raw_media
+        .and_then(unsupported_media_label)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// `📍 55.75000, 37.62000`; five decimals keep the pin precise enough for a map.
+fn coordinates_fallback(geo: &grammers_client::tl::types::GeoPoint) -> String {
+    format!("📍 {:.5}, {:.5}", geo.lat, geo.long)
 }
 
 /// Aggregated reactions from the raw message. Custom and paid reactions are
@@ -4766,17 +8914,30 @@ fn raw_remote_message(
     message: &grammers_client::tl::enums::Message,
     chat_id: i64,
 ) -> Option<RemoteMessage> {
-    use grammers_client::tl;
+    raw_remote_message_with_peers(message, chat_id, &[], &[], |_| None)
+}
+
+/// Maps a raw TL message and resolves its "Forwarded from" name from the
+/// `users`/`chats` table of the response; `peers` is the session-cache
+/// fallback used when the response omitted the peer.
+fn raw_remote_message_with_peers(
+    message: &grammers_client::tl::enums::Message,
+    chat_id: i64,
+    users: &[tl::enums::User],
+    chats: &[tl::enums::Chat],
+    peers: impl Fn(i64) -> Option<String>,
+) -> Option<RemoteMessage> {
     let tl::enums::Message::Message(raw) = message else {
         return None;
     };
+    let (forward_from_name, forward_from_id) = forward_origin(raw, users, chats, peers);
     let media = raw.media.clone().and_then(Media::from_raw);
     Some(RemoteMessage {
         id: i64::from(raw.id),
         chat_id,
         sender_id: raw.from_id.as_ref().and_then(raw_peer_id),
         sent_at: i64::from(raw.date),
-        text: location_fallback(&raw.message, media.as_ref()),
+        text: message_text(&raw.message, media.as_ref(), raw.media.as_ref()),
         outgoing: raw.out,
         reply_to: match &raw.reply_to {
             Some(tl::enums::MessageReplyHeader::Header(header)) => {
@@ -4794,8 +8955,92 @@ fn raw_remote_message(
         markup: inline_markup(raw.reply_markup.as_ref()),
         entities: remote_entities(raw.entities.as_ref()),
         reply_keyboard: remote_reply_keyboard(raw.reply_markup.as_ref()),
-        forward_from_name: forward_origin(raw).0,
-        forward_from_id: forward_origin(raw).1,
+        forward_from_name,
+        forward_from_id,
+        // Raw updates carry no peer table, so the name is resolved by the UI
+        // from persisted rows or the participant list instead. History fills
+        // it from the page's peer table in `history_remote_message`.
+        sender_name: None,
+        anonymous_admin: raw_message_is_anonymous_admin(raw, chat_id),
+        web_page: media.as_ref().and_then(web_page_metadata),
+        contact: media.as_ref().and_then(contact_metadata),
+        dice: media.as_ref().and_then(dice_metadata),
+        location: media.as_ref().and_then(geo_metadata),
+    })
+}
+
+/// One row of a `messages.getHistory` page.
+///
+/// Unlike [`raw_remote_message`] this resolves the author (and the forward
+/// source) from the peer table Telegram sends with the page, and it keeps the
+/// service rows the old iterator returned so paging offsets stay correct.
+fn history_remote_message(
+    message: &tl::enums::Message,
+    chat_id: i64,
+    users: &[tl::enums::User],
+    chats: &[tl::enums::Chat],
+    peers: impl Fn(i64) -> Option<String>,
+) -> Option<RemoteMessage> {
+    use tl::enums::Message;
+    match message {
+        Message::Message(raw) => {
+            let mut remote = raw_remote_message_with_peers(message, chat_id, users, chats, peers)?;
+            let sender = history_sender(raw.from_id.as_ref(), raw.out, chat_id);
+            remote.sender_id = sender.as_ref().and_then(raw_peer_id);
+            remote.sender_name = sender
+                .as_ref()
+                .and_then(|peer| peer_table_name(users, chats, raw_peer_id(peer)?));
+            Some(remote)
+        }
+        Message::Service(raw) => {
+            let sender = history_sender(raw.from_id.as_ref(), raw.out, chat_id);
+            Some(RemoteMessage {
+                id: i64::from(raw.id),
+                chat_id,
+                sender_id: sender.as_ref().and_then(raw_peer_id),
+                sent_at: i64::from(raw.date),
+                text: String::new(),
+                outgoing: raw.out,
+                reply_to: match &raw.reply_to {
+                    Some(tl::enums::MessageReplyHeader::Header(header)) => {
+                        header.reply_to_msg_id.map(i64::from)
+                    }
+                    _ => None,
+                },
+                media: None,
+                reactions: Vec::new(),
+                poll: None,
+                grouped_id: None,
+                markup: Vec::new(),
+                entities: Vec::new(),
+                reply_keyboard: None,
+                forward_from_name: None,
+                forward_from_id: None,
+                sender_name: sender
+                    .as_ref()
+                    .and_then(|peer| peer_table_name(users, chats, raw_peer_id(peer)?)),
+                anonymous_admin: false,
+                web_page: None,
+                contact: None,
+                dice: None,
+                location: None,
+            })
+        }
+        Message::Empty(_) => None,
+    }
+}
+
+/// Author peer of a raw message. Incoming private messages omit `from_id`
+/// (Telegram layer 119+), and the author is then the chat itself.
+fn history_sender(
+    from_id: Option<&tl::enums::Peer>,
+    outgoing: bool,
+    chat_id: i64,
+) -> Option<tl::enums::Peer> {
+    from_id.cloned().or_else(|| {
+        (chat_id > 0 && !outgoing).then_some(tl::enums::Peer::User(tl::types::PeerUser {
+            user_id: chat_id,
+        }))
     })
 }
 
@@ -4889,6 +9134,604 @@ mod tests {
 
     fn options(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn proxy_url_accepts_only_normalized_socks5_values() {
+        assert_eq!(
+            Some("socks5://host.example:1080".to_string()),
+            normalize_proxy_url("socks5://host.example:1080").ok()
+        );
+        assert_eq!(
+            Some("socks5://user:pass@host.example:1080".to_string()),
+            normalize_proxy_url("socks5://user:pass@host.example:1080").ok()
+        );
+        for invalid in [
+            "",
+            "http://host:80",
+            "socks5://",
+            "socks5://host",
+            "socks5://:80",
+            "socks5://host:0",
+            "socks5://host:65536",
+            "socks5://host:port",
+            "socks5:// user:pass@host:80",
+            "socks5://user:pass@host:80 ",
+            "socks5://user:pass@host:80/path",
+            "socks5://user@host:80",
+            "socks5://user:@host:80",
+        ] {
+            assert!(
+                matches!(normalize_proxy_url(invalid), Err(MtError::Config(_))),
+                "{invalid} should be rejected"
+            );
+        }
+        let too_long = format!("socks5://{}.example:80", "a".repeat(500));
+        assert!(matches!(
+            normalize_proxy_url(&too_long),
+            Err(MtError::Config(_))
+        ));
+    }
+
+    #[test]
+    fn config_builder_keeps_the_proxy_for_connect() {
+        let config = TelegramConfig::new(42, "0123456789abcdef", "session.db")
+            .with_proxy(Some("socks5://user:pass@host:1080".into()));
+        assert_eq!(
+            Some("socks5://user:pass@host:1080"),
+            config.proxy_url.as_deref()
+        );
+        assert_eq!(
+            Some("socks5://user:pass@host:1080".to_string()),
+            config.validated_proxy_url().unwrap()
+        );
+        assert_eq!(
+            None,
+            TelegramConfig::new(42, "0123456789abcdef", "session.db").proxy_url
+        );
+    }
+
+    fn tl_bytes<T: grammers_client::tl::Serializable>(value: &T) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        value.serialize(&mut |chunk| bytes.extend_from_slice(chunk));
+        bytes
+    }
+
+    #[test]
+    fn import_contact_request_serialises_the_trimmed_phone_and_names() {
+        use grammers_client::tl;
+
+        let phone = "+7 999 123 45 67";
+        let request = tl::functions::contacts::ImportContacts {
+            contacts: vec![input_phone_contact(
+                42,
+                "  +7 999 123 45 67 ",
+                "  Ivan ",
+                " Petrov ",
+            )],
+        };
+        let tl::enums::InputContact::InputPhoneContact(contact) = &request.contacts[0];
+        assert_eq!(42, contact.client_id);
+        assert_eq!(phone, contact.phone);
+        assert_eq!("Ivan", contact.first_name);
+        assert_eq!("Petrov", contact.last_name);
+        assert!(contact.note.is_none());
+
+        let bytes = tl_bytes(&request);
+        assert_eq!(
+            746_589_157u32.to_le_bytes(),
+            bytes[..4],
+            "contacts.importContacts constructor id"
+        );
+        assert!(
+            bytes
+                .windows(phone.len())
+                .any(|window| window == phone.as_bytes()),
+            "the phone must be present in the TL payload"
+        );
+        assert_eq!(233, tl::LAYER, "bundled schema must stay on layer 233");
+    }
+
+    #[test]
+    fn delete_contact_request_carries_the_user_and_access_hash() {
+        use grammers_client::tl;
+
+        let request = tl::functions::contacts::DeleteContacts {
+            id: vec![tl::enums::InputUser::User(tl::types::InputUser {
+                user_id: 7,
+                access_hash: 424_242,
+            })],
+        };
+        let bytes = tl_bytes(&request);
+        assert_eq!(
+            157_945_344u32.to_le_bytes(),
+            bytes[..4],
+            "contacts.deleteContacts constructor id"
+        );
+        assert!(
+            bytes
+                .windows(8)
+                .any(|window| window == 424_242i64.to_le_bytes()),
+            "the access hash must be present in the TL payload"
+        );
+    }
+
+    #[test]
+    fn username_validation_accepts_at_prefix_and_rejects_bad_values() {
+        assert_eq!(
+            Some("valid_name".to_string()),
+            normalize_username(Some(" @valid_name ")).unwrap()
+        );
+        assert!(normalize_username(Some("   ")).unwrap().is_none());
+        assert!(normalize_username(None).unwrap().is_none());
+        assert!(normalize_username(Some("@")).unwrap().is_none());
+        assert!(normalize_username(Some("abcd")).is_err());
+        assert!(normalize_username(Some("bad-name")).is_err());
+        assert!(normalize_username(Some("с_кириллицей")).is_err());
+        assert_eq!(
+            Some("a".repeat(32)),
+            normalize_username(Some(&"a".repeat(32))).unwrap()
+        );
+        assert!(normalize_username(Some(&"a".repeat(33))).is_err());
+    }
+
+    #[test]
+    fn update_chat_info_trims_and_enforces_the_limits() {
+        assert_eq!(
+            ("Group".to_string(), "About".to_string()),
+            normalize_chat_info("  Group  ", "  About  ").unwrap()
+        );
+        assert_eq!(
+            ("Group".to_string(), String::new()),
+            normalize_chat_info("Group", "   ").unwrap()
+        );
+        assert!(normalize_chat_info("   ", "").is_err());
+        assert!(normalize_chat_info(&"a".repeat(128), "").is_ok());
+        assert!(normalize_chat_info(&"a".repeat(129), "").is_err());
+        assert!(normalize_chat_info("Group", &"a".repeat(255)).is_ok());
+        assert!(normalize_chat_info("Group", &"a".repeat(256)).is_err());
+        // Limits count code points: an astral character is one, not two.
+        assert!(normalize_chat_info("Group", &"😀".repeat(255)).is_ok());
+        assert!(normalize_chat_info(&"😀".repeat(128), "").is_ok());
+    }
+
+    #[test]
+    fn chat_info_requests_serialise_the_title_and_about() {
+        use grammers_client::tl;
+
+        let (title, about) = normalize_chat_info("  New title  ", "  New about  ").unwrap();
+
+        let edit_title = tl::functions::channels::EditTitle {
+            channel: tl::enums::InputChannel::Channel(tl::types::InputChannel {
+                channel_id: 7,
+                access_hash: 42,
+            }),
+            title: title.clone(),
+        };
+        let bytes = tl_bytes(&edit_title);
+        assert_eq!(
+            1_450_044_624u32.to_le_bytes(),
+            bytes[..4],
+            "channels.editTitle constructor id"
+        );
+        assert!(
+            bytes
+                .windows(title.len())
+                .any(|window| window == title.as_bytes()),
+            "the title must be present in the TL payload"
+        );
+
+        let edit_chat_title = tl::functions::messages::EditChatTitle {
+            chat_id: 7,
+            title: title.clone(),
+        };
+        let bytes = tl_bytes(&edit_chat_title);
+        assert_eq!(
+            1_937_260_541u32.to_le_bytes(),
+            bytes[..4],
+            "messages.editChatTitle constructor id"
+        );
+
+        let edit_about = tl::functions::messages::EditChatAbout {
+            peer: tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+                channel_id: 7,
+                access_hash: 42,
+            }),
+            about: about.clone(),
+        };
+        let bytes = tl_bytes(&edit_about);
+        assert_eq!(
+            3_740_665_751u32.to_le_bytes(),
+            bytes[..4],
+            "messages.editChatAbout constructor id"
+        );
+        assert!(
+            bytes
+                .windows(about.len())
+                .any(|window| window == about.as_bytes()),
+            "the description must be present in the TL payload"
+        );
+        assert_eq!(233, tl::LAYER, "bundled schema must stay on layer 233");
+    }
+
+    #[test]
+    fn update_username_request_serialises_the_username_and_clears_with_empty() {
+        use grammers_client::tl;
+
+        let request = tl::functions::account::UpdateUsername {
+            username: "valid_name".into(),
+        };
+        let bytes = tl_bytes(&request);
+        assert_eq!(
+            1_040_964_988u32.to_le_bytes(),
+            bytes[..4],
+            "account.updateUsername constructor id"
+        );
+        assert!(
+            bytes
+                .windows("valid_name".len())
+                .any(|window| window == b"valid_name"),
+            "the username must be present in the TL payload"
+        );
+        assert_eq!(233, tl::LAYER, "bundled schema must stay on layer 233");
+
+        // An empty string is how the API removes the username, so the length
+        // prefix must be present and zero.
+        let cleared = tl_bytes(&tl::functions::account::UpdateUsername {
+            username: String::new(),
+        });
+        assert_eq!(4 + 4, cleared.len());
+        assert_eq!(0u32.to_le_bytes(), cleared[4..8]);
+    }
+
+    #[test]
+    fn imported_contact_client_id_is_stable_and_positive() {
+        let first = contact_client_id("+79991234567");
+        assert_eq!(first, contact_client_id("+79991234567"));
+        assert_ne!(first, contact_client_id("+79991234568"));
+        assert!(first >= 0, "client ids must survive TL serialisation as is");
+    }
+
+    #[test]
+    fn delete_history_request_serialises_private_and_channel_calls() {
+        let private = delete_history_request(false, 4242);
+        assert_eq!(
+            r#"{"channel":false,"max_id":4242,"revoke":true}"#,
+            serde_json::to_string(&private).expect("serialise private")
+        );
+
+        let channel = delete_history_request(true, 7);
+        assert_eq!(
+            r#"{"channel":true,"max_id":7,"revoke":true}"#,
+            serde_json::to_string(&channel).expect("serialise channel")
+        );
+        assert!(private.revoke && channel.revoke);
+    }
+
+    #[test]
+    fn delete_history_request_clamps_the_message_id() {
+        assert_eq!(i32::MAX, delete_history_request(false, i64::MAX).max_id);
+        assert_eq!(0, delete_history_request(false, -5).max_id);
+        assert_eq!(0, delete_history_request(true, 0).max_id);
+    }
+
+    #[test]
+    fn story_reply_text_is_trimmed_and_capped_in_code_points() {
+        assert_eq!("hello", story_reply_text("  hello \n").expect("trimmed"));
+        assert!(story_reply_text("   ").is_err());
+
+        let long: String = "ж".repeat(STORY_REPLY_MAX_CHARS + 32);
+        let capped = story_reply_text(&long).expect("capped");
+        assert_eq!(STORY_REPLY_MAX_CHARS, capped.chars().count());
+
+        // Astral characters count as one code point and are never split.
+        let astral: String = "😀".repeat(STORY_REPLY_MAX_CHARS + 1);
+        let capped = story_reply_text(&astral).expect("astral capped");
+        assert_eq!(STORY_REPLY_MAX_CHARS, capped.chars().count());
+        assert!(capped.chars().all(|character| character == '😀'));
+    }
+
+    #[test]
+    fn story_kind_and_privacy_parse_their_wire_values() {
+        assert_eq!(
+            StoryKind::Photo,
+            StoryKind::parse(" Photo ").expect("photo")
+        );
+        assert_eq!(StoryKind::Video, StoryKind::parse("video").expect("video"));
+        assert!(StoryKind::parse("audio").is_err());
+
+        assert_eq!(
+            StoryPrivacy::Everyone,
+            StoryPrivacy::parse("everyone").expect("everyone")
+        );
+        assert_eq!(
+            StoryPrivacy::Contacts,
+            StoryPrivacy::parse("CONTACTS").expect("contacts")
+        );
+        assert!(StoryPrivacy::parse("friends").is_err());
+    }
+
+    #[test]
+    fn story_privacy_builds_the_matching_rule() {
+        use grammers_client::tl;
+
+        assert!(matches!(
+            StoryPrivacy::Everyone.rules().as_slice(),
+            [tl::enums::InputPrivacyRule::InputPrivacyValueAllowAll]
+        ));
+        assert!(matches!(
+            StoryPrivacy::Contacts.rules().as_slice(),
+            [tl::enums::InputPrivacyRule::InputPrivacyValueAllowContacts]
+        ));
+    }
+
+    #[test]
+    fn story_caption_is_trimmed_and_capped_in_code_points() {
+        assert_eq!(None, story_caption("   ").expect("blank"));
+        assert_eq!(
+            Some("hello".to_string()),
+            story_caption(" hello \n").expect("trimmed")
+        );
+
+        let allowed: String = "😀".repeat(STORY_CAPTION_MAX_CHARS);
+        assert_eq!(
+            Some(allowed.clone()),
+            story_caption(&allowed).expect("200 code points")
+        );
+
+        let too_long: String = "😀".repeat(STORY_CAPTION_MAX_CHARS + 1);
+        assert!(story_caption(&too_long).is_err());
+    }
+
+    #[test]
+    fn story_file_size_rejects_missing_empty_and_oversized_files() {
+        let directory = std::env::temp_dir().join(format!("ayu-story-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("temp dir");
+        let empty = directory.join("empty.jpg");
+        std::fs::write(&empty, []).expect("empty file");
+        assert!(story_file_size(&empty).is_err());
+
+        let photo = directory.join("photo.jpg");
+        std::fs::write(&photo, [0u8; 4]).expect("photo file");
+        assert_eq!(4, story_file_size(&photo).expect("valid size"));
+
+        let oversized = directory.join("oversized.mp4");
+        std::fs::File::create(&oversized)
+            .expect("video file")
+            .set_len(STORY_MAX_FILE_BYTES + 1)
+            .expect("sparse size");
+        assert!(story_file_size(&oversized).is_err());
+        assert!(story_file_size(&directory.join("missing.jpg")).is_err());
+
+        std::fs::remove_dir_all(&directory).expect("cleanup");
+    }
+
+    #[test]
+    fn story_mime_follows_the_file_extension() {
+        use std::path::Path;
+
+        assert_eq!(
+            "image/jpeg",
+            story_mime(Path::new("a.JPG"), StoryKind::Photo)
+        );
+        assert_eq!(
+            "image/heic",
+            story_mime(Path::new("a.heic"), StoryKind::Photo)
+        );
+        assert_eq!(
+            "video/quicktime",
+            story_mime(Path::new("clip.MOV"), StoryKind::Video)
+        );
+        assert_eq!(
+            "video/mp4",
+            story_mime(Path::new("clip.mp4"), StoryKind::Video)
+        );
+    }
+
+    #[test]
+    fn avatar_mime_follows_the_supported_extensions() {
+        use std::path::Path;
+
+        assert_eq!(
+            "image/jpeg",
+            avatar_mime(Path::new("photo.JPG")).expect("jpg")
+        );
+        assert_eq!(
+            "image/jpeg",
+            avatar_mime(Path::new("photo.jpeg")).expect("jpeg")
+        );
+        assert_eq!(
+            "image/png",
+            avatar_mime(Path::new("photo.png")).expect("png")
+        );
+        assert_eq!(
+            "image/webp",
+            avatar_mime(Path::new("photo.WebP")).expect("webp")
+        );
+        assert!(avatar_mime(Path::new("photo.gif")).is_err());
+        assert!(avatar_mime(Path::new("photo.heic")).is_err());
+        assert!(avatar_mime(Path::new("no-extension")).is_err());
+    }
+
+    #[test]
+    fn validate_avatar_file_rejects_missing_empty_oversized_and_unknown() {
+        use std::path::Path;
+
+        let directory = std::env::temp_dir().join(format!("ayu-avatar-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("temp dir");
+
+        let photo = directory.join("photo.png");
+        std::fs::write(&photo, [0u8; 8]).expect("photo file");
+        assert!(validate_avatar_file(&photo).is_ok());
+
+        let empty = directory.join("empty.jpg");
+        std::fs::write(&empty, []).expect("empty file");
+        assert!(validate_avatar_file(&empty).is_err());
+
+        let oversized = directory.join("oversized.webp");
+        std::fs::File::create(&oversized)
+            .expect("oversized file")
+            .set_len(AVATAR_MAX_FILE_BYTES + 1)
+            .expect("sparse size");
+        assert!(validate_avatar_file(&oversized).is_err());
+
+        let unknown = directory.join("animation.gif");
+        std::fs::write(&unknown, [0u8; 8]).expect("gif file");
+        assert!(validate_avatar_file(&unknown).is_err());
+
+        assert!(validate_avatar_file(Path::new("missing-avatar.jpg")).is_err());
+
+        std::fs::remove_dir_all(&directory).expect("cleanup");
+    }
+
+    #[test]
+    fn story_id_is_read_from_short_updates() {
+        use grammers_client::tl;
+
+        let updates = tl::enums::Updates::UpdateShort(tl::types::UpdateShort {
+            date: 0,
+            update: tl::enums::Update::StoryId(tl::types::UpdateStoryId {
+                id: 77,
+                random_id: 5,
+            }),
+        });
+        assert_eq!(Some(77), story_id_from_updates(&updates));
+    }
+
+    #[test]
+    fn save_draft_request_serialises_empty_and_non_empty_bodies() {
+        use grammers_client::tl;
+
+        let peer = tl::enums::InputPeer::User(tl::types::InputPeerUser {
+            user_id: 42,
+            access_hash: 7,
+        });
+        // An empty body is how a draft is removed; the message is present and
+        // zero-length, not absent.
+        let empty = save_draft_request(peer.clone(), "");
+        assert_eq!("", empty.message);
+        let bytes = tl_bytes(&empty);
+        assert_eq!(
+            2_903_482_716u32.to_le_bytes(),
+            bytes[..4],
+            "messages.saveDraft constructor id"
+        );
+        assert_eq!(0u32.to_le_bytes(), bytes[bytes.len() - 4..]);
+
+        // The body keeps leading/trailing whitespace exactly as typed.
+        let kept = save_draft_request(peer, "  hello \n");
+        assert_eq!("  hello \n", kept.message);
+        let bytes = tl_bytes(&kept);
+        assert!(
+            bytes
+                .windows("  hello \n".len())
+                .any(|window| window == b"  hello \n"),
+            "the draft must not be trimmed in the TL payload"
+        );
+
+        // Astral characters count as one code point and are never split.
+        let astral = save_draft_request(
+            tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+                channel_id: 12,
+                access_hash: 34,
+            }),
+            &"😀".repeat(DRAFT_MAX_CHARS + 8),
+        );
+        assert_eq!(DRAFT_MAX_CHARS, astral.message.chars().count());
+        assert!(astral.message.chars().all(|character| character == '😀'));
+        let channel_bytes = tl_bytes(&astral);
+        assert!(
+            channel_bytes
+                .windows(8)
+                .any(|window| window == 12i64.to_le_bytes()),
+            "a channel peer must carry its channel id"
+        );
+    }
+
+    #[test]
+    fn all_drafts_updates_are_parsed_into_peer_ids_and_text() {
+        use grammers_client::tl;
+
+        let draft = |peer: tl::enums::Peer, text: &str| {
+            tl::enums::Update::DraftMessage(tl::types::UpdateDraftMessage {
+                peer,
+                top_msg_id: None,
+                saved_peer_id: None,
+                draft: tl::enums::DraftMessage::Message(tl::types::DraftMessage {
+                    no_webpage: false,
+                    invert_media: false,
+                    reply_to: None,
+                    message: text.to_string(),
+                    entities: None,
+                    media: None,
+                    date: 0,
+                    effect: None,
+                    suggested_post: None,
+                    rich_message: None,
+                }),
+            })
+        };
+        let empty_draft = |peer: tl::enums::Peer| {
+            tl::enums::Update::DraftMessage(tl::types::UpdateDraftMessage {
+                peer,
+                top_msg_id: None,
+                saved_peer_id: None,
+                draft: tl::enums::DraftMessage::Empty(tl::types::DraftMessageEmpty { date: None }),
+            })
+        };
+        let updates = tl::enums::Updates::Updates(tl::types::Updates {
+            updates: vec![
+                draft(
+                    tl::enums::Peer::User(tl::types::PeerUser { user_id: 7 }),
+                    " hello ",
+                ),
+                draft(
+                    tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 12 }),
+                    "channel draft",
+                ),
+                // A deleted draft and a whitespace-only one: only the empty
+                // one is dropped.
+                empty_draft(tl::enums::Peer::User(tl::types::PeerUser { user_id: 8 })),
+                draft(
+                    tl::enums::Peer::Chat(tl::types::PeerChat { chat_id: 5 }),
+                    " ",
+                ),
+                // Duplicates are collapsed to the first entry.
+                draft(
+                    tl::enums::Peer::User(tl::types::PeerUser { user_id: 7 }),
+                    "second",
+                ),
+            ],
+            users: Vec::new(),
+            chats: Vec::new(),
+            date: 0,
+            seq: 0,
+        });
+        assert_eq!(
+            vec![
+                (7i64, " hello ".to_string()),
+                (-1_000_000_000_012i64, "channel draft".to_string()),
+                (-5i64, " ".to_string()),
+            ],
+            drafts_from_updates(&updates, DRAFT_FETCH_LIMIT)
+        );
+        assert_eq!(
+            vec![(7i64, " hello ".to_string())],
+            drafts_from_updates(&updates, 1),
+            "the fetch limit caps the result"
+        );
+    }
+
+    #[test]
+    fn draft_body_keeps_whitespace_and_caps_code_points() {
+        assert_eq!("  x  ", draft_body("  x  "));
+        assert_eq!("", draft_body(""));
+        assert_eq!(
+            DRAFT_MAX_CHARS,
+            draft_body(&"ж".repeat(DRAFT_MAX_CHARS + 32))
+                .chars()
+                .count()
+        );
     }
 
     #[test]
@@ -4987,8 +9830,141 @@ mod tests {
         assert!(!mapped.closed);
     }
 
+    fn web_page_raw(
+        webpage: grammers_client::tl::enums::WebPage,
+    ) -> grammers_client::tl::enums::MessageMedia {
+        use grammers_client::tl;
+        tl::enums::MessageMedia::WebPage(tl::types::MessageMediaWebPage {
+            force_large_media: false,
+            force_small_media: false,
+            manual: false,
+            safe: false,
+            webpage,
+        })
+    }
+
+    fn web_page_media(webpage: grammers_client::tl::enums::WebPage) -> Media {
+        Media::from_raw(web_page_raw(webpage)).expect("web page media")
+    }
+
+    fn populated_web_page() -> grammers_client::tl::enums::WebPage {
+        use grammers_client::tl;
+        tl::enums::WebPage::Page(tl::types::WebPage {
+            has_large_media: true,
+            video_cover_photo: false,
+            id: 42,
+            url: "https://example.com/story".into(),
+            display_url: "example.com/story".into(),
+            hash: 0,
+            r#type: Some("article".into()),
+            site_name: Some("Example".into()),
+            title: Some("  Preview title  ".into()),
+            description: Some("  Short description ".into()),
+            photo: None,
+            embed_url: None,
+            embed_type: None,
+            embed_width: None,
+            embed_height: None,
+            duration: None,
+            author: None,
+            document: None,
+            cached_page: None,
+            attributes: None,
+        })
+    }
+
     #[test]
-    fn location_fallback_renders_coordinates_only_without_text() {
+    fn web_page_media_parses_the_preview_fields() {
+        use grammers_client::tl;
+        let media = web_page_media(populated_web_page());
+        let preview = web_page_metadata(&media).expect("populated page");
+        assert_eq!(Some("Preview title"), preview.title.as_deref());
+        assert_eq!(Some("Short description"), preview.description.as_deref());
+        assert_eq!(Some("https://example.com/story"), preview.url.as_deref());
+        assert_eq!(Some("Example"), preview.site_name.as_deref());
+        assert_eq!(Some("article"), preview.kind.as_deref());
+        assert!(preview.has_large_media);
+        // A web page is not downloadable media: the bubble stays a text bubble.
+        assert!(media_metadata(&media).is_none());
+
+        let empty = web_page_media(tl::enums::WebPage::Empty(tl::types::WebPageEmpty {
+            id: 42,
+            url: None,
+        }));
+        assert_eq!(
+            None,
+            web_page_metadata(&empty),
+            "an empty page must not render a card"
+        );
+    }
+
+    /// Raw `updateNewMessage` batches (channels, archived dialogs) build the
+    /// remote row from TL directly; the preview must survive that path too.
+    #[test]
+    fn raw_message_carries_the_web_page_into_the_remote_row() {
+        use grammers_client::tl;
+        let raw = tl::enums::Message::Message(tl::types::Message {
+            out: false,
+            mentioned: false,
+            media_unread: false,
+            silent: false,
+            post: false,
+            from_scheduled: false,
+            legacy: false,
+            edit_hide: false,
+            pinned: false,
+            noforwards: false,
+            invert_media: false,
+            offline: false,
+            video_processing_pending: false,
+            paid_suggested_post_stars: false,
+            paid_suggested_post_ton: false,
+            id: 7,
+            from_id: None,
+            from_boosts_applied: None,
+            from_rank: None,
+            peer_id: tl::enums::Peer::User(tl::types::PeerUser { user_id: 7 }),
+            saved_peer_id: None,
+            fwd_from: None,
+            via_bot_id: None,
+            via_business_bot_id: None,
+            guestchat_via_from: None,
+            reply_to: None,
+            date: 100,
+            message: "https://example.com/story".into(),
+            media: Some(web_page_raw(populated_web_page())),
+            reply_markup: None,
+            entities: None,
+            views: None,
+            forwards: None,
+            replies: None,
+            edit_date: None,
+            post_author: None,
+            grouped_id: None,
+            reactions: None,
+            restriction_reason: None,
+            ttl_period: None,
+            quick_reply_shortcut_id: None,
+            effect: None,
+            factcheck: None,
+            report_delivery_until_date: None,
+            paid_message_stars: None,
+            suggested_post: None,
+            schedule_repeat_period: None,
+            summary_from_language: None,
+            rich_message: None,
+        });
+        let remote = raw_remote_message(&raw, 10).expect("raw message maps");
+        assert_eq!(None, remote.media);
+        let preview = remote.web_page.expect("preview carried");
+        assert_eq!(Some("Preview title"), preview.title.as_deref());
+        assert_eq!(Some("https://example.com/story"), preview.url.as_deref());
+        assert_eq!(Some("Example"), preview.site_name.as_deref());
+        assert_eq!("https://example.com/story", remote.text);
+    }
+
+    #[test]
+    fn media_fallback_text_renders_coordinates_only_without_text() {
         use grammers_client::tl;
         let geo = Media::Geo(grammers_client::media::Geo {
             raw: tl::types::GeoPoint {
@@ -4998,9 +9974,562 @@ mod tests {
                 accuracy_radius: None,
             },
         });
-        assert_eq!(location_fallback("", Some(&geo)), "📍 55.75000, 37.62000");
-        assert_eq!(location_fallback("caption", Some(&geo)), "caption");
-        assert_eq!(location_fallback("", None), "");
+        assert_eq!(media_fallback_text("", Some(&geo)), "📍 55.75000, 37.62000");
+        assert_eq!(media_fallback_text("caption", Some(&geo)), "caption");
+        assert_eq!(media_fallback_text("", None), "");
+    }
+
+    fn game_media() -> grammers_client::tl::enums::MessageMedia {
+        use grammers_client::tl;
+        tl::enums::MessageMedia::Game(tl::types::MessageMediaGame {
+            game: tl::enums::Game::Game(tl::types::Game {
+                id: 1,
+                access_hash: 2,
+                short_name: "short".into(),
+                title: "Game".into(),
+                description: String::new(),
+                photo: tl::enums::Photo::Empty(tl::types::PhotoEmpty { id: 3 }),
+                document: None,
+            }),
+        })
+    }
+
+    fn document_media() -> grammers_client::tl::enums::MessageMedia {
+        use grammers_client::tl;
+        tl::enums::MessageMedia::Document(tl::types::MessageMediaDocument {
+            nopremium: false,
+            spoiler: false,
+            video: true,
+            round: false,
+            voice: false,
+            document: None,
+            alt_documents: None,
+            video_cover: None,
+            video_timestamp: None,
+            ttl_seconds: None,
+        })
+    }
+
+    fn contact_media() -> grammers_client::tl::enums::MessageMedia {
+        use grammers_client::tl;
+        tl::enums::MessageMedia::Contact(tl::types::MessageMediaContact {
+            phone_number: "+15551234567".into(),
+            first_name: "Alice".into(),
+            last_name: "Smith".into(),
+            vcard: String::new(),
+            user_id: 42,
+        })
+    }
+
+    /// Every attachment this build cannot draw gets a short bracket label, so
+    /// neither the bubble nor the dialog preview stays blank.
+    #[test]
+    fn unsupported_media_variants_map_to_labels() {
+        use grammers_client::tl;
+        let poll = tl::types::MessageMediaPoll {
+            poll: tl::enums::Poll::Poll(tl::types::Poll {
+                id: 1,
+                closed: false,
+                public_voters: false,
+                multiple_choice: false,
+                quiz: false,
+                open_answers: false,
+                revoting_disabled: false,
+                shuffle_answers: false,
+                hide_results_until_close: false,
+                creator: false,
+                subscribers_only: false,
+                question: tl_text("Question"),
+                answers: Vec::new(),
+                close_period: None,
+                close_date: None,
+                countries_iso2: None,
+                hash: 0,
+            }),
+            results: tl::enums::PollResults::Results(Box::new(tl::types::PollResults {
+                min: false,
+                has_unread_votes: false,
+                can_view_stats: false,
+                results: None,
+                total_voters: None,
+                recent_voters: None,
+                solution: None,
+                solution_entities: None,
+                solution_media: None,
+            })),
+            attached_media: None,
+        };
+        let cases = vec![
+            ("game", game_media(), Some("[game]")),
+            (
+                "invoice",
+                tl::enums::MessageMedia::Invoice(Box::new(tl::types::MessageMediaInvoice {
+                    shipping_address_requested: false,
+                    test: false,
+                    title: "Invoice".into(),
+                    description: String::new(),
+                    photo: None,
+                    receipt_msg_id: None,
+                    currency: "USD".into(),
+                    total_amount: 100,
+                    start_param: String::new(),
+                    extended_media: None,
+                })),
+                Some("[invoice]"),
+            ),
+            (
+                "story",
+                tl::enums::MessageMedia::Story(Box::new(tl::types::MessageMediaStory {
+                    via_mention: false,
+                    peer: tl::enums::Peer::User(tl::types::PeerUser { user_id: 5 }),
+                    id: 6,
+                    story: None,
+                })),
+                Some("[story]"),
+            ),
+            (
+                "giveaway",
+                tl::enums::MessageMedia::Giveaway(tl::types::MessageMediaGiveaway {
+                    only_new_subscribers: false,
+                    winners_are_visible: false,
+                    channels: vec![1],
+                    countries_iso2: None,
+                    prize_description: None,
+                    quantity: 1,
+                    months: None,
+                    stars: None,
+                    until_date: 0,
+                }),
+                Some("[giveaway]"),
+            ),
+            (
+                "giveaway results",
+                tl::enums::MessageMedia::GiveawayResults(tl::types::MessageMediaGiveawayResults {
+                    only_new_subscribers: false,
+                    refunded: false,
+                    channel_id: 1,
+                    additional_peers_count: None,
+                    launch_msg_id: 2,
+                    winners_count: 1,
+                    unclaimed_count: 0,
+                    winners: vec![3],
+                    months: None,
+                    stars: None,
+                    prize_description: None,
+                    until_date: 0,
+                }),
+                Some("[giveaway]"),
+            ),
+            (
+                "paid media",
+                tl::enums::MessageMedia::PaidMedia(tl::types::MessageMediaPaidMedia {
+                    stars_amount: 10,
+                    extended_media: Vec::new(),
+                }),
+                Some("[media]"),
+            ),
+            (
+                "to-do",
+                tl::enums::MessageMedia::ToDo(tl::types::MessageMediaToDo {
+                    todo: tl::enums::TodoList::List(tl::types::TodoList {
+                        others_can_append: false,
+                        others_can_complete: false,
+                        title: tl_text("Chores"),
+                        list: Vec::new(),
+                    }),
+                    completions: None,
+                }),
+                Some("[to-do]"),
+            ),
+            (
+                "video stream",
+                tl::enums::MessageMedia::VideoStream(tl::types::MessageMediaVideoStream {
+                    rtmp_stream: false,
+                    call: tl::enums::InputGroupCall::Call(tl::types::InputGroupCall {
+                        id: 1,
+                        access_hash: 2,
+                    }),
+                }),
+                Some("[video stream]"),
+            ),
+            (
+                "widget",
+                tl::enums::MessageMedia::Widget(tl::types::MessageMediaWidget {
+                    is_copy: false,
+                    can_query: true,
+                    background_query: false,
+                    width: 100,
+                    height: 100,
+                    payload: Vec::new(),
+                    public_data: None,
+                    public_data_hash: None,
+                    chat_data: None,
+                    widget_id: None,
+                }),
+                Some("[widget]"),
+            ),
+            (
+                "unsupported",
+                tl::enums::MessageMedia::Unsupported,
+                Some("[media]"),
+            ),
+            (
+                "geo live",
+                tl::enums::MessageMedia::GeoLive(tl::types::MessageMediaGeoLive {
+                    geo: geo_point(),
+                    heading: None,
+                    period: 900,
+                    proximity_notification_radius: None,
+                }),
+                Some("[geo live]"),
+            ),
+        ];
+        for (name, media, expected) in cases {
+            assert_eq!(expected, unsupported_media_label(&media), "{name}");
+        }
+
+        // Attachments with a dedicated card must never receive a label:
+        // photo, document (video/voice/video note/sticker share it), poll,
+        // contact, dice, location and venue.
+        let supported = vec![
+            (
+                "photo",
+                tl::enums::MessageMedia::Photo(tl::types::MessageMediaPhoto {
+                    spoiler: false,
+                    live_photo: false,
+                    photo: Some(tl::enums::Photo::Empty(tl::types::PhotoEmpty { id: 1 })),
+                    ttl_seconds: None,
+                    video: None,
+                }),
+            ),
+            ("document", document_media()),
+            ("poll", tl::enums::MessageMedia::Poll(Box::new(poll))),
+            ("contact", contact_media()),
+            (
+                "dice",
+                tl::enums::MessageMedia::Dice(tl::types::MessageMediaDice {
+                    value: 4,
+                    emoticon: "🎲".into(),
+                    game_outcome: None,
+                }),
+            ),
+            (
+                "location",
+                tl::enums::MessageMedia::Geo(tl::types::MessageMediaGeo { geo: geo_point() }),
+            ),
+            (
+                "venue",
+                tl::enums::MessageMedia::Venue(tl::types::MessageMediaVenue {
+                    geo: geo_point(),
+                    title: "Cafe".into(),
+                    address: String::new(),
+                    provider: String::new(),
+                    venue_id: String::new(),
+                    venue_type: String::new(),
+                }),
+            ),
+            ("empty", tl::enums::MessageMedia::Empty),
+        ];
+        for (name, media) in supported {
+            assert_eq!(None, unsupported_media_label(&media), "{name}");
+        }
+    }
+
+    /// Text and caption always win; the label only fills a truly empty row.
+    #[test]
+    fn message_text_prefers_text_and_caption_over_the_label() {
+        let game = game_media();
+        assert_eq!("hello", message_text("hello", None, Some(&game)));
+        assert_eq!("caption", message_text("caption", None, Some(&game)));
+        assert_eq!("[game]", message_text("", None, Some(&game)));
+        assert_eq!("", message_text("", None, None));
+        // A readable media fallback beats the bracket label.
+        let contact = Media::Contact(grammers_client::media::Contact {
+            raw: grammers_client::tl::types::MessageMediaContact {
+                phone_number: "+15551234567".into(),
+                first_name: "Alice".into(),
+                last_name: "Smith".into(),
+                vcard: String::new(),
+                user_id: 42,
+            },
+        });
+        let contact_raw = contact_media();
+        assert_eq!(
+            "Alice Smith",
+            message_text("", Some(&contact), Some(&contact_raw))
+        );
+        // Supported media keeps an empty text: its own card fills the bubble.
+        assert_eq!("", message_text("", None, Some(&document_media())));
+    }
+
+    fn raw_message_with_media(
+        text: &str,
+        media: Option<grammers_client::tl::enums::MessageMedia>,
+    ) -> grammers_client::tl::enums::Message {
+        use grammers_client::tl;
+        tl::enums::Message::Message(tl::types::Message {
+            out: false,
+            mentioned: false,
+            media_unread: false,
+            silent: false,
+            post: false,
+            from_scheduled: false,
+            legacy: false,
+            edit_hide: false,
+            pinned: false,
+            noforwards: false,
+            invert_media: false,
+            offline: false,
+            video_processing_pending: false,
+            paid_suggested_post_stars: false,
+            paid_suggested_post_ton: false,
+            id: 7,
+            from_id: None,
+            from_boosts_applied: None,
+            from_rank: None,
+            peer_id: tl::enums::Peer::User(tl::types::PeerUser { user_id: 7 }),
+            saved_peer_id: None,
+            fwd_from: None,
+            via_bot_id: None,
+            via_business_bot_id: None,
+            guestchat_via_from: None,
+            reply_to: None,
+            date: 100,
+            message: text.into(),
+            media,
+            reply_markup: None,
+            entities: None,
+            views: None,
+            forwards: None,
+            replies: None,
+            edit_date: None,
+            post_author: None,
+            grouped_id: None,
+            reactions: None,
+            restriction_reason: None,
+            ttl_period: None,
+            quick_reply_shortcut_id: None,
+            effect: None,
+            factcheck: None,
+            report_delivery_until_date: None,
+            paid_message_stars: None,
+            suggested_post: None,
+            schedule_repeat_period: None,
+            summary_from_language: None,
+            rich_message: None,
+        })
+    }
+
+    /// The raw update path (scheduled messages, channel batches) fills the
+    /// empty row with the label and still keeps a real caption.
+    #[test]
+    fn raw_message_renders_a_label_for_unrenderable_media() {
+        let raw = raw_message_with_media("", Some(game_media()));
+        let remote = raw_remote_message(&raw, 10).expect("raw message maps");
+        assert_eq!("[game]", remote.text);
+        assert!(remote.media.is_none());
+
+        let captioned = raw_message_with_media("my score", Some(game_media()));
+        let remote = raw_remote_message(&captioned, 10).expect("raw message maps");
+        assert_eq!("my score", remote.text);
+
+        let service = grammers_client::tl::enums::Message::Service(
+            grammers_client::tl::types::MessageService {
+                out: false,
+                mentioned: false,
+                media_unread: false,
+                reactions_are_possible: false,
+                silent: false,
+                post: false,
+                legacy: false,
+                id: 8,
+                from_id: None,
+                peer_id: grammers_client::tl::enums::Peer::User(
+                    grammers_client::tl::types::PeerUser { user_id: 7 },
+                ),
+                saved_peer_id: None,
+                reply_to: None,
+                date: 100,
+                action: grammers_client::tl::enums::MessageAction::Empty,
+                reactions: None,
+                ttl_period: None,
+            },
+        );
+        assert!(raw_remote_message(&service, 10).is_none());
+    }
+
+    fn geo_point() -> grammers_client::tl::enums::GeoPoint {
+        use grammers_client::tl;
+        tl::enums::GeoPoint::Point(tl::types::GeoPoint {
+            long: 37.62,
+            lat: 55.75,
+            access_hash: 0,
+            accuracy_radius: None,
+        })
+    }
+
+    /// Phone card: `messageMediaContact` keeps the trimmed name, number and the
+    /// account id; the vCard body is not persisted.
+    #[test]
+    fn contact_media_parses_the_phone_card() {
+        use grammers_client::tl;
+        let media = Media::from_raw(tl::enums::MessageMedia::Contact(
+            tl::types::MessageMediaContact {
+                phone_number: " +15551234567 ".into(),
+                first_name: " Alice ".into(),
+                last_name: " Smith ".into(),
+                vcard: String::new(),
+                user_id: 42,
+            },
+        ))
+        .expect("contact media");
+        let contact = contact_metadata(&media).expect("phone card");
+        assert_eq!("+15551234567", contact.phone);
+        assert_eq!("Alice", contact.first_name);
+        assert_eq!("Smith", contact.last_name);
+        assert_eq!(42, contact.user_id);
+        // A phone card is not downloadable media.
+        assert!(media_metadata(&media).is_none());
+        assert_eq!(media_fallback_text("", Some(&media)), "Alice Smith");
+    }
+
+    /// Dice: the emoticon and the rolled value survive the raw conversion, and
+    /// the dialog preview shows `🎲 4`.
+    #[test]
+    fn dice_media_parses_the_throw() {
+        use grammers_client::tl;
+        let media = Media::from_raw(tl::enums::MessageMedia::Dice(tl::types::MessageMediaDice {
+            value: 4,
+            emoticon: "🎲".into(),
+            game_outcome: None,
+        }))
+        .expect("dice media");
+        let dice = dice_metadata(&media).expect("dice");
+        assert_eq!("🎲", dice.emoticon);
+        assert_eq!(4, dice.value);
+        assert!(media_metadata(&media).is_none());
+        assert_eq!(media_fallback_text("", Some(&media)), "🎲 4");
+    }
+
+    /// Both `messageMediaGeo` (bare pin) and `messageMediaVenue` (named place)
+    /// map to the same static location; only the venue carries title/address.
+    #[test]
+    fn geo_and_venue_media_parse_the_place() {
+        use grammers_client::tl;
+        let pin = Media::from_raw(tl::enums::MessageMedia::Geo(tl::types::MessageMediaGeo {
+            geo: geo_point(),
+        }))
+        .expect("geo media");
+        let pin = geo_metadata(&pin).expect("pin");
+        assert!((pin.lat - 55.75).abs() < f64::EPSILON);
+        assert!((pin.long - 37.62).abs() < f64::EPSILON);
+        assert_eq!(None, pin.title);
+        assert_eq!(None, pin.address);
+
+        let venue_media = Media::from_raw(tl::enums::MessageMedia::Venue(
+            tl::types::MessageMediaVenue {
+                geo: geo_point(),
+                title: " Cafe ".into(),
+                address: " Main street 1 ".into(),
+                provider: "foursquare".into(),
+                venue_id: "1".into(),
+                venue_type: "cafe".into(),
+            },
+        ))
+        .expect("venue media");
+        let venue = geo_metadata(&venue_media).expect("venue");
+        assert_eq!(Some("Cafe"), venue.title.as_deref());
+        assert_eq!(Some("Main street 1"), venue.address.as_deref());
+        assert!((venue.lat - 55.75).abs() < f64::EPSILON);
+        assert_eq!("Cafe", media_fallback_text("", Some(&venue_media)));
+    }
+
+    #[test]
+    fn empty_contact_and_geo_do_not_render_cards() {
+        use grammers_client::tl;
+        let blank = Media::from_raw(tl::enums::MessageMedia::Contact(
+            tl::types::MessageMediaContact {
+                phone_number: " ".into(),
+                first_name: String::new(),
+                last_name: String::new(),
+                vcard: String::new(),
+                user_id: 0,
+            },
+        ))
+        .expect("contact media");
+        assert_eq!(None, contact_metadata(&blank));
+
+        let no_point = Media::from_raw(tl::enums::MessageMedia::Geo(tl::types::MessageMediaGeo {
+            geo: tl::enums::GeoPoint::Empty,
+        }));
+        assert!(no_point.is_none(), "an empty geo point is not a location");
+    }
+
+    /// Raw `updateNewMessage` batches build the row from TL directly; the dice
+    /// must reach the remote row from that path too.
+    #[test]
+    fn raw_message_carries_the_dice_into_the_remote_row() {
+        use grammers_client::tl;
+        let raw = tl::enums::Message::Message(tl::types::Message {
+            out: false,
+            mentioned: false,
+            media_unread: false,
+            silent: false,
+            post: false,
+            from_scheduled: false,
+            legacy: false,
+            edit_hide: false,
+            pinned: false,
+            noforwards: false,
+            invert_media: false,
+            offline: false,
+            video_processing_pending: false,
+            paid_suggested_post_stars: false,
+            paid_suggested_post_ton: false,
+            id: 8,
+            from_id: None,
+            from_boosts_applied: None,
+            from_rank: None,
+            peer_id: tl::enums::Peer::User(tl::types::PeerUser { user_id: 7 }),
+            saved_peer_id: None,
+            fwd_from: None,
+            via_bot_id: None,
+            via_business_bot_id: None,
+            guestchat_via_from: None,
+            reply_to: None,
+            date: 100,
+            message: String::new(),
+            media: Some(tl::enums::MessageMedia::Dice(tl::types::MessageMediaDice {
+                value: 6,
+                emoticon: "🎲".into(),
+                game_outcome: None,
+            })),
+            reply_markup: None,
+            entities: None,
+            views: None,
+            forwards: None,
+            replies: None,
+            edit_date: None,
+            post_author: None,
+            grouped_id: None,
+            reactions: None,
+            restriction_reason: None,
+            ttl_period: None,
+            quick_reply_shortcut_id: None,
+            effect: None,
+            factcheck: None,
+            report_delivery_until_date: None,
+            paid_message_stars: None,
+            suggested_post: None,
+            schedule_repeat_period: None,
+            summary_from_language: None,
+            rich_message: None,
+        });
+        let remote = raw_remote_message(&raw, 10).expect("raw message maps");
+        assert_eq!(Some(6), remote.dice.map(|dice| dice.value));
+        assert_eq!(None, remote.contact);
+        assert_eq!(None, remote.location);
+        assert_eq!("🎲 6", remote.text);
     }
 
     #[test]
@@ -5018,6 +10547,163 @@ mod tests {
         assert!(input_poll_media("q", &options(&["a", " "]), false, false, None).is_err());
         assert!(input_poll_media("q", &options(&["a", "b"]), true, true, None).is_err());
         assert!(input_poll_media("q", &options(&["a", "b"]), false, true, Some(2)).is_err());
+    }
+
+    #[test]
+    fn contact_phone_drops_formatting_and_keeps_the_leading_plus() {
+        assert_eq!(
+            "+79991234567",
+            normalize_contact_phone(" +7 (999) 123-45-67 ").unwrap()
+        );
+        assert_eq!(
+            "5551234567",
+            normalize_contact_phone("555-123-4567").unwrap()
+        );
+        assert_eq!(
+            "9991234567",
+            normalize_contact_phone(" 999 123 45 67 ").unwrap()
+        );
+        assert!(normalize_contact_phone("").is_err());
+        assert!(normalize_contact_phone("   ").is_err());
+        assert!(normalize_contact_phone("+").is_err());
+        assert!(normalize_contact_phone("12").is_err());
+        assert!(normalize_contact_phone("+12").is_err());
+        assert!(normalize_contact_phone("12+3456").is_err());
+        assert!(normalize_contact_phone("+7 999 abc 45 67").is_err());
+        assert!(normalize_contact_phone("+799912345671234567890").is_err());
+    }
+
+    #[test]
+    fn contact_names_are_trimmed_and_need_one_part() {
+        assert_eq!(
+            ("Ivan".to_string(), "Petrov".to_string()),
+            contact_names("  Ivan ", " Petrov  ").unwrap()
+        );
+        assert_eq!(
+            ("Ivan".to_string(), String::new()),
+            contact_names("Ivan", "   ").unwrap()
+        );
+        assert_eq!(
+            (String::new(), "Petrov".to_string()),
+            contact_names("   ", "Petrov").unwrap()
+        );
+        assert!(contact_names("  ", "  ").is_err());
+        let long = "ж".repeat(65);
+        assert!(contact_names(&long, "").is_err());
+        assert!(contact_names("", &long).is_err());
+        assert_eq!(
+            ("ж".repeat(64), String::new()),
+            contact_names(&"ж".repeat(64), "").unwrap()
+        );
+    }
+
+    #[test]
+    fn contact_media_serialises_the_card() {
+        use grammers_client::tl;
+
+        let media = input_contact_media(" +7 (999) 123-45-67 ", " Ivan ", " Petrov ")
+            .expect("valid contact");
+        let tl::enums::InputMedia::Contact(contact) = &media else {
+            panic!("contact media expected");
+        };
+        assert_eq!("+79991234567", contact.phone_number);
+        assert_eq!("Ivan", contact.first_name);
+        assert_eq!("Petrov", contact.last_name);
+        assert!(contact.vcard.is_empty());
+
+        let bytes = tl_bytes(&media);
+        assert_eq!(
+            0xF8AB_7DFBu32.to_le_bytes(),
+            bytes[..4],
+            "inputMediaContact constructor id"
+        );
+        assert!(bytes.windows(4).any(|window| window == "Ivan".as_bytes()));
+        assert!(bytes.windows(6).any(|window| window == "Petrov".as_bytes()));
+    }
+
+    #[test]
+    fn channel_post_rights_follow_membership_and_admin_flags() {
+        use grammers_client::tl;
+
+        let admin = |post_messages: bool| {
+            tl::enums::ChannelParticipant::Admin(tl::types::ChannelParticipantAdmin {
+                can_edit: false,
+                is_self: false,
+                user_id: 1,
+                inviter_id: None,
+                promoted_by: 1,
+                date: 0,
+                admin_rights: tl::enums::ChatAdminRights::Rights(tl::types::ChatAdminRights {
+                    change_info: false,
+                    post_messages,
+                    edit_messages: false,
+                    delete_messages: false,
+                    ban_users: false,
+                    invite_users: false,
+                    pin_messages: false,
+                    add_admins: false,
+                    anonymous: false,
+                    manage_call: false,
+                    other: false,
+                    manage_topics: false,
+                    post_stories: false,
+                    edit_stories: false,
+                    delete_stories: false,
+                    manage_direct_messages: false,
+                    manage_ranks: false,
+                    manage_linked_peers: false,
+                    manage_welcome_messages: false,
+                }),
+                rank: None,
+            })
+        };
+        let self_member = || {
+            tl::enums::ChannelParticipant::ParticipantSelf(tl::types::ChannelParticipantSelf {
+                via_request: false,
+                user_id: 1,
+                inviter_id: 2,
+                date: 0,
+                subscription_until_date: None,
+                rank: None,
+            })
+        };
+        let creator = || {
+            tl::enums::ChannelParticipant::Creator(tl::types::ChannelParticipantCreator {
+                user_id: 1,
+                admin_rights: tl::enums::ChatAdminRights::Rights(tl::types::ChatAdminRights {
+                    change_info: true,
+                    post_messages: false,
+                    edit_messages: true,
+                    delete_messages: true,
+                    ban_users: true,
+                    invite_users: true,
+                    pin_messages: true,
+                    add_admins: true,
+                    anonymous: false,
+                    manage_call: false,
+                    other: false,
+                    manage_topics: false,
+                    post_stories: true,
+                    edit_stories: true,
+                    delete_stories: true,
+                    manage_direct_messages: false,
+                    manage_ranks: false,
+                    manage_linked_peers: false,
+                    manage_welcome_messages: false,
+                }),
+                rank: None,
+            })
+        };
+
+        // Subscribers may not post in broadcast channels, even without a mute.
+        assert!(!channel_can_post(&self_member(), true, false));
+        // Megagroup members may post unless the group mutes them by default.
+        assert!(channel_can_post(&self_member(), false, false));
+        assert!(!channel_can_post(&self_member(), false, true));
+        // Admins post only with the explicit right; the owner always posts.
+        assert!(channel_can_post(&admin(true), true, false));
+        assert!(!channel_can_post(&admin(false), true, false));
+        assert!(channel_can_post(&creator(), true, true));
     }
 
     #[test]
@@ -5069,9 +10755,1922 @@ mod tests {
     }
 
     #[test]
+    fn basic_group_roles_map_to_admin_flag() {
+        use grammers_client::tl;
+        let creator = tl::enums::ChatParticipant::Creator(tl::types::ChatParticipantCreator {
+            user_id: 1,
+            rank: None,
+        });
+        let admin = tl::enums::ChatParticipant::Admin(tl::types::ChatParticipantAdmin {
+            user_id: 2,
+            inviter_id: 1,
+            date: 10,
+            rank: None,
+        });
+        let member = tl::enums::ChatParticipant::Participant(tl::types::ChatParticipant {
+            user_id: 3,
+            inviter_id: 1,
+            date: 10,
+            rank: None,
+        });
+
+        assert!(basic_group_participant_is_admin(&creator));
+        assert!(basic_group_participant_is_admin(&admin));
+        assert!(!basic_group_participant_is_admin(&member));
+    }
+
+    #[test]
     fn qr_payload_is_url_safe_base64_without_padding() {
         assert_eq!(qr_login_url(&[0x01, 0x02, 0x03]), "tg://login?token=AQID");
         // 0xfb 0xff maps to '-' and '_' in the URL-safe alphabet, never '+' '/'.
         assert_eq!(qr_login_url(&[0xfb, 0xff]), "tg://login?token=-_8");
+    }
+
+    #[test]
+    fn qr_session_refresh_uses_the_five_second_margin() {
+        let session = QrSession::new(7, vec![1, 2], 1_000, Vec::new());
+        assert_eq!(session.refresh_at(), 995);
+        assert!(session.is_fresh(994));
+        assert!(session.should_refresh(995));
+        assert_eq!(session.random_id(), 7);
+    }
+
+    fn banned_rights(
+        send_messages: bool,
+        send_media: bool,
+        send_polls: bool,
+    ) -> grammers_client::tl::types::ChatBannedRights {
+        use grammers_client::tl;
+        tl::types::ChatBannedRights {
+            view_messages: false,
+            send_messages,
+            send_media,
+            send_stickers: false,
+            send_gifs: false,
+            send_games: false,
+            send_inline: false,
+            embed_links: false,
+            send_polls,
+            change_info: false,
+            invite_users: false,
+            pin_messages: false,
+            manage_topics: false,
+            send_photos: false,
+            send_videos: false,
+            send_roundvideos: false,
+            send_audios: false,
+            send_voices: false,
+            send_docs: false,
+            send_plain: false,
+            edit_rank: false,
+            send_reactions: false,
+            manage_linked_peers: false,
+            until_date: 0,
+        }
+    }
+
+    fn raw_message_from(
+        from_id: Option<grammers_client::tl::enums::Peer>,
+        peer_id: grammers_client::tl::enums::Peer,
+    ) -> grammers_client::tl::types::Message {
+        use grammers_client::tl;
+        tl::types::Message {
+            out: false,
+            mentioned: false,
+            media_unread: false,
+            silent: false,
+            post: false,
+            from_scheduled: false,
+            legacy: false,
+            edit_hide: false,
+            pinned: false,
+            noforwards: false,
+            invert_media: false,
+            offline: false,
+            video_processing_pending: false,
+            paid_suggested_post_stars: false,
+            paid_suggested_post_ton: false,
+            id: 1,
+            from_id,
+            from_boosts_applied: None,
+            from_rank: None,
+            peer_id,
+            saved_peer_id: None,
+            fwd_from: None,
+            via_bot_id: None,
+            via_business_bot_id: None,
+            guestchat_via_from: None,
+            reply_to: None,
+            date: 100,
+            message: String::new(),
+            media: None,
+            reply_markup: None,
+            entities: None,
+            views: None,
+            forwards: None,
+            replies: None,
+            edit_date: None,
+            post_author: None,
+            grouped_id: None,
+            reactions: None,
+            restriction_reason: None,
+            ttl_period: None,
+            quick_reply_shortcut_id: None,
+            effect: None,
+            factcheck: None,
+            report_delivery_until_date: None,
+            paid_message_stars: None,
+            suggested_post: None,
+            schedule_repeat_period: None,
+            summary_from_language: None,
+            rich_message: None,
+        }
+    }
+
+    /// Telegram publishes an anonymous admin post as `from_id = the group's
+    /// channel peer`; a normal member keeps their user peer. Both cases come
+    /// from raw TL fixtures, the same shape the update/history paths consume.
+    #[test]
+    fn anonymous_admin_is_derived_from_the_chat_peer() {
+        use grammers_client::tl;
+        let chat_id = -(1_000_000_000_000 + 1234);
+        let channel_peer = || tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 1234 });
+        let user_peer = || tl::enums::Peer::User(tl::types::PeerUser { user_id: 77 });
+
+        let group_post = raw_message_from(Some(channel_peer()), channel_peer());
+        assert!(raw_message_is_anonymous_admin(&group_post, chat_id));
+
+        // A broadcast channel post also carries the channel as its author, but
+        // the `post` flag means it is not an anonymous group administrator.
+        let mut channel_post = raw_message_from(Some(channel_peer()), channel_peer());
+        channel_post.post = true;
+        assert!(!raw_message_is_anonymous_admin(&channel_post, chat_id));
+
+        let person = raw_message_from(Some(user_peer()), channel_peer());
+        assert!(!raw_message_is_anonymous_admin(&person, chat_id));
+        // A post from another group's channel is not this chat's author.
+        let other_channel = || tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 999 });
+        let other_group_post = raw_message_from(Some(other_channel()), channel_peer());
+        assert!(!raw_message_is_anonymous_admin(&other_group_post, chat_id));
+    }
+
+    #[test]
+    fn member_permissions_follow_default_banned_rights() {
+        use grammers_client::tl;
+        let open = tl::enums::ChatBannedRights::Rights(banned_rights(false, false, false));
+        assert_eq!(member_permissions(Some(&open)), (true, true, true));
+
+        let muted = tl::enums::ChatBannedRights::Rights(banned_rights(true, true, true));
+        assert_eq!(member_permissions(Some(&muted)), (false, false, false));
+
+        // Media and polls are separate bans; text stays allowed.
+        let no_media = tl::enums::ChatBannedRights::Rights(banned_rights(false, true, true));
+        assert_eq!(member_permissions(Some(&no_media)), (true, false, false));
+
+        // No default block means every ordinary action is allowed.
+        assert_eq!(member_permissions(None), (true, true, true));
+    }
+
+    fn test_member() -> grammers_client::tl::enums::ChannelParticipant {
+        use grammers_client::tl;
+        tl::enums::ChannelParticipant::Participant(tl::types::ChannelParticipant {
+            user_id: 1,
+            date: 0,
+            subscription_until_date: None,
+            rank: None,
+        })
+    }
+
+    fn test_admin(post_messages: bool) -> grammers_client::tl::enums::ChannelParticipant {
+        use grammers_client::tl;
+        tl::enums::ChannelParticipant::Admin(tl::types::ChannelParticipantAdmin {
+            can_edit: false,
+            is_self: false,
+            user_id: 1,
+            inviter_id: None,
+            promoted_by: 1,
+            date: 0,
+            admin_rights: tl::enums::ChatAdminRights::Rights(tl::types::ChatAdminRights {
+                change_info: true,
+                post_messages,
+                edit_messages: true,
+                delete_messages: true,
+                ban_users: true,
+                invite_users: true,
+                pin_messages: true,
+                add_admins: false,
+                anonymous: false,
+                manage_call: false,
+                other: false,
+                manage_topics: true,
+                post_stories: false,
+                edit_stories: false,
+                delete_stories: false,
+                manage_direct_messages: false,
+                manage_ranks: false,
+                manage_linked_peers: false,
+                manage_welcome_messages: false,
+            }),
+            rank: None,
+        })
+    }
+
+    fn test_creator() -> grammers_client::tl::enums::ChannelParticipant {
+        use grammers_client::tl;
+        tl::enums::ChannelParticipant::Creator(tl::types::ChannelParticipantCreator {
+            user_id: 1,
+            admin_rights: tl::enums::ChatAdminRights::Rights(tl::types::ChatAdminRights {
+                change_info: true,
+                post_messages: false,
+                edit_messages: true,
+                delete_messages: true,
+                ban_users: true,
+                invite_users: true,
+                pin_messages: true,
+                add_admins: true,
+                anonymous: false,
+                manage_call: false,
+                other: false,
+                manage_topics: true,
+                post_stories: false,
+                edit_stories: false,
+                delete_stories: false,
+                manage_direct_messages: false,
+                manage_ranks: false,
+                manage_linked_peers: false,
+                manage_welcome_messages: false,
+            }),
+            rank: None,
+        })
+    }
+
+    #[test]
+    fn group_permissions_combine_defaults_and_role() {
+        use grammers_client::tl;
+        let open = tl::enums::ChatBannedRights::Rights(banned_rights(false, false, false));
+        let muted = tl::enums::ChatBannedRights::Rights(banned_rights(true, true, true));
+
+        // Ordinary megagroup member: the default block decides.
+        assert_eq!(
+            group_permissions_for_participant(&test_member(), false, Some(&open)),
+            RemoteGroupPermissions {
+                can_post: true,
+                can_send_media: true,
+                can_create_polls: true,
+                is_admin: false,
+            }
+        );
+        assert_eq!(
+            group_permissions_for_participant(&test_member(), false, Some(&muted)),
+            RemoteGroupPermissions {
+                can_post: false,
+                can_send_media: false,
+                can_create_polls: false,
+                is_admin: false,
+            }
+        );
+        // A subscriber of a broadcast channel never posts, mute or not.
+        let subscriber = group_permissions_for_participant(&test_member(), true, Some(&open));
+        assert!(!subscriber.can_post && !subscriber.can_send_media && !subscriber.can_create_polls);
+        assert!(!subscriber.is_admin);
+
+        // The flags describe ordinary members even when the account is an
+        // admin: roles are reported separately, never mixed into the defaults.
+        let megagroup_admin =
+            group_permissions_for_participant(&test_admin(false), false, Some(&muted));
+        assert!(!megagroup_admin.can_post);
+        assert!(megagroup_admin.is_admin);
+        let broadcast_admin = group_permissions_for_participant(&test_admin(true), true, None);
+        assert!(!broadcast_admin.can_post);
+        assert!(broadcast_admin.is_admin);
+
+        // The owner is flagged as admin and sees the member defaults untouched.
+        let owner = group_permissions_for_participant(&test_creator(), false, Some(&open));
+        assert!(owner.can_post && owner.can_send_media && owner.can_create_polls);
+        assert!(owner.is_admin);
+        let muted_owner = group_permissions_for_participant(&test_creator(), false, Some(&muted));
+        assert!(!muted_owner.can_post);
+        assert!(muted_owner.is_admin);
+    }
+
+    /// Raw user fixture for the importer and admin-log report tests.
+    fn report_user(
+        id: i64,
+        first: &str,
+        last: &str,
+        username: Option<&str>,
+    ) -> grammers_client::tl::enums::User {
+        use grammers_client::tl;
+        tl::enums::User::User(tl::types::User {
+            is_self: false,
+            contact: false,
+            mutual_contact: false,
+            deleted: false,
+            bot: false,
+            bot_chat_history: false,
+            bot_nochats: false,
+            verified: false,
+            restricted: false,
+            min: false,
+            bot_inline_geo: false,
+            support: false,
+            scam: false,
+            apply_min_photo: false,
+            fake: false,
+            bot_attach_menu: false,
+            premium: false,
+            attach_menu_enabled: false,
+            bot_can_edit: false,
+            close_friend: false,
+            stories_hidden: false,
+            stories_unavailable: false,
+            contact_require_premium: false,
+            bot_business: false,
+            bot_has_main_app: false,
+            bot_forum_view: false,
+            bot_forum_can_manage_topics: false,
+            bot_can_manage_bots: false,
+            bot_guestchat: false,
+            bot_guard: false,
+            bot_forum_sidebar: false,
+            id,
+            access_hash: Some(1_000 + id),
+            first_name: Some(first.to_string()),
+            last_name: Some(last.to_string()),
+            username: username.map(str::to_string),
+            phone: None,
+            photo: None,
+            status: None,
+            bot_info_version: None,
+            restriction_reason: None,
+            bot_inline_placeholder: None,
+            lang_code: None,
+            emoji_status: None,
+            usernames: None,
+            stories_max_id: None,
+            color: None,
+            profile_color: None,
+            bot_active_users: None,
+            bot_verification_icon: None,
+            send_paid_messages_stars: None,
+            linked_community_id: None,
+        })
+    }
+
+    fn importer(
+        user_id: i64,
+        date: i32,
+        about: Option<&str>,
+    ) -> grammers_client::tl::enums::ChatInviteImporter {
+        use grammers_client::tl;
+        tl::enums::ChatInviteImporter::Importer(tl::types::ChatInviteImporter {
+            requested: true,
+            via_chatlist: false,
+            user_id,
+            date,
+            about: about.map(str::to_string),
+            approved_by: None,
+        })
+    }
+
+    /// Exported invite fixture for the link-list tests.
+    fn exported_invite(
+        link: &str,
+        title: Option<&str>,
+        revoked: bool,
+        admin_id: i64,
+        usage: Option<i32>,
+        usage_limit: Option<i32>,
+        expire_date: Option<i32>,
+    ) -> grammers_client::tl::enums::ExportedChatInvite {
+        use grammers_client::tl;
+        tl::enums::ExportedChatInvite::ChatInviteExported(tl::types::ChatInviteExported {
+            revoked,
+            permanent: false,
+            request_needed: false,
+            link: link.to_string(),
+            admin_id,
+            date: 1_700_000_000,
+            start_date: None,
+            expire_date,
+            usage_limit,
+            usage,
+            requested: None,
+            subscription_expired: None,
+            title: title.map(str::to_string),
+            subscription_pricing: None,
+        })
+    }
+
+    fn log_event(
+        id: i64,
+        date: i32,
+        user_id: i64,
+        action: grammers_client::tl::enums::ChannelAdminLogEventAction,
+    ) -> grammers_client::tl::enums::ChannelAdminLogEvent {
+        use grammers_client::tl;
+        tl::enums::ChannelAdminLogEvent::Event(tl::types::ChannelAdminLogEvent {
+            id,
+            date,
+            user_id,
+            action,
+        })
+    }
+
+    #[test]
+    fn join_request_report_keeps_names_usernames_and_optional_bio() {
+        let users = participant_users(vec![
+            report_user(7, "Ann", "Lee", Some("ann")),
+            report_user(8, "", "", None),
+        ]);
+        let importers = vec![
+            importer(7, 1_700_000_000, Some("  Please add me  ")),
+            importer(8, 1_700_000_100, None),
+            // A blank bio is the same as no bio at all.
+            importer(9, 1_700_000_200, Some("   ")),
+        ];
+
+        let rows = join_requests_from_report(&importers, &users);
+
+        assert_eq!(3, rows.len());
+        assert_eq!(
+            RemoteJoinRequest {
+                user_id: 7,
+                name: "Ann Lee".to_string(),
+                username: Some("ann".to_string()),
+                date: 1_700_000_000,
+                bio: Some("Please add me".to_string()),
+            },
+            rows[0]
+        );
+        // A user with no name still gets a stable fallback; no bio stays empty.
+        assert_eq!("User 8", rows[1].name);
+        assert_eq!(None, rows[1].username);
+        assert_eq!(None, rows[1].bio);
+        // A user missing from the report users list keeps the request visible.
+        assert_eq!(9, rows[2].user_id);
+        assert_eq!("User 9", rows[2].name);
+        assert_eq!(None, rows[2].bio);
+        assert_eq!(1_700_000_200, rows[2].date);
+    }
+
+    #[test]
+    fn exported_invite_report_maps_titles_limits_and_creator() {
+        let users = participant_users(vec![report_user(5, "Bob", "Stone", Some("bob"))]);
+        let invites = vec![
+            exported_invite(
+                "https://t.me/+active",
+                Some("  Launch  "),
+                false,
+                5,
+                Some(3),
+                Some(10),
+                Some(1_800_000_000),
+            ),
+            exported_invite("https://t.me/+revoked", None, true, 5, None, Some(0), None),
+            // A creator that the report did not resolve keeps the row.
+            exported_invite(
+                "https://t.me/+orphan",
+                Some("   "),
+                false,
+                99,
+                None,
+                None,
+                None,
+            ),
+        ];
+
+        let rows = invite_links_from_report(&invites, &users);
+
+        assert_eq!(3, rows.len());
+        assert_eq!("https://t.me/+active", rows[0].link);
+        assert_eq!(Some("Launch".to_string()), rows[0].title);
+        assert!(!rows[0].revoked);
+        assert_eq!(3, rows[0].usage);
+        assert_eq!(Some(10), rows[0].limit);
+        assert_eq!(Some(1_800_000_000), rows[0].expire_date);
+        assert_eq!(Some("Bob Stone".to_string()), rows[0].created_by);
+
+        // Revoked links are kept for administrators; zero means unlimited.
+        assert!(rows[1].revoked);
+        assert_eq!(None, rows[1].title);
+        assert_eq!(0, rows[1].usage);
+        assert_eq!(None, rows[1].limit);
+        assert_eq!(None, rows[1].expire_date);
+
+        // A blank title is no title, and a missing creator is `None`.
+        assert_eq!(None, rows[2].title);
+        assert_eq!(None, rows[2].created_by);
+    }
+
+    #[test]
+    fn export_chat_invite_serializes_title_expiry_and_limit() {
+        use grammers_client::tl;
+        use grammers_client::tl::{Deserializable, Identifiable, Serializable};
+
+        let request = export_invite_request(
+            tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 42 }),
+            Some("Launch".to_string()),
+            Some(1_800_000_000),
+            Some(25),
+        );
+        let mut bytes = Vec::new();
+        request.serialize(&mut |chunk| bytes.extend_from_slice(chunk));
+        let word = |offset: usize| {
+            u32::from_le_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ])
+        };
+        assert_eq!(
+            word(0),
+            tl::functions::messages::ExportChatInvite::CONSTRUCTOR_ID
+        );
+        // title (16) + usage limit (2) + expiry (1) are all present.
+        assert_eq!(word(4), 19);
+        assert_eq!(word(8), tl::types::InputPeerChat::CONSTRUCTOR_ID);
+        assert_eq!(&bytes[12..20], 42i64.to_le_bytes().as_slice());
+        assert_eq!(&bytes[20..24], 1_800_000_000i32.to_le_bytes().as_slice());
+        assert_eq!(&bytes[24..28], 25i32.to_le_bytes().as_slice());
+
+        // Round-trip through the generated parser: the same fields come back.
+        let mut cursor = tl::deserialize::Cursor::from_slice(&bytes[4..]);
+        let parsed =
+            <tl::functions::messages::ExportChatInvite as Deserializable>::deserialize(&mut cursor)
+                .unwrap();
+        assert_eq!(Some(1_800_000_000), parsed.expire_date);
+        assert_eq!(Some(25), parsed.usage_limit);
+        assert_eq!(Some("Launch".to_string()), parsed.title);
+        assert!(!parsed.legacy_revoke_permanent);
+        assert!(!parsed.request_needed);
+    }
+
+    #[test]
+    fn admin_log_report_maps_actor_action_and_date() {
+        use grammers_client::tl;
+        let users = participant_users(vec![report_user(5, "Bob", "Stone", Some("bob"))]);
+        let events = vec![
+            log_event(
+                900,
+                1_700_000_000,
+                5,
+                tl::enums::ChannelAdminLogEventAction::ParticipantJoin,
+            ),
+            log_event(
+                901,
+                1_700_000_100,
+                5,
+                tl::enums::ChannelAdminLogEventAction::ChangeTitle(
+                    tl::types::ChannelAdminLogEventActionChangeTitle {
+                        prev_value: "Old".to_string(),
+                        new_value: "New".to_string(),
+                    },
+                ),
+            ),
+            // Events without an actor (user_id 0) keep an empty name.
+            log_event(
+                902,
+                1_700_000_200,
+                0,
+                tl::enums::ChannelAdminLogEventAction::ParticipantLeave,
+            ),
+        ];
+
+        let rows = admin_log_entries_from_report(&events, &users);
+
+        assert_eq!(
+            RemoteAdminLogEntry {
+                id: 900,
+                user_name: "Bob Stone".to_string(),
+                action: "participant_join".to_string(),
+                date: 1_700_000_000,
+            },
+            rows[0]
+        );
+        assert_eq!("change_title", rows[1].action);
+        assert_eq!("Bob Stone", rows[1].user_name);
+        assert_eq!(1_700_000_100, rows[1].date);
+        assert_eq!("participant_leave", rows[2].action);
+        assert_eq!("", rows[2].user_name);
+    }
+
+    #[test]
+    fn admin_log_action_type_is_stable_snake_case() {
+        use grammers_client::tl;
+        use tl::enums::ChannelAdminLogEventAction as Action;
+
+        assert_eq!(
+            "participant_join",
+            admin_log_action_type(&Action::ParticipantJoin)
+        );
+        assert_eq!(
+            "participant_join_by_request",
+            admin_log_action_type(&Action::ParticipantJoinByRequest(
+                tl::types::ChannelAdminLogEventActionParticipantJoinByRequest {
+                    invite: tl::enums::ExportedChatInvite::ChatInvitePublicJoinRequests,
+                    approved_by: 5,
+                },
+            ))
+        );
+        assert_eq!(
+            "toggle_slow_mode",
+            admin_log_action_type(&Action::ToggleSlowMode(
+                tl::types::ChannelAdminLogEventActionToggleSlowMode {
+                    prev_value: 0,
+                    new_value: 30,
+                },
+            ))
+        );
+        assert_eq!(
+            "delete_message",
+            admin_log_action_type(&Action::DeleteMessage(
+                tl::types::ChannelAdminLogEventActionDeleteMessage {
+                    message: tl::enums::Message::Empty(tl::types::MessageEmpty {
+                        id: 1,
+                        peer_id: None,
+                    }),
+                },
+            ))
+        );
+    }
+
+    /// Captured-looking `dialogFilter` fixture: a work folder with a custom
+    /// photo, one included channel, one excluded user and a group switch.
+    fn folder_filter_fixture() -> grammers_client::tl::types::DialogFilter {
+        use grammers_client::tl;
+        tl::types::DialogFilter {
+            contacts: false,
+            non_contacts: false,
+            groups: true,
+            broadcasts: true,
+            bots: false,
+            exclude_muted: true,
+            exclude_read: false,
+            exclude_archived: true,
+            title_noanimate: false,
+            id: 2,
+            title: tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+                text: "Работа".into(),
+                entities: Vec::new(),
+            }),
+            emoticon: Some("💼".into()),
+            color: Some(0x1f_7a_5a),
+            pinned_peers: vec![
+                tl::enums::InputPeer::User(tl::types::InputPeerUser {
+                    user_id: 11,
+                    access_hash: 0,
+                }),
+                tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+                    channel_id: 222,
+                    access_hash: 0,
+                }),
+            ],
+            include_peers: vec![tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+                channel_id: 222,
+                access_hash: 0,
+            })],
+            exclude_peers: vec![tl::enums::InputPeer::Chat(tl::types::InputPeerChat {
+                chat_id: 333,
+            })],
+        }
+    }
+
+    #[test]
+    fn a_wire_filter_fixture_parses_into_a_folder() {
+        use grammers_client::tl::{Deserializable, Serializable};
+        let fixture = tl::enums::DialogFilter::Filter(folder_filter_fixture());
+        let mut bytes = Vec::new();
+        fixture.serialize(&mut |chunk| bytes.extend_from_slice(chunk));
+        let mut cursor = tl::deserialize::Cursor::from_slice(&bytes);
+        let parsed = <tl::enums::DialogFilter as Deserializable>::deserialize(&mut cursor).unwrap();
+        let tl::enums::DialogFilter::Filter(parsed) = parsed else {
+            panic!("fixture is a plain dialog filter");
+        };
+        let folder = remote_folder_from_filter(3, &parsed);
+        assert_eq!(folder.id, 2);
+        assert_eq!(folder.title, "Работа");
+        assert_eq!(folder.emoticon.as_deref(), Some("💼"));
+        assert_eq!(folder.sort_order, 3);
+        assert_eq!(folder.include_peers, vec![-1_000_000_000_222]);
+        assert_eq!(folder.exclude_peers, vec![-333]);
+        assert!(folder.groups && folder.broadcasts);
+        assert!(folder.exclude_muted && folder.exclude_archived);
+        assert!(!folder.contacts && !folder.bots && !folder.exclude_read);
+        assert_eq!(
+            folder.pinned_peers,
+            vec![11, -1_000_000_000_222],
+            "pinned order and both peer kinds survive the round trip"
+        );
+    }
+
+    /// Captured-looking `stickerSet` fixture: an installed set with a cover
+    /// thumbnail and an unsigned id whose top bit is set.
+    fn sticker_set_fixture() -> grammers_client::tl::types::StickerSet {
+        use grammers_client::tl;
+        tl::types::StickerSet {
+            archived: false,
+            official: false,
+            masks: false,
+            emojis: false,
+            text_color: false,
+            channel_emoji_status: false,
+            creator: false,
+            installed_date: Some(1_700_000_000),
+            id: 0xFFFF_FFFF_FFFF_FF01u64 as i64,
+            access_hash: 424_242,
+            title: "Пушистые коты".into(),
+            short_name: "fluffy_cats".into(),
+            thumbs: Some(vec![tl::enums::PhotoSize::Size(tl::types::PhotoSize {
+                r#type: "m".into(),
+                w: 160,
+                h: 160,
+                size: 2048,
+            })]),
+            thumb_dc_id: Some(2),
+            thumb_version: Some(7),
+            thumb_document_id: Some(555),
+            count: 42,
+            hash: 99,
+        }
+    }
+
+    #[test]
+    fn a_wire_sticker_set_fixture_parses_into_the_installed_list_model() {
+        use grammers_client::tl::{Deserializable, Serializable};
+        let fixture = tl::enums::StickerSet::Set(sticker_set_fixture());
+        let mut bytes = Vec::new();
+        fixture.serialize(&mut |chunk| bytes.extend_from_slice(chunk));
+        let mut cursor = tl::deserialize::Cursor::from_slice(&bytes);
+        let parsed = <tl::enums::StickerSet as Deserializable>::deserialize(&mut cursor).unwrap();
+        let tl::enums::StickerSet::Set(parsed) = parsed;
+        let set = remote_sticker_set(&parsed, 0);
+        assert_eq!(set.id, 0xFFFF_FFFF_FFFF_FF01);
+        assert_eq!(set.access_hash, 424_242);
+        assert_eq!(set.title, "Пушистые коты");
+        assert_eq!(set.short_name, "fluffy_cats");
+        assert_eq!(set.count, 42);
+        assert_eq!(set.sort_order, 0);
+        assert!(set.has_thumb);
+        assert!(!set.archived);
+    }
+
+    #[test]
+    fn sticker_set_thumb_is_optional_and_count_is_never_negative() {
+        let mut fixture = sticker_set_fixture();
+        fixture.archived = true;
+        fixture.thumbs = None;
+        fixture.thumb_document_id = None;
+        fixture.count = -3;
+        let set = remote_sticker_set(&fixture, 4);
+        assert_eq!(set.count, 0);
+        assert_eq!(set.sort_order, 4);
+        assert!(set.archived);
+        assert!(!set.has_thumb);
+    }
+
+    #[test]
+    fn uninstall_input_rejects_a_zero_id() {
+        assert!(matches!(
+            sticker_set_input(0, 0),
+            Err(MtError::InvalidArgument(_))
+        ));
+        let input = sticker_set_input(0xFFFF_FFFF_FFFF_FF01, 0).expect("valid input");
+        let grammers_client::tl::enums::InputStickerSet::Id(id) = input else {
+            panic!("id input expected");
+        };
+        assert_eq!(id.id, 0xFFFF_FFFF_FFFF_FF01u64 as i64);
+        assert_eq!(id.access_hash, 0);
+    }
+
+    #[test]
+    fn sticker_set_name_accepts_bare_names_and_links() {
+        for (raw, expected) in [
+            ("fluffy_cats", "fluffy_cats"),
+            ("  Fluffy_Cats  ", "fluffy_cats"),
+            ("t.me/addstickers/Fluffy_Cats", "fluffy_cats"),
+            ("https://t.me/addstickers/fluffy_cats", "fluffy_cats"),
+            ("HTTPS://T.ME/AddStickers/Fluffy_Cats", "fluffy_cats"),
+            ("tg://addstickers?set=Fluffy_Cats", "fluffy_cats"),
+            ("123_abc", "123_abc"),
+        ] {
+            assert_eq!(
+                normalize_sticker_set_name(raw).expect("valid sticker set name"),
+                expected,
+                "input {raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sticker_set_name_rejects_invalid_input() {
+        for raw in [
+            "",
+            "   ",
+            "@fluffy_cats",
+            "fluffy cats",
+            "fluffy-cats",
+            "fluffy.cats",
+            "имя",
+            "https://t.me/addstickers/",
+            "https://t.me/addstickers/fluffy_cats/extra",
+            "t.me/addstickers/fluffy_cats?x=1",
+            "tg://addstickers?set=",
+        ] {
+            assert!(
+                matches!(
+                    normalize_sticker_set_name(raw),
+                    Err(MtError::Config(message)) if message == "invalid sticker set name"
+                ),
+                "input {raw:?} must be rejected"
+            );
+        }
+        let longest = "a".repeat(64);
+        assert_eq!(
+            normalize_sticker_set_name(&longest).expect("64 characters are allowed"),
+            longest
+        );
+        let too_long = "a".repeat(65);
+        assert!(matches!(
+            normalize_sticker_set_name(&too_long),
+            Err(MtError::Config(message)) if message == "invalid sticker set name"
+        ));
+    }
+
+    #[test]
+    fn sticker_short_name_input_serialises_the_tl_constructor() {
+        let input = sticker_set_input_by_name(" Fluffy_Cats ").expect("valid input");
+        let grammers_client::tl::enums::InputStickerSet::ShortName(name) = &input else {
+            panic!("short name input expected");
+        };
+        assert_eq!(name.short_name, "fluffy_cats");
+        let bytes = tl_bytes(&input);
+        assert_eq!(
+            0x861C_C8A0u32.to_le_bytes(),
+            bytes[..4],
+            "inputStickerSetShortName constructor id"
+        );
+        assert!(
+            bytes
+                .windows("fluffy_cats".len())
+                .any(|window| window == b"fluffy_cats"),
+            "the short name must be present in the TL payload"
+        );
+    }
+
+    #[test]
+    fn reorder_order_requires_non_empty_unique_non_zero_ids() {
+        assert!(matches!(
+            sticker_set_order(&[]),
+            Err(MtError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            sticker_set_order(&[7, 0]),
+            Err(MtError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            sticker_set_order(&[7, 9, 7]),
+            Err(MtError::InvalidArgument(_))
+        ));
+        assert_eq!(
+            sticker_set_order(&[9, 7, 0xFFFF_FFFF_FFFF_FF01]).expect("valid order"),
+            vec![9, 7, 0xFFFF_FFFF_FFFF_FF01u64 as i64]
+        );
+    }
+
+    fn sticker_document(
+        id: i64,
+        emoji: &str,
+        mime_type: &str,
+        width: i32,
+        height: i32,
+    ) -> grammers_client::tl::enums::Document {
+        use grammers_client::tl;
+        tl::enums::Document::Document(tl::types::Document {
+            id,
+            access_hash: id * 10,
+            file_reference: vec![1, 2, 3],
+            date: 1_700_000_000,
+            mime_type: mime_type.into(),
+            size: 4096,
+            thumbs: None,
+            video_thumbs: None,
+            dc_id: 2,
+            attributes: vec![
+                tl::enums::DocumentAttribute::ImageSize(tl::types::DocumentAttributeImageSize {
+                    w: width,
+                    h: height,
+                }),
+                tl::enums::DocumentAttribute::Sticker(tl::types::DocumentAttributeSticker {
+                    mask: false,
+                    alt: emoji.into(),
+                    stickerset: tl::enums::InputStickerSet::Empty,
+                    mask_coords: None,
+                }),
+            ],
+        })
+    }
+
+    fn preview_fixture(
+        meta: grammers_client::tl::types::StickerSet,
+        documents: Vec<grammers_client::tl::enums::Document>,
+    ) -> grammers_client::tl::types::messages::StickerSet {
+        use grammers_client::tl;
+        tl::types::messages::StickerSet {
+            set: tl::enums::StickerSet::Set(meta),
+            packs: Vec::new(),
+            keywords: Vec::new(),
+            documents,
+        }
+    }
+
+    #[test]
+    fn sticker_preview_keeps_metadata_and_uses_the_server_count() {
+        let mut meta = sticker_set_fixture();
+        meta.count = 130;
+        let full = preview_fixture(
+            meta,
+            vec![sticker_document(
+                11,
+                "🐱",
+                "application/x-tgsticker",
+                512,
+                512,
+            )],
+        );
+        let preview = remote_sticker_preview(&full);
+        assert_eq!(preview.id, 0xFFFF_FFFF_FFFF_FF01);
+        assert_eq!(preview.access_hash, 424_242);
+        assert_eq!(preview.title, "Пушистые коты");
+        assert_eq!(preview.short_name, "fluffy_cats");
+        assert_eq!(preview.set_type, "regular");
+        assert_eq!(preview.count, 130);
+        assert!(!preview.archived);
+        assert_eq!(preview.stickers.len(), 1);
+        let item = &preview.stickers[0];
+        assert_eq!(item.id, 11);
+        assert_eq!(item.access_hash, 110);
+        assert_eq!(item.emoji, "🐱");
+        assert_eq!(item.mime_type, "application/x-tgsticker");
+        assert_eq!((item.width, item.height), (512, 512));
+    }
+
+    #[test]
+    fn sticker_preview_caps_the_grid_at_the_limit() {
+        let mut meta = sticker_set_fixture();
+        meta.count = 500;
+        let documents = (0..(STICKER_PREVIEW_LIMIT as i64 + 30))
+            .map(|index| sticker_document(index + 1, "🙂", "image/webp", 100, 100))
+            .collect();
+        let preview = remote_sticker_preview(&preview_fixture(meta, documents));
+        assert_eq!(preview.stickers.len(), STICKER_PREVIEW_LIMIT);
+        assert_eq!(preview.count, 500, "the server count is not truncated");
+        assert_eq!(preview.stickers.last().map(|item| item.id), Some(120));
+    }
+
+    #[test]
+    fn sticker_preview_classifies_mask_and_emoji_sets() {
+        let mut mask_meta = sticker_set_fixture();
+        mask_meta.masks = true;
+        mask_meta.emojis = true;
+        assert_eq!(
+            remote_sticker_preview(&preview_fixture(mask_meta, Vec::new())).set_type,
+            "mask"
+        );
+        let mut emoji_meta = sticker_set_fixture();
+        emoji_meta.emojis = true;
+        assert_eq!(
+            remote_sticker_preview(&preview_fixture(emoji_meta, Vec::new())).set_type,
+            "emoji"
+        );
+    }
+
+    #[test]
+    fn sticker_preview_trims_emoji_and_clamps_negative_dimensions() {
+        let document = sticker_document(7, "  🎉  ", "image/webp", -5, -9);
+        let preview =
+            remote_sticker_preview(&preview_fixture(sticker_set_fixture(), vec![document]));
+        let item = &preview.stickers[0];
+        assert_eq!(item.emoji, "🎉", "alt is trimmed for the label");
+        assert_eq!(
+            (item.width, item.height),
+            (0, 0),
+            "negative sizes collapse to zero"
+        );
+        let no_alt = sticker_document(8, "   ", "image/webp", 0, 0);
+        let preview = remote_sticker_preview(&preview_fixture(sticker_set_fixture(), vec![no_alt]));
+        assert_eq!(preview.stickers[0].emoji, "");
+    }
+
+    #[test]
+    fn sticker_preview_reads_video_sticker_dimensions_and_skips_empty_documents() {
+        use grammers_client::tl;
+        let video = tl::enums::Document::Document(tl::types::Document {
+            id: 21,
+            access_hash: 210,
+            file_reference: Vec::new(),
+            date: 1,
+            mime_type: "video/webm".into(),
+            size: 1024,
+            thumbs: None,
+            video_thumbs: None,
+            dc_id: 2,
+            attributes: vec![tl::enums::DocumentAttribute::Video(
+                tl::types::DocumentAttributeVideo {
+                    round_message: false,
+                    supports_streaming: false,
+                    nosound: false,
+                    duration: 3.0,
+                    w: 320,
+                    h: 240,
+                    preload_prefix_size: None,
+                    video_start_ts: None,
+                    video_codec: None,
+                },
+            )],
+        });
+        let empty = tl::enums::Document::Empty(tl::types::DocumentEmpty { id: 99 });
+        let preview =
+            remote_sticker_preview(&preview_fixture(sticker_set_fixture(), vec![empty, video]));
+        assert_eq!(preview.stickers.len(), 1, "empty placeholders are skipped");
+        assert_eq!(preview.stickers[0].id, 21);
+        assert_eq!(
+            (preview.stickers[0].width, preview.stickers[0].height),
+            (320, 240)
+        );
+    }
+
+    #[test]
+    fn the_update_request_carries_the_edited_folder() {
+        use grammers_client::tl;
+        use grammers_client::tl::{Identifiable, Serializable};
+        let filter = tl::enums::DialogFilter::Filter(tl::types::DialogFilter {
+            contacts: false,
+            non_contacts: true,
+            groups: false,
+            broadcasts: false,
+            bots: false,
+            exclude_muted: false,
+            exclude_read: false,
+            exclude_archived: false,
+            title_noanimate: false,
+            id: 7,
+            title: tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+                text: "Friends".into(),
+                entities: Vec::new(),
+            }),
+            emoticon: None,
+            color: None,
+            pinned_peers: Vec::new(),
+            include_peers: vec![tl::enums::InputPeer::User(tl::types::InputPeerUser {
+                user_id: 42,
+                access_hash: 7,
+            })],
+            exclude_peers: Vec::new(),
+        });
+        let request = tl::functions::messages::UpdateDialogFilter {
+            id: 7,
+            filter: Some(filter),
+        };
+        let mut bytes = Vec::new();
+        request.serialize(&mut |chunk| bytes.extend_from_slice(chunk));
+        let word = |offset: usize| {
+            u32::from_le_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ])
+        };
+        assert_eq!(
+            word(0),
+            tl::functions::messages::UpdateDialogFilter::CONSTRUCTOR_ID
+        );
+        // The optional-filter flag is set, and the request carries folder id 7.
+        assert_eq!(word(4), 1);
+        assert_eq!(word(8), 7);
+        // The nested dialogFilter repeats its own constructor, flags and id.
+        assert_eq!(word(12), tl::types::DialogFilter::CONSTRUCTOR_ID);
+        assert_eq!(word(16), 2, "non_contacts flag on the folder");
+        assert_eq!(word(20), 7);
+    }
+
+    #[test]
+    fn an_empty_update_clears_the_folder() {
+        use grammers_client::tl;
+        use grammers_client::tl::{Identifiable, Serializable};
+        let request = tl::functions::messages::UpdateDialogFilter {
+            id: 2,
+            filter: None,
+        };
+        let mut bytes = Vec::new();
+        request.serialize(&mut |chunk| bytes.extend_from_slice(chunk));
+        assert_eq!(bytes.len(), 12);
+        let word = |offset: usize| {
+            u32::from_le_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ])
+        };
+        assert_eq!(
+            word(0),
+            tl::functions::messages::UpdateDialogFilter::CONSTRUCTOR_ID
+        );
+        assert_eq!(word(4), 0, "an absent filter is the delete form");
+        assert_eq!(word(8), 2);
+    }
+
+    #[test]
+    fn mark_unread_request_wraps_chat_and_channel_peers() {
+        use grammers_client::tl;
+        use grammers_client::tl::{Deserializable, Identifiable, Serializable};
+        let word = |bytes: &[u8], offset: usize| {
+            u32::from_le_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ])
+        };
+
+        // Basic group: inputPeerChat carries only the chat id.
+        let chat = tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 42 });
+        let request = mark_dialog_unread_request(chat, true);
+        let mut bytes = Vec::new();
+        request.serialize(&mut |chunk| bytes.extend_from_slice(chunk));
+        assert_eq!(
+            word(&bytes, 0),
+            tl::functions::messages::MarkDialogUnread::CONSTRUCTOR_ID
+        );
+        assert_eq!(word(&bytes, 4), 1, "unread flag");
+        assert_eq!(
+            word(&bytes, 8),
+            tl::types::InputDialogPeer::CONSTRUCTOR_ID,
+            "the peer is wrapped in inputDialogPeer"
+        );
+        assert_eq!(word(&bytes, 12), tl::types::InputPeerChat::CONSTRUCTOR_ID);
+        assert_eq!(
+            &bytes[16..24],
+            42i64.to_le_bytes().as_slice(),
+            "chat id follows the nested inputPeerChat"
+        );
+
+        // Channel (and supergroup): the same wrapper, but the nested peer keeps
+        // the access hash the server needs to authorize the call.
+        let channel = tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+            channel_id: 7,
+            access_hash: 99,
+        });
+        let mut bytes = Vec::new();
+        mark_dialog_unread_request(channel, false)
+            .serialize(&mut |chunk| bytes.extend_from_slice(chunk));
+        assert_eq!(word(&bytes, 4), 0, "the flag is absent when clearing");
+        assert_eq!(
+            word(&bytes, 12),
+            tl::types::InputPeerChannel::CONSTRUCTOR_ID
+        );
+        assert_eq!(&bytes[16..24], 7i64.to_le_bytes().as_slice());
+        assert_eq!(&bytes[24..32], 99i64.to_le_bytes().as_slice());
+
+        // Round-trip the chat request: the generated parser must see the flag
+        // and the same peer kind. Function deserializers start at the flags
+        // word, after the constructor id.
+        let request = mark_dialog_unread_request(
+            tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 42 }),
+            true,
+        );
+        let mut bytes = Vec::new();
+        request.serialize(&mut |chunk| bytes.extend_from_slice(chunk));
+        let mut cursor = tl::deserialize::Cursor::from_slice(&bytes[4..]);
+        let parsed =
+            <tl::functions::messages::MarkDialogUnread as Deserializable>::deserialize(&mut cursor)
+                .unwrap();
+        assert!(parsed.unread);
+        assert!(parsed.parent_peer.is_none());
+        let tl::enums::InputDialogPeer::Peer(peer) = parsed.peer else {
+            panic!("a conversation is a plain inputDialogPeer");
+        };
+        assert!(matches!(
+            peer.peer,
+            tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 42 })
+        ));
+    }
+
+    fn forward_header(
+        from_id: Option<tl::enums::Peer>,
+        from_name: Option<&str>,
+    ) -> tl::types::MessageFwdHeader {
+        tl::types::MessageFwdHeader {
+            imported: false,
+            saved_out: false,
+            from_id,
+            from_name: from_name.map(str::to_string),
+            date: 0,
+            channel_post: None,
+            post_author: None,
+            saved_from_peer: None,
+            saved_from_msg_id: None,
+            saved_from_id: None,
+            saved_from_name: None,
+            saved_date: None,
+            psa_type: None,
+        }
+    }
+
+    fn forward_user(
+        id: i64,
+        first: Option<&str>,
+        last: Option<&str>,
+        username: Option<&str>,
+    ) -> tl::enums::User {
+        tl::enums::User::User(tl::types::User {
+            is_self: false,
+            contact: false,
+            mutual_contact: false,
+            deleted: false,
+            bot: false,
+            bot_chat_history: false,
+            bot_nochats: false,
+            verified: false,
+            restricted: false,
+            min: false,
+            bot_inline_geo: false,
+            support: false,
+            scam: false,
+            apply_min_photo: false,
+            fake: false,
+            bot_attach_menu: false,
+            premium: false,
+            attach_menu_enabled: false,
+            bot_can_edit: false,
+            close_friend: false,
+            stories_hidden: false,
+            stories_unavailable: false,
+            contact_require_premium: false,
+            bot_business: false,
+            bot_has_main_app: false,
+            bot_forum_view: false,
+            bot_forum_can_manage_topics: false,
+            bot_can_manage_bots: false,
+            bot_guestchat: false,
+            bot_guard: false,
+            bot_forum_sidebar: false,
+            id,
+            access_hash: None,
+            first_name: first.map(str::to_string),
+            last_name: last.map(str::to_string),
+            username: username.map(str::to_string),
+            phone: None,
+            photo: None,
+            status: None,
+            bot_info_version: None,
+            restriction_reason: None,
+            bot_inline_placeholder: None,
+            lang_code: None,
+            emoji_status: None,
+            usernames: None,
+            stories_max_id: None,
+            color: None,
+            profile_color: None,
+            bot_active_users: None,
+            bot_verification_icon: None,
+            send_paid_messages_stars: None,
+            linked_community_id: None,
+        })
+    }
+
+    fn peer_user(id: i64) -> tl::enums::Peer {
+        tl::enums::Peer::User(tl::types::PeerUser { user_id: id })
+    }
+
+    #[test]
+    fn forward_name_prefers_the_server_value() {
+        let header = forward_header(Some(peer_user(42)), Some("Server Name"));
+        let user = forward_user(42, Some("Ivan"), Some("Petrov"), None);
+        assert_eq!(
+            Some("Server Name".to_string()),
+            forward_sender_name(&header, &[user], &[], |_| None)
+        );
+    }
+
+    #[test]
+    fn forward_name_uses_a_user_without_last_name() {
+        let header = forward_header(Some(peer_user(42)), None);
+        let user = forward_user(42, Some("Ivan"), None, None);
+        assert_eq!(
+            Some("Ivan".to_string()),
+            forward_sender_name(&header, &[user], &[], |_| None)
+        );
+    }
+
+    #[test]
+    fn forward_name_falls_back_to_the_username() {
+        let header = forward_header(Some(peer_user(42)), None);
+        let user = forward_user(42, Some(""), None, Some("ivan"));
+        assert_eq!(
+            Some("@ivan".to_string()),
+            forward_sender_name(&header, &[user], &[], |_| None)
+        );
+    }
+
+    #[test]
+    fn forward_name_uses_a_channel_or_group_title() {
+        let channel = forward_header(
+            Some(tl::enums::Peer::Channel(tl::types::PeerChannel {
+                channel_id: 5,
+            })),
+            None,
+        );
+        let chats = vec![tl::enums::Chat::ChannelForbidden(
+            tl::types::ChannelForbidden {
+                broadcast: true,
+                megagroup: false,
+                monoforum: false,
+                id: 5,
+                access_hash: 0,
+                title: "News".into(),
+                until_date: None,
+            },
+        )];
+        assert_eq!(
+            Some("News".to_string()),
+            forward_sender_name(&channel, &[], &chats, |_| None)
+        );
+
+        let group = forward_header(
+            Some(tl::enums::Peer::Chat(tl::types::PeerChat { chat_id: 7 })),
+            None,
+        );
+        let chats = vec![tl::enums::Chat::Forbidden(tl::types::ChatForbidden {
+            id: 7,
+            title: "Friends".into(),
+        })];
+        assert_eq!(
+            Some("Friends".to_string()),
+            forward_sender_name(&group, &[], &chats, |_| None)
+        );
+    }
+
+    #[test]
+    fn forward_name_uses_the_cached_peer_as_the_last_resort() {
+        let header = forward_header(Some(peer_user(42)), None);
+        assert_eq!(
+            Some("Cached".to_string()),
+            forward_sender_name(&header, &[], &[], |id| {
+                (id == 42).then(|| "Cached".to_string())
+            })
+        );
+    }
+
+    #[test]
+    fn forward_name_is_none_without_any_source() {
+        let header = forward_header(None, None);
+        assert_eq!(None, forward_sender_name(&header, &[], &[], |_| None));
+
+        let known_peer = forward_header(Some(peer_user(42)), None);
+        assert_eq!(
+            None,
+            forward_sender_name(&known_peer, &[], &[], |_| None),
+            "a peer id alone is not a name"
+        );
+    }
+
+    #[test]
+    fn forward_name_keeps_a_hidden_sender_label() {
+        // Hidden and anonymous senders arrive only as `from_name`.
+        let header = forward_header(None, Some("Hidden Person"));
+        assert_eq!(
+            Some("Hidden Person".to_string()),
+            forward_sender_name(&header, &[], &[], |_| None)
+        );
+    }
+
+    #[test]
+    fn forward_name_is_trimmed_and_capped() {
+        let header = forward_header(Some(peer_user(42)), Some("   "));
+        let user = forward_user(42, Some("  Ivan  "), None, None);
+        assert_eq!(
+            Some("Ivan".to_string()),
+            forward_sender_name(&header, &[user], &[], |_| None)
+        );
+
+        let long = "ж".repeat(200);
+        let header = forward_header(None, Some(&long));
+        let name = forward_sender_name(&header, &[], &[], |_| None).unwrap();
+        assert_eq!(FORWARD_NAME_MAX_CHARS, name.chars().count());
+    }
+
+    /// The mapping must consult the peer table instead of only the header.
+    #[test]
+    fn raw_message_resolves_forward_name_from_the_peer_table() {
+        let mut raw = raw_message_with_media("forwarded", None);
+        if let tl::enums::Message::Message(message) = &mut raw {
+            message.fwd_from = Some(tl::enums::MessageFwdHeader::Header(forward_header(
+                Some(peer_user(42)),
+                None,
+            )));
+        }
+        let user = forward_user(42, Some("Ivan"), Some("Petrov"), None);
+        let remote = raw_remote_message_with_peers(&raw, 10, &[user], &[], |_| None).unwrap();
+        assert_eq!(Some("Ivan Petrov"), remote.forward_from_name.as_deref());
+        assert_eq!(Some(42), remote.forward_from_id);
+    }
+
+    #[test]
+    fn remote_entities_keeps_the_custom_emoji_document_id() {
+        let entity = tl::enums::MessageEntity::CustomEmoji(tl::types::MessageEntityCustomEmoji {
+            offset: 2,
+            length: 4,
+            document_id: 536_000_000_000_000_001,
+        });
+        let mapped = remote_entities(Some(&vec![entity]));
+        assert_eq!(1, mapped.len());
+        assert_eq!(EntityKind::CustomEmoji, mapped[0].kind);
+        assert_eq!(2, mapped[0].offset);
+        assert_eq!(4, mapped[0].length);
+        assert_eq!(Some(536_000_000_000_000_001), mapped[0].document_id);
+        assert_eq!(None, mapped[0].url);
+
+        // Ordinary spans never carry a document id.
+        let bold = tl::enums::MessageEntity::Bold(tl::types::MessageEntityBold {
+            offset: 0,
+            length: 2,
+        });
+        let mapped = remote_entities(Some(&vec![bold]));
+        assert_eq!(None, mapped[0].document_id);
+    }
+
+    #[test]
+    fn custom_emoji_ids_are_deduplicated_dropped_and_capped() {
+        assert_eq!(vec![7, 5], sanitize_custom_emoji_ids(&[7, 5, 7, 0, -3, 5]));
+        assert!(sanitize_custom_emoji_ids(&[]).is_empty());
+        assert!(sanitize_custom_emoji_ids(&[0, -1]).is_empty());
+
+        let many: Vec<i64> = (1..=250).collect();
+        let kept = sanitize_custom_emoji_ids(&many);
+        assert_eq!(CUSTOM_EMOJI_LIMIT, kept.len());
+        assert_eq!(1, kept[0]);
+        assert_eq!(
+            CUSTOM_EMOJI_LIMIT as i64,
+            kept[CUSTOM_EMOJI_LIMIT - 1],
+            "the cap keeps a prefix of the requested order"
+        );
+    }
+
+    #[test]
+    fn custom_emoji_extension_follows_the_mime_type() {
+        assert_eq!("jpg", custom_emoji_extension("image/jpeg"));
+        assert_eq!("tgs", custom_emoji_extension("application/x-tgsticker"));
+        assert_eq!("webm", custom_emoji_extension("video/webm"));
+        assert_eq!("webp", custom_emoji_extension("image/webp"));
+        assert_eq!("png", custom_emoji_extension("image/png"));
+        assert_eq!("gif", custom_emoji_extension("image/gif"));
+        assert_eq!("bin", custom_emoji_extension("application/octet-stream"));
+        assert_eq!("bin", custom_emoji_extension(""));
+        assert_eq!("image/jpeg", custom_emoji_mime_type("jpg"));
+        // Cached thumbnails win over files produced by the previous version.
+        assert_eq!("jpg", CUSTOM_EMOJI_EXTENSIONS[0]);
+    }
+
+    /// Builds `PhotoSize` wrappers the same way grammers does for a document.
+    fn custom_emoji_thumb_candidates(
+        thumbs: Vec<tl::enums::PhotoSize>,
+    ) -> Vec<grammers_client::media::PhotoSize> {
+        grammers_client::media::Document {
+            raw: tl::types::MessageMediaDocument {
+                nopremium: false,
+                spoiler: false,
+                video: false,
+                round: false,
+                voice: false,
+                document: Some(tl::enums::Document::Document(tl::types::Document {
+                    id: 42,
+                    access_hash: 1,
+                    file_reference: Vec::new(),
+                    date: 0,
+                    mime_type: "application/x-tgsticker".to_string(),
+                    size: 100,
+                    thumbs: Some(thumbs),
+                    video_thumbs: None,
+                    dc_id: 2,
+                    attributes: Vec::new(),
+                })),
+                alt_documents: None,
+                video_cover: None,
+                video_timestamp: None,
+                ttl_seconds: None,
+            },
+        }
+        .thumbs()
+    }
+
+    fn sized_thumb(width: i32, height: i32, size: i32) -> tl::enums::PhotoSize {
+        tl::enums::PhotoSize::Size(tl::types::PhotoSize {
+            r#type: "m".to_string(),
+            w: width,
+            h: height,
+            size,
+        })
+    }
+
+    #[test]
+    fn pick_custom_emoji_thumb_takes_the_largest_area() {
+        let thumbs = custom_emoji_thumb_candidates(vec![
+            sized_thumb(100, 100, 900),
+            sized_thumb(320, 160, 4000),
+            sized_thumb(160, 160, 1500),
+        ]);
+        let picked = pick_custom_emoji_thumb(&thumbs).expect("downloadable thumbnail");
+        assert_eq!(Some(320), thumb_width(&picked));
+        assert_eq!(4000, picked.size());
+    }
+
+    #[test]
+    fn pick_custom_emoji_thumb_skips_unavailable_sizes() {
+        let thumbs = custom_emoji_thumb_candidates(vec![
+            sized_thumb(512, 512, 0),
+            sized_thumb(64, 64, 300),
+            // Stripped thumbnails carry no dimensions and are not a JPEG file.
+            tl::enums::PhotoSize::PhotoStrippedSize(tl::types::PhotoStrippedSize {
+                r#type: "s".to_string(),
+                bytes: vec![1, 2, 3],
+            }),
+        ]);
+        let picked = pick_custom_emoji_thumb(&thumbs).expect("downloadable thumbnail");
+        assert_eq!(Some(64), thumb_width(&picked));
+        assert!(pick_custom_emoji_thumb(&[]).is_none());
+    }
+
+    #[test]
+    fn pick_custom_emoji_thumb_accepts_inline_cached_bytes() {
+        let thumbs = custom_emoji_thumb_candidates(vec![
+            sized_thumb(64, 64, 300),
+            tl::enums::PhotoSize::PhotoCachedSize(tl::types::PhotoCachedSize {
+                r#type: "x".to_string(),
+                w: 320,
+                h: 320,
+                bytes: vec![0; 2000],
+            }),
+        ]);
+        let picked = pick_custom_emoji_thumb(&thumbs).expect("cached thumbnail");
+        assert_eq!(Some(320), thumb_width(&picked));
+        assert_eq!(2000, picked.size());
+    }
+
+    #[test]
+    fn custom_emoji_file_builds_the_cache_path() {
+        let directory = std::path::Path::new("emoji-cache");
+        let file = custom_emoji_file(42, "image/webp", directory);
+        assert_eq!(42, file.document_id);
+        assert_eq!("image/webp", file.mime_type);
+        assert_eq!(
+            directory.join("42.webp").to_string_lossy().to_string(),
+            file.path
+        );
+
+        let unknown = custom_emoji_file(7, "application/octet-stream", directory);
+        assert_eq!(
+            directory.join("7.bin").to_string_lossy().to_string(),
+            unknown.path
+        );
+
+        let thumb = custom_emoji_file(42, CUSTOM_EMOJI_THUMB_MIME, directory);
+        assert_eq!("image/jpeg", thumb.mime_type);
+        assert_eq!(
+            directory.join("42.jpg").to_string_lossy().to_string(),
+            thumb.path
+        );
+    }
+
+    #[test]
+    fn stat_growth_uses_the_previous_period() {
+        let growth = RemoteStatValue {
+            current: 150.0,
+            previous: 100.0,
+        };
+        assert_eq!(50.0, growth.growth_percent());
+
+        let decline = RemoteStatValue {
+            current: 40.0,
+            previous: 80.0,
+        };
+        assert_eq!(-50.0, decline.growth_percent());
+
+        // The first period of a chat has nothing to compare against.
+        let first = RemoteStatValue {
+            current: 25.0,
+            previous: 0.0,
+        };
+        assert_eq!(0.0, first.growth_percent());
+
+        // Telegram keeps the sign of the values, so the formula does too.
+        let negative = RemoteStatValue {
+            current: -50.0,
+            previous: -100.0,
+        };
+        assert_eq!(-50.0, negative.growth_percent());
+    }
+
+    #[test]
+    fn stats_percent_rejects_a_zero_total() {
+        assert_eq!(Some(62.5), stats_percent(25.0, 40.0));
+        assert_eq!(Some(0.0), stats_percent(0.0, 40.0));
+        assert_eq!(None, stats_percent(10.0, 0.0));
+        assert_eq!(None, stats_percent(10.0, -5.0));
+    }
+
+    #[test]
+    fn stats_kind_accepts_only_channels_and_supergroups() {
+        assert_eq!(ChatStatsKind::Broadcast, stats_kind(true, false).unwrap());
+        assert_eq!(ChatStatsKind::Megagroup, stats_kind(false, true).unwrap());
+
+        // A private chat, a basic group and a contradictory pair have no report.
+        for (broadcast, megagroup) in [(false, false), (true, true)] {
+            let error = stats_kind(broadcast, megagroup).expect_err("no report");
+            match error {
+                MtError::Config(message) => assert_eq!(
+                    "statistics are available only for channels and supergroups",
+                    message
+                ),
+                other => panic!("unexpected error: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn stats_display_name_trims_and_falls_back_to_the_username() {
+        assert_eq!(
+            "Ivan Petrov",
+            stats_display_name(Some("  Ivan "), Some(" Petrov  "), Some("ivan"))
+        );
+        // A missing last name must not leave a trailing space.
+        assert_eq!("Ivan", stats_display_name(Some("Ivan"), None, Some("ivan")));
+        assert_eq!(
+            "@ivan_p",
+            stats_display_name(None, Some("   "), Some(" @ivan_p "))
+        );
+        assert_eq!("", stats_display_name(None, None, None));
+        assert_eq!("", stats_display_name(Some(" "), Some(" "), Some("  ")));
+    }
+
+    #[test]
+    fn top_lists_keep_the_numbers_and_resolve_names() {
+        use grammers_client::tl;
+
+        let names: BTreeMap<i64, String> = [
+            (1, "Ann Lee".to_string()),
+            (2, "@bob".to_string()),
+            // User 3 is missing from the report on purpose.
+        ]
+        .into_iter()
+        .collect();
+
+        let posters = top_posters(
+            &[
+                tl::enums::StatsGroupTopPoster::Poster(tl::types::StatsGroupTopPoster {
+                    user_id: 1,
+                    messages: 120,
+                    avg_chars: 34,
+                }),
+                tl::enums::StatsGroupTopPoster::Poster(tl::types::StatsGroupTopPoster {
+                    user_id: 3,
+                    messages: 7,
+                    avg_chars: 5,
+                }),
+            ],
+            &names,
+        );
+        assert_eq!(2, posters.len());
+        assert_eq!("Ann Lee", posters[0].name);
+        assert_eq!(120, posters[0].messages);
+        assert_eq!(34, posters[0].avg_chars);
+        assert_eq!(3, posters[1].user_id);
+        assert_eq!("", posters[1].name, "unknown users keep an empty name");
+
+        let admins = top_admins(
+            &[tl::enums::StatsGroupTopAdmin::Admin(
+                tl::types::StatsGroupTopAdmin {
+                    user_id: 2,
+                    deleted: 3,
+                    kicked: 1,
+                    banned: 2,
+                },
+            )],
+            &names,
+        );
+        assert_eq!("@bob", admins[0].name);
+        assert_eq!(3, admins[0].deleted);
+        assert_eq!(1, admins[0].kicked);
+        assert_eq!(2, admins[0].banned);
+
+        let inviters = top_inviters(
+            &[tl::enums::StatsGroupTopInviter::Inviter(
+                tl::types::StatsGroupTopInviter {
+                    user_id: 1,
+                    invitations: 18,
+                },
+            )],
+            &names,
+        );
+        assert_eq!("Ann Lee", inviters[0].name);
+        assert_eq!(18, inviters[0].invited);
+    }
+
+    #[test]
+    fn top_lists_are_capped_at_fifty_rows() {
+        use grammers_client::tl;
+
+        let rows: Vec<tl::enums::StatsGroupTopPoster> = (0..60)
+            .map(|index| {
+                tl::enums::StatsGroupTopPoster::Poster(tl::types::StatsGroupTopPoster {
+                    user_id: i64::from(index),
+                    messages: index,
+                    avg_chars: 1,
+                })
+            })
+            .collect();
+        let names = BTreeMap::new();
+        assert_eq!(50, top_posters(&rows, &names).len());
+        assert_eq!(0, top_posters(&rows, &names)[0].user_id);
+        assert_eq!(49, top_posters(&rows, &names)[49].user_id);
+    }
+
+    #[test]
+    fn recent_posts_are_sorted_newest_first_and_skip_stories() {
+        use grammers_client::tl;
+
+        let posts = recent_post_interactions(&[
+            tl::enums::PostInteractionCounters::Message(
+                tl::types::PostInteractionCountersMessage {
+                    msg_id: 10,
+                    views: 100,
+                    forwards: 4,
+                    reactions: 9,
+                },
+            ),
+            tl::enums::PostInteractionCounters::Story(tl::types::PostInteractionCountersStory {
+                story_id: 99,
+                views: 1_000,
+                forwards: 1,
+                reactions: 1,
+            }),
+            tl::enums::PostInteractionCounters::Message(
+                tl::types::PostInteractionCountersMessage {
+                    msg_id: 12,
+                    views: 300,
+                    forwards: 8,
+                    reactions: 21,
+                },
+            ),
+        ]);
+        assert_eq!(2, posts.len());
+        assert_eq!(12, posts[0].message_id);
+        assert_eq!(300, posts[0].views);
+        assert_eq!(8, posts[0].shares, "forwards are the shares column");
+        assert_eq!(21, posts[0].reactions);
+        assert_eq!(10, posts[1].message_id);
+    }
+
+    #[test]
+    fn stats_period_and_value_keep_the_raw_numbers() {
+        use grammers_client::tl;
+
+        let (minimum, maximum) = stats_period(&tl::enums::StatsDateRangeDays::Days(
+            tl::types::StatsDateRangeDays {
+                min_date: 1_700_000_000,
+                max_date: 1_700_086_400,
+            },
+        ));
+        assert_eq!(1_700_000_000, minimum);
+        assert_eq!(1_700_086_400, maximum);
+
+        let value = stats_value(&tl::enums::StatsAbsValueAndPrev::Prev(
+            tl::types::StatsAbsValueAndPrev {
+                current: 1_234.0,
+                previous: 1_000.0,
+            },
+        ));
+        assert_eq!(
+            RemoteStatValue {
+                current: 1_234.0,
+                previous: 1_000.0,
+            },
+            value
+        );
+    }
+
+    fn document_with(
+        attributes: Vec<grammers_client::tl::enums::DocumentAttribute>,
+    ) -> grammers_client::media::Document {
+        use grammers_client::tl;
+        grammers_client::media::Document {
+            raw: tl::types::MessageMediaDocument {
+                nopremium: false,
+                spoiler: false,
+                video: false,
+                round: false,
+                voice: true,
+                document: Some(tl::enums::Document::Document(tl::types::Document {
+                    id: 7,
+                    access_hash: 11,
+                    file_reference: Vec::new(),
+                    date: 1_700_000_000,
+                    mime_type: "audio/ogg".into(),
+                    size: 1024,
+                    thumbs: None,
+                    video_thumbs: None,
+                    dc_id: 2,
+                    attributes,
+                })),
+                alt_documents: None,
+                video_cover: None,
+                video_timestamp: None,
+                ttl_seconds: None,
+            },
+        }
+    }
+
+    fn audio_attribute(
+        voice: bool,
+        waveform: Option<Vec<u8>>,
+    ) -> grammers_client::tl::enums::DocumentAttribute {
+        use grammers_client::tl;
+        tl::enums::DocumentAttribute::Audio(tl::types::DocumentAttributeAudio {
+            voice,
+            duration: 4,
+            title: None,
+            performer: None,
+            waveform,
+        })
+    }
+
+    #[test]
+    fn voice_waveform_is_taken_from_the_audio_attribute() {
+        let document = document_with(vec![audio_attribute(true, Some(vec![0, 5, 31]))]);
+        assert_eq!(Some(vec![0, 5, 31]), document_waveform(&document));
+
+        // The media mapper stores it and still classifies the note as voice.
+        let media = Media::Document(document);
+        let metadata = media_metadata(&media).expect("document metadata");
+        assert_eq!(MediaKind::Voice, metadata.kind);
+        assert_eq!(Some(vec![0, 5, 31]), metadata.waveform);
+        assert_eq!(Some(4), metadata.duration_secs);
+    }
+
+    #[test]
+    fn empty_or_missing_waveform_yields_none() {
+        let empty = document_with(vec![audio_attribute(true, Some(Vec::new()))]);
+        assert_eq!(None, document_waveform(&empty));
+
+        let absent = document_with(vec![audio_attribute(true, None)]);
+        assert_eq!(None, document_waveform(&absent));
+
+        // A regular audio file carries no waveform at all.
+        let audio_file = document_with(vec![audio_attribute(false, None)]);
+        assert_eq!(None, document_waveform(&audio_file));
+
+        use grammers_client::tl;
+        let not_audio = document_with(vec![tl::enums::DocumentAttribute::Filename(
+            tl::types::DocumentAttributeFilename {
+                file_name: "notes.txt".into(),
+            },
+        )]);
+        assert_eq!(None, document_waveform(&not_audio));
+
+        // An empty document (no payload) is not a crash either.
+        let empty_document = grammers_client::media::Document {
+            raw: grammers_client::tl::types::MessageMediaDocument {
+                nopremium: false,
+                spoiler: false,
+                video: false,
+                round: false,
+                voice: false,
+                document: None,
+                alt_documents: None,
+                video_cover: None,
+                video_timestamp: None,
+                ttl_seconds: None,
+            },
+        };
+        assert_eq!(None, document_waveform(&empty_document));
+    }
+
+    #[test]
+    fn oversized_waveform_is_trimmed_to_the_cap() {
+        let oversized = vec![31u8; MAX_WAVEFORM_BYTES + 500];
+        let document = document_with(vec![audio_attribute(true, Some(oversized))]);
+        let waveform = document_waveform(&document).expect("waveform");
+        assert_eq!(MAX_WAVEFORM_BYTES, waveform.len());
+        assert!(waveform.iter().all(|amplitude| *amplitude <= 31));
+
+        // The tail is dropped, the head is preserved byte for byte.
+        let mut values: Vec<u8> = (0..=31).collect();
+        values.resize(MAX_WAVEFORM_BYTES + 10, 31);
+        let document = document_with(vec![audio_attribute(true, Some(values.clone()))]);
+        let waveform = document_waveform(&document).expect("waveform");
+        assert_eq!(&values[..MAX_WAVEFORM_BYTES], waveform.as_slice());
     }
 }

@@ -34,7 +34,7 @@ class SecretStore(context: Context) {
         }
 
     var apiHash: String?
-        get() = preferences.getString(KEY_API_HASH, null)?.let(::decrypt)
+        get() = preferences.getString(KEY_API_HASH, null)?.let { decrypt(it, KEY_API_HASH) }
         set(value) {
             preferences.edit().apply {
                 if (value.isNullOrBlank()) {
@@ -49,24 +49,50 @@ class SecretStore(context: Context) {
         get() = apiId != null && apiHash != null
 
     /**
-     * Returns the 32-byte key used by Rust to encrypt the MTProto session file.
-     * The key itself is wrapped by the Keystore key; the session file never
-     * contains it. Generated once and reused across launches.
+     * Returns the 32-byte key used by Rust to encrypt the MTProto session file
+     * of [slot]. The key itself is wrapped by the Keystore key; the session file
+     * never contains it. Generated once per slot and reused across launches.
+     *
+     * Slot 0 reads the original `session_key` entry (and its existing session
+     * file) so a single-account install keeps working unchanged.
      */
-    fun sessionKey(): ByteArray {
-        preferences.getString(KEY_SESSION_KEY, null)?.let { stored ->
-            decryptBytes(stored)?.takeIf { it.size == SESSION_KEY_BYTES }?.let { return it }
+    fun sessionKey(slot: Int = 0): ByteArray {
+        val preferenceKey = sessionKeyName(slot)
+        preferences.getString(preferenceKey, null)?.let { stored ->
+            decryptBytes(stored, preferenceKey)
+                ?.takeIf { it.size == SESSION_KEY_BYTES }
+                ?.let { return it }
         }
         val generated = ByteArray(SESSION_KEY_BYTES).also(SecureRandom()::nextBytes)
         preferences.edit()
-            .putString(KEY_SESSION_KEY, encryptBytes(generated))
+            .putString(preferenceKey, encryptBytes(generated))
             .apply()
         return generated
     }
 
-    fun clear() {
-        preferences.edit().clear().apply()
+    /**
+     * Drops the shared API credentials and the session key of [slot]. Keys of
+     * the other slots are kept: changing credentials in one account must not
+     * invalidate another account's session file.
+     */
+    fun clear(slot: Int = 0) {
+        preferences.edit()
+            .remove(KEY_API_ID)
+            .remove(KEY_API_HASH)
+            .remove(sessionKeyName(slot))
+            .apply()
     }
+
+    /**
+     * Drops the session key of a deleted slot. Called after the slot's session
+     * file is removed, so a later reuse of the same slot id starts clean.
+     */
+    fun clearSessionKey(slot: Int = 0) {
+        preferences.edit().remove(sessionKeyName(slot)).apply()
+    }
+
+    private fun sessionKeyName(slot: Int): String =
+        if (slot <= 0) KEY_SESSION_KEY else "$KEY_SESSION_KEY.$slot"
 
     private fun encrypt(value: String): String =
         encryptBytes(value.toByteArray(Charsets.UTF_8))
@@ -79,10 +105,10 @@ class SecretStore(context: Context) {
         return Base64.encodeToString(packed, Base64.NO_WRAP)
     }
 
-    private fun decrypt(value: String): String? =
-        decryptBytes(value)?.toString(Charsets.UTF_8)
+    private fun decrypt(value: String, preferenceKey: String): String? =
+        decryptBytes(value, preferenceKey)?.toString(Charsets.UTF_8)
 
-    private fun decryptBytes(value: String): ByteArray? {
+    private fun decryptBytes(value: String, preferenceKey: String): ByteArray? {
         return try {
             val packed = Base64.decode(value, Base64.NO_WRAP)
             if (packed.size <= IV_BYTES) return null
@@ -92,8 +118,10 @@ class SecretStore(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, iv))
             cipher.doFinal(ciphertext)
         } catch (error: Throwable) {
-            Log.w(TAG, "Cannot decrypt secret; clearing it", error)
-            preferences.edit().remove(KEY_API_HASH).remove(KEY_SESSION_KEY).apply()
+            Log.w(TAG, "Cannot decrypt $preferenceKey; clearing it", error)
+            // Only this entry is unusable. Other slots' wrapped keys (and the
+            // shared API hash) are independent and must survive.
+            preferences.edit().remove(preferenceKey).apply()
             null
         }
     }

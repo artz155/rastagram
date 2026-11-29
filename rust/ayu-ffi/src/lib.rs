@@ -11,12 +11,13 @@ use std::sync::{Arc, Mutex};
 use ayu_core::ghost::{Decision, GhostAuditEntry, GhostPolicy, GhostSettings, OutboundAction};
 use ayu_core::lifecycle::{AppLifecycle, LifecycleConfig, LifecycleEffect, LifecycleState};
 use ayu_core::model::{
-    ChatKind, ChatSummary, EntityKind, FolderSummary, InlineButton, InlineButtonKind, MediaKind,
-    MediaRef, Message, MessageEntity, MessagePage, MessageStatus, ReplyButton, ReplyButtonKind,
+    ChatKind, ChatSummary, ContactCard, DiceRoll, EntityKind, FolderSummary, GeoPlace,
+    InlineButton, InlineButtonKind, MediaKind, MediaRef, Message, MessageEntity, MessagePage,
+    MessageStatus, ReplyButton, ReplyButtonKind, WebPagePreview,
 };
 use ayu_mtproto::{
     folder_ids_for, LoginStep, MtError, RemoteChatKind, RemotePresence, RemotePrivacy,
-    ResolvedChat, TelegramConfig, TelegramSession, TypingKind,
+    RemoteStickerSet, ResolvedChat, TelegramConfig, TelegramSession, TypingKind,
 };
 use ayu_plugins::elyx::inspect_elyx;
 use ayu_plugins::package::{inspect_ayup, read_package_entry};
@@ -42,9 +43,9 @@ pub enum AyuError {
 impl From<MtError> for AyuError {
     fn from(value: MtError) -> Self {
         match value {
-            MtError::Config(message) | MtError::Login(message) => {
-                AyuError::InvalidArgument(message)
-            }
+            MtError::Config(message)
+            | MtError::Login(message)
+            | MtError::InvalidArgument(message) => AyuError::InvalidArgument(message),
             other => AyuError::Network(other.to_string()),
         }
     }
@@ -118,7 +119,7 @@ pub struct FfiChat {
     pub folder_ids: Vec<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiDeletedMessage {
     pub chat_id: i64,
     pub chat_title: String,
@@ -131,6 +132,11 @@ pub struct FfiContact {
     pub name: String,
     pub username: Option<String>,
     pub phone: Option<String>,
+    /// Raw access hash, required to delete the contact without a cached peer.
+    pub access_hash: i64,
+    /// `false` only for a number that Telegram could not resolve during import:
+    /// `user_id` is then zero.
+    pub imported: bool,
 }
 
 /// One member of a group, megagroup or channel.
@@ -144,12 +150,223 @@ pub struct FfiParticipant {
     pub admin: bool,
 }
 
+/// Default rights of an ordinary group member plus the signed-in account's
+/// role. `false` means the server would reject that action for a plain
+/// participant (megagroups restrict members through default banned rights).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FfiGroupPermissions {
+    pub can_post: bool,
+    pub can_send_media: bool,
+    pub can_create_polls: bool,
+    /// The account is the owner or an administrator of the chat.
+    pub is_admin: bool,
+}
+
+/// One pending request to join a channel or megagroup.
+///
+/// Only administrators receive rows: `telegram_join_requests` fails for
+/// everybody else instead of returning an empty list, so the UI can hide the
+/// section without claiming there is nothing to approve.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiJoinRequest {
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    /// Unix seconds of the request.
+    pub date: i64,
+    /// Message the requester attached, when the invite link asks for one.
+    pub bio: Option<String>,
+}
+
+/// One entry of the administrator journal of a channel or megagroup.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAdminLogEntry {
+    pub id: i64,
+    /// Empty for system events that have no actor.
+    pub user_name: String,
+    /// Stable snake_case event type; Kotlin humanizes it.
+    pub action: String,
+    /// Unix seconds of the event.
+    pub date: i64,
+}
+
+/// One statistic and the same value for the previous period.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct FfiStatValue {
+    pub current: f64,
+    pub previous: f64,
+    /// Change relative to the previous period, in percent; `0` when there is
+    /// nothing to compare against.
+    pub growth_percent: f64,
+}
+
+/// One member of the "top posters" report of a megagroup.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTopPoster {
+    pub user_id: i64,
+    /// Empty when the report did not include the user; the UI shows the id.
+    pub name: String,
+    pub messages: i32,
+    pub avg_chars: i32,
+}
+
+/// One administrator of the "top admins" report of a megagroup.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTopAdmin {
+    pub user_id: i64,
+    /// Empty when the report did not include the user; the UI shows the id.
+    pub name: String,
+    pub deleted: i32,
+    pub kicked: i32,
+    pub banned: i32,
+}
+
+/// One account of the "top inviters" report of a megagroup.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTopInviter {
+    pub user_id: i64,
+    /// Empty when the report did not include the user; the UI shows the id.
+    pub name: String,
+    pub invited: i32,
+}
+
+/// One recent channel post with its interaction counters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPostInteractions {
+    pub message_id: i64,
+    pub views: i32,
+    pub shares: i32,
+    pub reactions: i32,
+}
+
+/// Statistics of a broadcast channel or a megagroup.
+///
+/// Both reports share the period and the trend shape; fields the chosen report
+/// does not carry are `None`/empty.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiChatStats {
+    /// `true` for a broadcast channel, `false` for a megagroup.
+    pub broadcast: bool,
+    /// First day of the reporting period, unix seconds.
+    pub period_min_date: i32,
+    /// Last day of the reporting period, unix seconds.
+    pub period_max_date: i32,
+    pub followers: Option<FfiStatValue>,
+    pub views_per_post: Option<FfiStatValue>,
+    pub shares_per_post: Option<FfiStatValue>,
+    pub reactions_per_post: Option<FfiStatValue>,
+    /// Subscribers who did not mute the channel, in percent.
+    pub enabled_notifications_percent: Option<f64>,
+    pub members: Option<FfiStatValue>,
+    pub messages: Option<FfiStatValue>,
+    pub viewers: Option<FfiStatValue>,
+    pub posters: Option<FfiStatValue>,
+    pub top_posters: Vec<FfiTopPoster>,
+    pub top_admins: Vec<FfiTopAdmin>,
+    pub top_inviters: Vec<FfiTopInviter>,
+    /// Recent channel posts, newest first.
+    pub recent_posts: Vec<FfiPostInteractions>,
+}
+
+/// One invite link of a group or channel, as an administrator sees it.
+///
+/// Only administrators receive rows: list calls fail for everybody else
+/// instead of returning an empty list, so the UI can hide the section.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiInviteLink {
+    /// Full `https://t.me/...` link.
+    pub link: String,
+    /// Optional administrator-provided name.
+    pub title: Option<String>,
+    pub revoked: bool,
+    /// The chat's primary link; it can be revoked and replaced, not deleted.
+    pub permanent: bool,
+    /// Accounts that joined through this link.
+    pub usage: i64,
+    /// Join cap; `None` means unlimited.
+    pub limit: Option<i64>,
+    /// Unix seconds after which the link stops working; `None` is forever.
+    pub expire_date: Option<i64>,
+    /// Display name of the administrator who created the link.
+    pub created_by: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSticker {
     pub id: i64,
     pub emoji: String,
     pub mime_type: String,
     pub animated: bool,
+}
+
+/// One cached Telegram custom emoji (premium emoji embedded in text).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiCustomEmojiFile {
+    /// Document id from `FfiMessageEntity.document_id`.
+    pub document_id: i64,
+    /// Path of the cached file on disk.
+    pub path: String,
+    /// MIME type reported by Telegram; the UI picks the renderer from it.
+    pub mime_type: String,
+}
+
+impl From<ayu_mtproto::CustomEmojiFile> for FfiCustomEmojiFile {
+    fn from(value: ayu_mtproto::CustomEmojiFile) -> Self {
+        Self {
+            document_id: value.document_id,
+            path: value.path,
+            mime_type: value.mime_type,
+        }
+    }
+}
+
+/// One sticker set installed on the account.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiStickerSet {
+    /// Unsigned on the wire; the full `u64` range is valid.
+    pub id: u64,
+    /// Opaque hash required to uninstall the set.
+    pub access_hash: i64,
+    pub title: String,
+    pub short_name: String,
+    /// Number of stickers in the set.
+    pub count: u32,
+    /// Position in the installed list; smaller renders first.
+    pub sort_order: i64,
+    /// A cover thumbnail exists; its bytes are fetched separately.
+    pub has_thumb: bool,
+    /// The set is archived: installed, but hidden from the main list.
+    pub archived: bool,
+}
+
+/// One sticker of a previewed set: metadata only, no bytes.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiStickerItem {
+    pub id: i64,
+    /// Opaque hash needed to download or send this sticker later.
+    pub access_hash: i64,
+    /// Emoji the sticker is bound to; may be empty.
+    pub emoji: String,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A sticker set opened in the preview screen.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiStickerPreview {
+    /// Unsigned on the wire; the full `u64` range is valid.
+    pub id: u64,
+    pub access_hash: i64,
+    pub title: String,
+    pub short_name: String,
+    /// `"regular"`, `"mask"` or `"emoji"`.
+    pub set_type: String,
+    /// Server-reported size of the whole set.
+    pub count: u32,
+    pub archived: bool,
+    /// At most 120 items, in the server order.
+    pub stickers: Vec<FfiStickerItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -205,6 +422,8 @@ pub struct FfiSelfProfile {
     pub name: String,
     pub username: Option<String>,
     pub phone: Option<String>,
+    /// Empty when the account has no bio.
+    pub about: String,
     pub premium: bool,
 }
 
@@ -238,6 +457,10 @@ pub struct FfiUserProfile {
 pub struct FfiMessageEdit {
     pub text: String,
     pub edited_at: i64,
+    /// Attachment that was current before the edit, if any.
+    pub media_id: Option<String>,
+    /// `MediaKind` code of that attachment, such as `photo`.
+    pub media_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -246,6 +469,26 @@ pub struct FfiFolder {
     pub title: String,
     pub emoticon: Option<String>,
     pub unread_count: u32,
+}
+
+/// Folder definition as stored on the server, with explicit peer membership.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDialogFolder {
+    pub id: i64,
+    pub title: String,
+    pub emoticon: Option<String>,
+    /// Dialog ids this folder always includes.
+    pub include_peer_ids: Vec<i64>,
+    /// Dialog ids this folder always excludes.
+    pub exclude_peer_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDraft {
+    /// Dialog id the draft belongs to (same encoding as every other Ffi chat id).
+    pub chat_id: i64,
+    /// Composer text exactly as stored on the server.
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -260,6 +503,9 @@ pub struct FfiMedia {
     pub file_name: Option<String>,
     /// Blur the media until tapped (Telegram spoiler).
     pub spoiler: bool,
+    /// Voice/audio waveform as 5-bit amplitudes (`0..=31`), one byte per
+    /// sample; empty/absent for kinds and files without one.
+    pub waveform: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -296,6 +542,9 @@ pub struct FfiMessageEntity {
     pub offset: u32,
     pub length: u32,
     pub url: Option<String>,
+    /// Telegram document id of a custom emoji; `None` for every other kind.
+    /// Added last so generated record constructors keep their field order.
+    pub document_id: Option<i64>,
 }
 
 impl From<MessageEntity> for FfiMessageEntity {
@@ -305,6 +554,7 @@ impl From<MessageEntity> for FfiMessageEntity {
             offset: value.offset,
             length: value.length,
             url: value.url,
+            document_id: value.document_id,
         }
     }
 }
@@ -316,6 +566,7 @@ impl From<FfiMessageEntity> for MessageEntity {
             offset: value.offset,
             length: value.length,
             url: value.url,
+            document_id: value.document_id,
         }
     }
 }
@@ -543,7 +794,32 @@ pub struct FfiPoll {
     pub quiz: bool,
 }
 
+/// Phone card shared in a chat (`messageMediaContact`).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiContactCard {
+    pub phone: String,
+    pub first_name: String,
+    pub last_name: String,
+    pub user_id: i64,
+}
+
+/// Dice throw (`messageMediaDice`): the die emoticon and the rolled value.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDiceRoll {
+    pub emoticon: String,
+    pub value: i32,
+}
+
+/// Static pin or named place (`messageMediaGeo`/`messageMediaVenue`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiGeoPlace {
+    pub lat: f64,
+    pub long: f64,
+    pub title: Option<String>,
+    pub address: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiMessage {
     pub id: i64,
     pub chat_id: i64,
@@ -572,9 +848,23 @@ pub struct FfiMessage {
     /// "Forwarded from" display name and source chat id.
     pub forward_from_name: Option<String>,
     pub forward_from_id: Option<i64>,
+    /// Sender name reported by the server; cached with the message.
+    pub sender_name: Option<String>,
+    /// Posted on behalf of the group itself by an anonymous administrator.
+    pub anonymous_admin: bool,
+    /// Link preview of a text message: page title, description, target URL and
+    /// site name. All four are `None` when the message carries no preview.
+    pub web_title: Option<String>,
+    pub web_description: Option<String>,
+    pub web_url: Option<String>,
+    pub web_site: Option<String>,
+    /// Shared phone card, dice throw or static location; at most one is set.
+    pub contact: Option<FfiContactCard>,
+    pub dice: Option<FfiDiceRoll>,
+    pub location: Option<FfiGeoPlace>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiMessagePage {
     pub messages: Vec<FfiMessage>,
     pub next_before_id: Option<i64>,
@@ -619,11 +909,14 @@ pub struct FfiTelegramState {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiQrLogin {
-    /// `tg://login?token=...` to encode into a QR image, when a fresh token is
-    /// available. `None` after the login was confirmed or a password is needed.
-    pub url: Option<String>,
-    pub expires_at: i64,
-    pub state: FfiTelegramState,
+    /// Raw `auth.loginToken.token`; pass it back to `telegram_login_qr_poll`
+    /// on every poll.
+    pub token: Vec<u8>,
+    /// `tg://login?token=...` to encode into a QR image. Empty while the
+    /// account is moving to another data centre and there is nothing to draw.
+    pub url: String,
+    /// Unix expiry of `token`; 0 when no code is available.
+    pub expires: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -672,6 +965,9 @@ pub struct FfiGhostSettings {
     pub hide_typing: bool,
     pub hide_read_receipts: bool,
     pub hide_story_views: bool,
+    /// Send a read receipt after a successful outgoing message; works even
+    /// while `hide_read_receipts` is on.
+    pub mark_read_after_send: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -724,6 +1020,7 @@ pub struct FfiGhostSettingsPatch {
     pub hide_typing: Option<bool>,
     pub hide_read_receipts: Option<bool>,
     pub hide_story_views: Option<bool>,
+    pub mark_read_after_send: Option<bool>,
 }
 
 // -------------------------------------------------------------- conversions
@@ -883,8 +1180,71 @@ impl From<ayu_mtproto::RemotePoll> for FfiPoll {
     }
 }
 
+impl From<ContactCard> for FfiContactCard {
+    fn from(value: ContactCard) -> Self {
+        Self {
+            phone: value.phone,
+            first_name: value.first_name,
+            last_name: value.last_name,
+            user_id: value.user_id,
+        }
+    }
+}
+
+impl From<FfiContactCard> for ContactCard {
+    fn from(value: FfiContactCard) -> Self {
+        Self {
+            phone: value.phone,
+            first_name: value.first_name,
+            last_name: value.last_name,
+            user_id: value.user_id,
+        }
+    }
+}
+
+impl From<DiceRoll> for FfiDiceRoll {
+    fn from(value: DiceRoll) -> Self {
+        Self {
+            emoticon: value.emoticon,
+            value: value.value,
+        }
+    }
+}
+
+impl From<FfiDiceRoll> for DiceRoll {
+    fn from(value: FfiDiceRoll) -> Self {
+        Self {
+            emoticon: value.emoticon,
+            value: value.value,
+        }
+    }
+}
+
+impl From<GeoPlace> for FfiGeoPlace {
+    fn from(value: GeoPlace) -> Self {
+        Self {
+            lat: value.lat,
+            long: value.long,
+            title: value.title,
+            address: value.address,
+        }
+    }
+}
+
+impl From<FfiGeoPlace> for GeoPlace {
+    fn from(value: FfiGeoPlace) -> Self {
+        Self {
+            lat: value.lat,
+            long: value.long,
+            title: value.title,
+            address: value.address,
+        }
+    }
+}
+
 impl From<Message> for FfiMessage {
     fn from(value: Message) -> Self {
+        let (web_title, web_description, web_url, web_site) = web_page_fields(value.web_page);
         Self {
             id: value.id,
             chat_id: value.chat_id,
@@ -904,6 +1264,7 @@ impl From<Message> for FfiMessage {
                 duration_secs: media.duration_secs,
                 file_name: media.file_name,
                 spoiler: media.spoiler,
+                waveform: media.waveform,
             }),
             deleted: value.deleted,
             edited: value.edited,
@@ -923,12 +1284,29 @@ impl From<Message> for FfiMessage {
             }),
             forward_from_name: value.forward_from_name,
             forward_from_id: value.forward_from_id,
+            sender_name: value.sender_name,
+            // Storage does not persist the anonymous-author flag: the cached
+            // row cannot distinguish a group author from a member.
+            anonymous_admin: false,
+            web_title,
+            web_description,
+            web_url,
+            web_site,
+            contact: value.contact.map(Into::into),
+            dice: value.dice.map(Into::into),
+            location: value.location.map(Into::into),
         }
     }
 }
 
 impl From<FfiMessage> for Message {
     fn from(value: FfiMessage) -> Self {
+        let web_page = web_page_from_fields(
+            value.web_title,
+            value.web_description,
+            value.web_url,
+            value.web_site,
+        );
         Self {
             id: value.id,
             chat_id: value.chat_id,
@@ -948,6 +1326,7 @@ impl From<FfiMessage> for Message {
                 duration_secs: media.duration_secs,
                 file_name: media.file_name,
                 spoiler: media.spoiler,
+                waveform: media.waveform,
             }),
             deleted: value.deleted,
             edited: value.edited,
@@ -965,8 +1344,174 @@ impl From<FfiMessage> for Message {
             }),
             forward_from_name: value.forward_from_name,
             forward_from_id: value.forward_from_id,
+            sender_name: value.sender_name,
+            web_page,
+            contact: value.contact.map(Into::into),
+            dice: value.dice.map(Into::into),
+            location: value.location.map(Into::into),
         }
     }
+}
+
+/// Maps the session's permission snapshot into the FFI record.
+impl From<ayu_mtproto::RemoteGroupPermissions> for FfiGroupPermissions {
+    fn from(value: ayu_mtproto::RemoteGroupPermissions) -> Self {
+        Self {
+            can_post: value.can_post,
+            can_send_media: value.can_send_media,
+            can_create_polls: value.can_create_polls,
+            is_admin: value.is_admin,
+        }
+    }
+}
+
+impl From<ayu_mtproto::RemoteJoinRequest> for FfiJoinRequest {
+    fn from(value: ayu_mtproto::RemoteJoinRequest) -> Self {
+        Self {
+            user_id: value.user_id,
+            name: value.name,
+            username: value.username,
+            date: value.date,
+            bio: value.bio,
+        }
+    }
+}
+
+impl From<ayu_mtproto::RemoteAdminLogEntry> for FfiAdminLogEntry {
+    fn from(value: ayu_mtproto::RemoteAdminLogEntry) -> Self {
+        Self {
+            id: value.id,
+            user_name: value.user_name,
+            action: value.action,
+            date: value.date,
+        }
+    }
+}
+
+impl From<ayu_mtproto::RemoteInviteLink> for FfiInviteLink {
+    fn from(value: ayu_mtproto::RemoteInviteLink) -> Self {
+        Self {
+            link: value.link,
+            title: value.title,
+            revoked: value.revoked,
+            permanent: value.permanent,
+            usage: value.usage,
+            limit: value.limit,
+            expire_date: value.expire_date,
+            created_by: value.created_by,
+        }
+    }
+}
+
+impl From<ayu_mtproto::RemoteStatValue> for FfiStatValue {
+    fn from(value: ayu_mtproto::RemoteStatValue) -> Self {
+        Self {
+            current: value.current,
+            previous: value.previous,
+            growth_percent: value.growth_percent(),
+        }
+    }
+}
+
+impl From<ayu_mtproto::RemoteTopPoster> for FfiTopPoster {
+    fn from(value: ayu_mtproto::RemoteTopPoster) -> Self {
+        Self {
+            user_id: value.user_id,
+            name: value.name,
+            messages: value.messages,
+            avg_chars: value.avg_chars,
+        }
+    }
+}
+
+impl From<ayu_mtproto::RemoteTopAdmin> for FfiTopAdmin {
+    fn from(value: ayu_mtproto::RemoteTopAdmin) -> Self {
+        Self {
+            user_id: value.user_id,
+            name: value.name,
+            deleted: value.deleted,
+            kicked: value.kicked,
+            banned: value.banned,
+        }
+    }
+}
+
+impl From<ayu_mtproto::RemoteTopInviter> for FfiTopInviter {
+    fn from(value: ayu_mtproto::RemoteTopInviter) -> Self {
+        Self {
+            user_id: value.user_id,
+            name: value.name,
+            invited: value.invited,
+        }
+    }
+}
+
+impl From<ayu_mtproto::RemotePostInteractions> for FfiPostInteractions {
+    fn from(value: ayu_mtproto::RemotePostInteractions) -> Self {
+        Self {
+            message_id: value.message_id,
+            views: value.views,
+            shares: value.shares,
+            reactions: value.reactions,
+        }
+    }
+}
+
+impl From<ayu_mtproto::RemoteChatStats> for FfiChatStats {
+    fn from(value: ayu_mtproto::RemoteChatStats) -> Self {
+        Self {
+            broadcast: value.broadcast,
+            period_min_date: value.period_min_date,
+            period_max_date: value.period_max_date,
+            followers: value.followers.map(Into::into),
+            views_per_post: value.views_per_post.map(Into::into),
+            shares_per_post: value.shares_per_post.map(Into::into),
+            reactions_per_post: value.reactions_per_post.map(Into::into),
+            enabled_notifications_percent: value.enabled_notifications_percent,
+            members: value.members.map(Into::into),
+            messages: value.messages.map(Into::into),
+            viewers: value.viewers.map(Into::into),
+            posters: value.posters.map(Into::into),
+            top_posters: value.top_posters.into_iter().map(Into::into).collect(),
+            top_admins: value.top_admins.into_iter().map(Into::into).collect(),
+            top_inviters: value.top_inviters.into_iter().map(Into::into).collect(),
+            recent_posts: value.recent_posts.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Splits a preview into the four flat FFI fields; `None` yields all-`None`.
+fn web_page_fields(
+    web: Option<WebPagePreview>,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
+    match web {
+        Some(web) => (web.title, web.description, web.url, web.site_name),
+        None => (None, None, None, None),
+    }
+}
+
+/// Rebuilds a preview from the flat FFI fields. An all-`None` row means the
+/// message never had a preview rather than an empty one.
+fn web_page_from_fields(
+    title: Option<String>,
+    description: Option<String>,
+    url: Option<String>,
+    site_name: Option<String>,
+) -> Option<WebPagePreview> {
+    if title.is_none() && description.is_none() && url.is_none() && site_name.is_none() {
+        return None;
+    }
+    Some(WebPagePreview {
+        title,
+        description,
+        url,
+        site_name,
+    })
 }
 
 impl From<MessagePage> for FfiMessagePage {
@@ -1015,6 +1560,7 @@ impl From<GhostSettings> for FfiGhostSettings {
             hide_typing: value.hide_typing,
             hide_read_receipts: value.hide_read_receipts,
             hide_story_views: value.hide_story_views,
+            mark_read_after_send: value.mark_read_after_send,
         }
     }
 }
@@ -1070,6 +1616,10 @@ struct CoreState {
 pub struct AyuCore {
     state: Mutex<CoreState>,
     telegram: Mutex<Option<TelegramSession>>,
+    /// Serializes the whole open/connect path; `telegram` alone is taken only
+    /// after the session exists, so two callers could otherwise open the same
+    /// file concurrently.
+    telegram_open: Mutex<()>,
     /// Non-fatal problems from the last sync (folder/pin fetch failures), drained
     /// by the UI so a partially degraded sync is visible in diagnostics.
     sync_warnings: Mutex<Vec<String>>,
@@ -1101,6 +1651,7 @@ impl AyuCore {
                 plugins,
             }),
             telegram: Mutex::new(None),
+            telegram_open: Mutex::new(()),
             sync_warnings: Mutex::new(Vec::new()),
         }))
     }
@@ -1153,14 +1704,19 @@ impl AyuCore {
             .collect())
     }
 
-    /// Previous revisions of one edited message, newest first.
+    /// Previous revisions of one edited message, oldest first.
     pub fn message_edits(&self, chat_id: i64, message_id: i64) -> AyuResult<Vec<FfiMessageEdit>> {
         let state = self.lock();
         Ok(state
             .store
-            .message_edits(chat_id, message_id)?
+            .message_revisions(chat_id, message_id)?
             .into_iter()
-            .map(|(edited_at, text)| FfiMessageEdit { text, edited_at })
+            .map(|revision| FfiMessageEdit {
+                text: revision.text,
+                edited_at: revision.edited_at,
+                media_id: revision.media_id,
+                media_kind: revision.media_kind,
+            })
             .collect())
     }
 
@@ -1296,8 +1852,17 @@ impl AyuCore {
         let key: [u8; 32] = session_key
             .try_into()
             .map_err(|_| AyuError::InvalidArgument("session key must be 32 bytes".into()))?;
+        let _open_guard = self
+            .telegram_open
+            .lock()
+            .map_err(|_| AyuError::InvalidArgument("telegram open lock poisoned".into()))?;
+        let proxy_url = self
+            .lock()
+            .store
+            .get_setting("network.proxy_url")?
+            .filter(|value| !value.is_empty());
         let session = TelegramSession::connect(
-            TelegramConfig::new(api_id, api_hash, session_path),
+            TelegramConfig::new(api_id, api_hash, session_path).with_proxy(proxy_url),
             Some(key),
         )?;
         let state = ffi_telegram_state(Some(&session));
@@ -1338,21 +1903,64 @@ impl AyuCore {
         Ok(ffi_telegram_state(Some(session)))
     }
 
-    /// One poll of the QR ("link desktop device") login. The UI renders `url`
-    /// as a QR image and calls this again every couple of seconds; the returned
-    /// state turns `authorized` once the phone confirms, or awaits the 2FA
-    /// password, which is submitted through [`Self::telegram_submit_password`].
-    pub fn telegram_qr_login(&self, except_ids: Vec<i64>) -> AyuResult<FfiQrLogin> {
+    /// Starts (or refreshes) the QR ("link desktop device") login and returns
+    /// the code to draw. The UI calls it once and again shortly before
+    /// `expires`; repeated calls inside the token's lifetime return the same
+    /// payload without a network round.
+    pub fn telegram_login_qr_start(&self) -> AyuResult<FfiQrLogin> {
         let mut guard = self.lock_telegram();
         let session = guard
             .as_mut()
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-        let qr = session.qr_login(except_ids)?;
-        Ok(FfiQrLogin {
-            url: qr.url,
-            expires_at: qr.expires_at,
-            state: ffi_telegram_state(Some(session)),
-        })
+        if session.is_authorized()? {
+            return Ok(FfiQrLogin {
+                token: Vec::new(),
+                url: String::new(),
+                expires: 0,
+            });
+        }
+        match session.export_login_token(Vec::new()) {
+            Ok(token) => Ok(FfiQrLogin {
+                token: token.token,
+                url: token.url,
+                expires: token.expires_at,
+            }),
+            // A DC migration owns the login; the next poll finishes the import,
+            // so there is no code to show yet.
+            Err(MtError::QrMigrate { .. }) => Ok(FfiQrLogin {
+                token: Vec::new(),
+                url: String::new(),
+                expires: 0,
+            }),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// One poll of the QR login: `"waiting"`, `"success"`, `"migrate:<dc>"`,
+    /// `"password"` or `"expired"`. The UI polls every ~2 seconds while the
+    /// code is on screen.
+    pub fn telegram_login_qr_poll(&self, token: Vec<u8>) -> AyuResult<String> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        match session.poll_login_token(&token) {
+            Ok(status) => Ok(status.code()),
+            Err(MtError::QrMigrate { dc_id }) => Ok(format!("migrate:{dc_id}")),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Accepts a login code on the signed-in device (`auth.acceptLoginToken`).
+    /// The app shows codes instead of reading them, so this is currently only
+    /// used by tooling and a future manual-token entry.
+    pub fn telegram_login_qr_accept(&self, token: Vec<u8>) -> AyuResult<FfiTelegramState> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.accept_login_token(&token)?;
+        Ok(ffi_telegram_state(Some(session)))
     }
 
     pub fn telegram_submit_password(&self, password: String) -> AyuResult<FfiTelegramState> {
@@ -1390,87 +1998,19 @@ impl AyuCore {
                 Err(error) => self.warn(format!("archive: {error}")),
             }
             // Folders are a separate, cheap request. A failure must not fail the
-            // dialog sync: the cached definitions stay usable, and the warning is
-            // surfaced to the UI instead of being silently dropped.
+            // dialog sync: the cached definitions and memberships stay usable,
+            // and the warning is surfaced to the UI instead of being silently
+            // dropped. `None` means "no fresh snapshot"; an empty `Some` is a
+            // successful answer that really removed every folder.
             let folders = match session.fetch_folders() {
-                Ok(folders) => folders,
+                Ok(folders) => Some(folders),
                 Err(error) => {
                     self.warn(format!("dialog folders: {error}"));
-                    Vec::new()
+                    None
                 }
             };
             (dialogs, folders)
         };
-        let now = now_unix_ms();
-        let mut state = self.lock();
-        for dialog in &dialogs {
-            let folder_ids = folder_ids_for(&folders, dialog);
-            // Partial user maps (archived responses) can omit names; never
-            // replace a known title with an empty string.
-            let title = if dialog.title.trim().is_empty() {
-                state
-                    .store
-                    .chat(dialog.chat_id)?
-                    .map(|chat| chat.title)
-                    .unwrap_or_default()
-            } else {
-                dialog.title.clone()
-            };
-            let chat = FfiChat {
-                id: dialog.chat_id,
-                kind: match dialog.kind {
-                    RemoteChatKind::Private => FfiChatKind::Private,
-                    RemoteChatKind::Group => FfiChatKind::Group,
-                    RemoteChatKind::Channel => FfiChatKind::Channel,
-                    RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
-                },
-                title,
-                last_message_preview: dialog
-                    .last_message
-                    .as_ref()
-                    .map(|message| message.text.clone())
-                    .unwrap_or_default(),
-                last_message_ts: dialog
-                    .last_message
-                    .as_ref()
-                    .map(|message| message.sent_at)
-                    .unwrap_or(0),
-                last_message_id: dialog
-                    .last_message
-                    .as_ref()
-                    .map(|message| message.id)
-                    .unwrap_or(0),
-                unread_count: dialog.unread_count,
-                pinned: dialog.pinned,
-                muted: dialog.muted,
-                archived: dialog.archived,
-                avatar_color: avatar_color(dialog.chat_id),
-                folder_ids: folder_ids.clone(),
-            };
-            state.store.upsert_chat(&chat.clone().into(), now)?;
-            state.store.set_chat_folders(dialog.chat_id, &folder_ids)?;
-            if let Some(message) = &dialog.last_message {
-                state.store.insert_message(&Message {
-                    id: message.id,
-                    chat_id: message.chat_id,
-                    sender_id: message.sender_id,
-                    sent_at: message.sent_at,
-                    text: message.text.clone(),
-                    outgoing: message.outgoing,
-                    status: MessageStatus::Sent,
-                    reply_to: message.reply_to,
-                    media: message.media.clone(),
-                    deleted: false,
-                    edited: false,
-                    reactions: Vec::new(),
-                    markup: message.markup.clone(),
-                    entities: message.entities.clone(),
-                    reply_keyboard: message.reply_keyboard.clone(),
-                    forward_from_name: message.forward_from_name.clone(),
-                    forward_from_id: message.forward_from_id,
-                })?;
-            }
-        }
         // The pinned flag alone does not carry the user's ordering; ask for it
         // once per sync. A failure here must not fail the dialog sync.
         let pinned = {
@@ -1486,21 +2026,138 @@ impl AyuCore {
                 None => Vec::new(),
             }
         };
-        if !pinned.is_empty() {
-            state.store.apply_pinned_order(&pinned)?;
-        }
-        let folder_summaries: Vec<FolderSummary> = folders
-            .iter()
-            .map(|folder| FolderSummary {
+        let mut state = self.lock();
+        apply_dialog_snapshot(&mut state, &dialogs, folders.as_deref(), &pinned)
+    }
+
+    /// Folder definitions straight from the server, including which chats each
+    /// folder includes and excludes. Unlike [`AyuCore::folders`], this reads
+    /// `messages.getDialogFilters` instead of the local cache, so the editor
+    /// always starts from the account's current rule set.
+    pub fn telegram_dialog_folders(&self) -> AyuResult<Vec<FfiDialogFolder>> {
+        let folders = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.fetch_folders()?
+        };
+        Ok(folders
+            .into_iter()
+            .map(|folder| FfiDialogFolder {
                 id: folder.id,
-                title: folder.title.clone(),
-                emoticon: folder.emoticon.clone(),
-                sort_order: folder.sort_order,
-                unread_count: 0,
+                title: folder.title,
+                emoticon: folder.emoticon,
+                include_peer_ids: folder.include_peers,
+                exclude_peer_ids: folder.exclude_peers,
             })
-            .collect();
-        state.store.replace_folders(&folder_summaries)?;
-        Ok(dialogs.len() as u32)
+            .collect())
+    }
+
+    /// Creates a folder (`id == 0`) or updates an existing one and returns the
+    /// saved id. Folder 0 (All chats) and the archive are rejected.
+    pub fn telegram_save_folder(
+        &self,
+        id: i64,
+        title: String,
+        emoticon: Option<String>,
+        include_ids: Vec<i64>,
+        exclude_ids: Vec<i64>,
+    ) -> AyuResult<i64> {
+        let (saved, folders) = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            let saved = session.save_folder(ayu_mtproto::FolderDraft {
+                id,
+                title,
+                emoticon,
+                include_peers: include_ids,
+                exclude_peers: exclude_ids,
+            })?;
+            // A fresh definition list keeps the tab strip correct without
+            // waiting for the next full dialog sync.
+            (saved, session.fetch_folders())
+        };
+        match folders {
+            Ok(folders) => {
+                let mut state = self.lock();
+                replace_folder_rows(&mut state, &folders)?;
+            }
+            Err(error) => self.warn(format!("dialog folders: {error}")),
+        }
+        Ok(saved)
+    }
+
+    /// Deletes a dialog folder and refreshes the cached definitions.
+    pub fn telegram_delete_folder(&self, id: i64) -> AyuResult<()> {
+        let folders = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.delete_folder(id)?;
+            session.fetch_folders()
+        };
+        match folders {
+            Ok(folders) => {
+                let mut state = self.lock();
+                replace_folder_rows(&mut state, &folders)?;
+            }
+            Err(error) => self.warn(format!("dialog folders: {error}")),
+        }
+        Ok(())
+    }
+
+    /// Saves the composer draft of [chat_id] on Telegram. An empty [text]
+    /// removes it. Returns the server verdict.
+    ///
+    /// On success the local draft setting is updated too, so the chat list and
+    /// the next open of the conversation see the text without waiting for
+    /// `messages.getAllDrafts`. The local copy keeps the text as given; Telegram
+    /// itself stores at most 4096 code points.
+    pub fn telegram_save_draft(&self, chat_id: i64, text: String) -> AyuResult<bool> {
+        let saved = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.save_draft(chat_id, &text)?
+        };
+        if saved {
+            let key = format!("draft.{chat_id}");
+            let mut state = self.lock();
+            let current = state.store.get_setting(&key)?;
+            // A newer keystroke may have replaced the local draft while the
+            // request was in flight; the mirror must never move it backwards.
+            // The composer stores a trimmed copy, so compare both forms.
+            let superseded = current.as_deref().is_some_and(|local| {
+                !local.is_empty() && local != text && local != text.trim_end()
+            });
+            if !superseded {
+                state.store.set_setting(&key, &text, now_unix_ms())?;
+            }
+        }
+        Ok(saved)
+    }
+
+    /// Cloud drafts of the account (`messages.getAllDrafts`), without empty
+    /// entries and capped at the core limit. Reads the server only: the local
+    /// draft settings are not overwritten, so an unsent local edit stays
+    /// authoritative on this device.
+    pub fn telegram_drafts(&self) -> AyuResult<Vec<FfiDraft>> {
+        let drafts = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.fetch_drafts()?
+        };
+        Ok(drafts
+            .into_iter()
+            .map(|(chat_id, text)| FfiDraft { chat_id, text })
+            .collect())
     }
 
     /// Loads one page of server history into the local cache and returns it.
@@ -1516,47 +2173,62 @@ impl AyuCore {
                 None => return Ok(0),
             }
         };
-        let mut state = self.lock();
-        let mut applied = 0u32;
-        for update in updates {
-            match update {
-                ayu_mtproto::RemoteUpdate::NewMessage(remote) => {
-                    let message = remote_to_message(remote, MessageStatus::Sent);
-                    let increment = !message.outgoing;
-                    state.store.record_incoming(&message, increment)?;
-                    applied += 1;
-                }
-                ayu_mtproto::RemoteUpdate::MessageEdited(remote) => {
-                    let message = remote_to_message(remote, MessageStatus::Sent);
-                    state.store.apply_edit(&message)?;
-                    applied += 1;
-                }
-                ayu_mtproto::RemoteUpdate::MessageDeleted { chat_id, ids } => {
-                    if let Some(chat_id) = chat_id {
-                        let keep = state
-                            .store
-                            .get_setting("privacy.anti_recall")
-                            .ok()
-                            .flatten()
-                            .map(|value| value != "false")
-                            .unwrap_or(true);
-                        for id in ids {
-                            if keep {
-                                // Anti-recall: keep the cached text and flag the row.
-                                state.store.mark_message_deleted(chat_id, id)?;
-                            } else {
-                                state.store.delete_message(chat_id, id)?;
-                            }
-                            applied += 1;
-                        }
-                    }
-                }
-                ayu_mtproto::RemoteUpdate::Typing { .. } => {
-                    // Stored session-side; `telegram_typing` reads it directly.
-                }
-            }
+        self.apply_remote_updates(updates)
+    }
+
+    /// Marks the chat read up to `message_id` unconditionally.
+    ///
+    /// This is the explicit "Read until" action: it sends the receipt even when
+    /// Ghost Mode hides ordinary reads, and records that decision in the audit
+    /// log so the trail stays complete.
+    pub fn telegram_read_until(&self, chat_id: i64, message_id: i64) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.read_until(chat_id, message_id)?;
+        drop(guard);
+        // Recorded only after the server accepted the receipt, so the audit log
+        // never claims an action that did not happen.
+        {
+            let mut state = self.lock();
+            let now = now_unix_ms();
+            state
+                .audit
+                .record(now, OutboundAction::ReadHistory, Decision::Allow);
         }
-        Ok(applied)
+        Ok(true)
+    }
+
+    /// Moves a chat into the archive or back to the main list on the server.
+    pub fn telegram_set_archived(&self, chat_id: i64, archived: bool) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.set_archived(chat_id, archived)?;
+        Ok(true)
+    }
+
+    /// Sets or clears Telegram's server-side "mark as unread" dialog flag.
+    ///
+    /// The cache has no separate unread-mark column, so the local counter
+    /// mirrors the flag as one unread message (`0` when it is cleared). A later
+    /// dialog sync reads `unread_mark` back into the same counter, so the badge
+    /// survives while the flag is set and disappears once the chat is opened.
+    pub fn telegram_set_dialog_unread(&self, peer_id: i64, unread: bool) -> AyuResult<bool> {
+        {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.set_dialog_unread(peer_id, unread)?;
+        }
+        let mut state = self.lock();
+        state
+            .store
+            .set_unread(peer_id, if unread { 1 } else { 0 })?;
+        Ok(true)
     }
 
     /// Marks a chat read on the server unless Ghost Mode suppresses read
@@ -1877,6 +2549,26 @@ impl AyuCore {
         Ok(())
     }
 
+    /// Replies to a story with a plain text message. Telegram delivers it as a
+    /// normal `messages.sendMessage` carrying `InputReplyToStory`, so the reply
+    /// appears in the author's chat. Returns `true` once the server accepted it.
+    pub fn telegram_reply_to_story(
+        &self,
+        peer_id: i64,
+        story_id: i64,
+        text: String,
+    ) -> AyuResult<bool> {
+        if text.trim().is_empty() {
+            return Err(AyuError::InvalidArgument("message text is empty".into()));
+        }
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.reply_to_story(peer_id, story_id, &text)?;
+        Ok(true)
+    }
+
     /// Publishes a story on the signed-in account.
     pub fn telegram_send_story(
         &self,
@@ -1900,6 +2592,22 @@ impl AyuCore {
             height,
         )?;
         Ok(())
+    }
+
+    /// Publishes a story on the signed-in account and returns its server id.
+    /// `kind` is `photo` or `video`, `privacy` is `everyone` or `contacts`.
+    pub fn telegram_post_story(
+        &self,
+        kind: String,
+        path: String,
+        caption: String,
+        privacy: String,
+    ) -> AyuResult<i64> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.post_story(&kind, std::path::Path::new(&path), &caption, &privacy)?)
     }
 
     /// Active stories grouped by peer, with chat titles from the local cache.
@@ -1997,6 +2705,107 @@ impl AyuCore {
             .collect())
     }
 
+    /// Downloads Telegram custom emoji documents into `directory`.
+    ///
+    /// The session deduplicates ids, drops non-positive values and clamps the
+    /// batch to 200. Cached files are reused; a missing document or a failed
+    /// download is skipped instead of failing the whole call.
+    pub fn telegram_load_custom_emoji(
+        &self,
+        document_ids: Vec<i64>,
+        directory: String,
+    ) -> AyuResult<Vec<FfiCustomEmojiFile>> {
+        let files = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.load_custom_emoji(&document_ids, std::path::Path::new(&directory))?
+        };
+        Ok(files.into_iter().map(FfiCustomEmojiFile::from).collect())
+    }
+
+    /// Installed regular sticker sets in display order, from
+    /// `messages.getAllStickers`.
+    pub fn telegram_sticker_sets(&self) -> AyuResult<Vec<FfiStickerSet>> {
+        let sets = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.installed_sticker_sets()?
+        };
+        Ok(sets.into_iter().map(ffi_sticker_set).collect())
+    }
+
+    /// Uninstalls one sticker set. Repeating the call is harmless.
+    pub fn telegram_uninstall_sticker_set(&self, id: u64, access_hash: i64) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.uninstall_sticker_set(id, access_hash)?)
+    }
+
+    /// Stores the display order of the installed regular sticker sets.
+    /// `ids` must be non-empty and contain every id at most once.
+    pub fn telegram_reorder_sticker_sets(&self, ids: Vec<u64>) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.reorder_sticker_sets(&ids)?)
+    }
+
+    /// Loads one sticker set for the preview grid. Only metadata is returned;
+    /// preview bytes are fetched separately through the sticker download call.
+    pub fn telegram_sticker_set_preview(
+        &self,
+        id: u64,
+        access_hash: i64,
+    ) -> AyuResult<FfiStickerPreview> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(ffi_sticker_preview(
+            session.sticker_set_preview(id, access_hash)?,
+        ))
+    }
+
+    /// Loads one public sticker set for the preview grid by its short name.
+    ///
+    /// `short_name` may be a bare name (`fluffy_cats`) or a link
+    /// (`t.me/addstickers/fluffy_cats`, `https://t.me/addstickers/fluffy_cats`,
+    /// `tg://addstickers?set=fluffy_cats`). Only metadata is returned; preview
+    /// bytes are fetched separately through the sticker download call.
+    pub fn telegram_sticker_set_preview_by_name(
+        &self,
+        short_name: String,
+    ) -> AyuResult<FfiStickerPreview> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(ffi_sticker_preview(
+            session.sticker_set_preview_by_name(&short_name)?,
+        ))
+    }
+
+    /// Installs one sticker set, optionally into the archived list.
+    pub fn telegram_install_sticker_set(
+        &self,
+        id: u64,
+        access_hash: i64,
+        archived: bool,
+    ) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.install_sticker_set(id, access_hash, archived)?)
+    }
+
     pub fn telegram_download_sticker_thumb(&self, sticker_id: i64, path: String) -> AyuResult<u64> {
         let mut guard = self.lock_telegram();
         let session = guard
@@ -2028,15 +2837,20 @@ impl AyuCore {
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
             session.fetch_contacts()?
         };
-        Ok(contacts
-            .into_iter()
-            .map(|contact| FfiContact {
-                user_id: contact.user_id,
-                name: contact.name,
-                username: contact.username,
-                phone: contact.phone,
-            })
-            .collect())
+        Ok(contacts.into_iter().map(ffi_saved_contact).collect())
+    }
+
+    /// Contacts matching `query` by name or username. An empty query returns
+    /// the whole saved list, so the screen can reuse one call.
+    pub fn telegram_search_contacts(&self, query: String) -> AyuResult<Vec<FfiContact>> {
+        let contacts = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.search_contacts(&query)?
+        };
+        Ok(contacts.into_iter().map(ffi_saved_contact).collect())
     }
 
     /// Viewers of one story (who watched it and which reaction was left).
@@ -2088,6 +2902,27 @@ impl AyuCore {
             .collect())
     }
 
+    /// Whether the signed-in account may post a new message to this chat.
+    pub fn telegram_can_post(&self, chat_id: i64) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.can_post(chat_id)?)
+    }
+
+    /// Default member rights of a group plus the account's own admin flag.
+    pub fn telegram_group_permissions(&self, chat_id: i64) -> AyuResult<FfiGroupPermissions> {
+        let permissions = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.group_permissions(chat_id)?
+        };
+        Ok(permissions.into())
+    }
+
     /// Invites a public username to a group, megagroup or channel.
     pub fn telegram_invite_to_group(
         &self,
@@ -2108,6 +2943,21 @@ impl AyuCore {
             bot: participant.bot,
             admin: participant.admin,
         })
+    }
+
+    /// Removes a chat from the list (users keep a revoked-history delete, groups
+    /// and channels are left) and drops the local row.
+    pub fn telegram_delete_dialog(&self, chat_id: i64) -> AyuResult<bool> {
+        {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.delete_dialog(chat_id)?;
+        }
+        let mut state = self.lock();
+        state.store.delete_chat(chat_id)?;
+        Ok(true)
     }
 
     /// Leaves a group or channel. The local chat row is removed on success so
@@ -2154,6 +3004,66 @@ impl AyuCore {
         Ok(session.export_invite_link(chat_id)?)
     }
 
+    /// All invite links of a group or channel: active rows first, revoked rows
+    /// after them. Fails for accounts without invite-management rights.
+    pub fn telegram_exported_invites(&self, chat_id: i64) -> AyuResult<Vec<FfiInviteLink>> {
+        let links = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.exported_invites(chat_id)?
+        };
+        Ok(links.into_iter().map(Into::into).collect())
+    }
+
+    /// Creates an invite link with an optional name, lifetime and usage cap.
+    ///
+    /// Zero or negative `expire_seconds`/`usage_limit` mean "no limit", matching
+    /// the create dialog; a blank title is omitted by the core.
+    pub fn telegram_create_invite_link(
+        &self,
+        chat_id: i64,
+        title: String,
+        expire_seconds: Option<i64>,
+        usage_limit: Option<i64>,
+    ) -> AyuResult<FfiInviteLink> {
+        let link = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.create_invite_link(chat_id, &title, expire_seconds, usage_limit)?
+        };
+        Ok(link.into())
+    }
+
+    /// Revokes one invite link and returns its new revoked state.
+    pub fn telegram_revoke_invite_link(
+        &self,
+        chat_id: i64,
+        link: String,
+    ) -> AyuResult<FfiInviteLink> {
+        let link = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.revoke_invite_link(chat_id, &link)?
+        };
+        Ok(link.into())
+    }
+
+    /// Removes a revoked invite link from the chat's list.
+    pub fn telegram_delete_revoked_invite(&self, chat_id: i64, link: String) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.delete_revoked_invite(chat_id, &link)?;
+        Ok(())
+    }
+
     /// Renames a group or channel.
     pub fn telegram_edit_chat_title(&self, chat_id: i64, title: String) -> AyuResult<()> {
         let mut guard = self.lock_telegram();
@@ -2171,6 +3081,30 @@ impl AyuCore {
         Ok(())
     }
 
+    /// Renames a group or channel and, when [about] is not blank, replaces its
+    /// description. Returns `true` on success; a server-side permission error
+    /// (for example `CHAT_ADMIN_REQUIRED`) reaches the caller unchanged.
+    pub fn telegram_update_chat_info(
+        &self,
+        chat_id: i64,
+        title: String,
+        about: String,
+    ) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        session.update_chat_info(chat_id, &title, &about)?;
+        drop(guard);
+        let mut state = self.lock();
+        if let Some(chat) = state.store.chat(chat_id)? {
+            let mut updated = chat.clone();
+            updated.title = title.trim().to_string();
+            state.store.upsert_chat(&updated, now_unix_ms())?;
+        }
+        Ok(true)
+    }
+
     /// Sets the slow-mode interval (seconds; 0 disables it).
     pub fn telegram_set_slow_mode(&self, chat_id: i64, seconds: i64) -> AyuResult<()> {
         let mut guard = self.lock_telegram();
@@ -2179,6 +3113,68 @@ impl AyuCore {
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
         session.set_slow_mode(chat_id, seconds)?;
         Ok(())
+    }
+
+    /// Pending join requests of a channel or megagroup.
+    ///
+    /// Fails for accounts without the `invite_users` admin right: the caller
+    /// must treat the error as "section unavailable", not "no requests".
+    pub fn telegram_join_requests(&self, chat_id: i64) -> AyuResult<Vec<FfiJoinRequest>> {
+        let requests = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.join_requests(chat_id)?
+        };
+        Ok(requests.into_iter().map(Into::into).collect())
+    }
+
+    /// Approves (`true`) or declines (`false`) one pending join request.
+    ///
+    /// Returns `false` when the request is no longer pending, which happens
+    /// when another administrator handled it first.
+    pub fn telegram_resolve_join_request(
+        &self,
+        chat_id: i64,
+        user_id: i64,
+        approve: bool,
+    ) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.resolve_join_request(chat_id, user_id, approve)?)
+    }
+
+    /// The last 50 administrator actions of a channel or megagroup, newest
+    /// first. Fails for non-admins so the UI hides the journal.
+    pub fn telegram_admin_log(&self, chat_id: i64) -> AyuResult<Vec<FfiAdminLogEntry>> {
+        let entries = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.admin_log(chat_id)?
+        };
+        Ok(entries.into_iter().map(Into::into).collect())
+    }
+
+    /// Statistics of a channel or megagroup.
+    ///
+    /// Telegram only serves these reports to administrators; everybody else
+    /// gets `CHAT_ADMIN_REQUIRED`, surfaced as a network error so the UI hides
+    /// the section instead of showing zeros. Private chats and basic groups are
+    /// rejected as an invalid argument.
+    pub fn telegram_chat_stats(&self, chat_id: i64) -> AyuResult<FfiChatStats> {
+        let stats = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.chat_stats(chat_id)?
+        };
+        Ok(stats.into())
     }
 
     /// Resolves a username and registers a local chat row for it.
@@ -2389,8 +3385,57 @@ impl AyuCore {
         Ok(())
     }
 
-    /// Adds a user to the contact list.
+    /// Deletes every message up to and including `max_id` on the server and in
+    /// the local cache. The server call revokes the messages for everyone where
+    /// Telegram allows it.
+    pub fn telegram_delete_history(&self, chat_id: i64, max_id: i64) -> AyuResult<()> {
+        if max_id <= 0 {
+            return Err(AyuError::InvalidArgument(
+                "max_id must be a positive message id".into(),
+            ));
+        }
+        {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.delete_history_until(chat_id, max_id)?;
+        }
+        let mut state = self.lock();
+        state.store.delete_messages_until(chat_id, max_id)?;
+        Ok(())
+    }
+
+    /// Imports a phone number into the contact list through
+    /// `contacts.importContacts` and returns the matched Telegram user.
+    ///
+    /// The result has `imported = false` and `user_id = 0` when the number has
+    /// no Telegram account; the caller should show that instead of adding a row.
     pub fn telegram_add_contact(
+        &self,
+        phone: String,
+        first_name: String,
+        last_name: String,
+    ) -> AyuResult<FfiContact> {
+        let contact = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.add_contact(&phone, &first_name, &last_name)?
+        };
+        Ok(FfiContact {
+            user_id: contact.user_id,
+            name: contact.name,
+            username: contact.username,
+            phone: contact.phone,
+            access_hash: contact.access_hash,
+            imported: contact.imported,
+        })
+    }
+
+    /// Adds an already resolved peer to the contact list (profile screen).
+    pub fn telegram_add_contact_for_user(
         &self,
         chat_id: i64,
         first_name: String,
@@ -2401,18 +3446,19 @@ impl AyuCore {
         let session = guard
             .as_mut()
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-        session.add_contact(chat_id, &first_name, &last_name, &phone)?;
+        session.add_contact_for_user(chat_id, &first_name, &last_name, &phone)?;
         Ok(())
     }
 
-    /// Removes a user from the contact list.
-    pub fn telegram_delete_contact(&self, chat_id: i64) -> AyuResult<()> {
+    /// Removes a user from the contact list. `access_hash` comes from
+    /// [`FfiContact`]; zero falls back to the peer cache. Returns `true` after
+    /// the server confirms the call.
+    pub fn telegram_delete_contact(&self, user_id: i64, access_hash: i64) -> AyuResult<bool> {
         let mut guard = self.lock_telegram();
         let session = guard
             .as_mut()
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-        session.delete_contact(chat_id)?;
-        Ok(())
+        Ok(session.delete_contact(user_id, access_hash)?)
     }
 
     /// Who reacted to a message, with the emoji each account left.
@@ -2647,7 +3693,37 @@ impl AyuCore {
         Ok(())
     }
 
-    /// Name, username and phone of the signed-in account.
+    /// Uploads a JPEG/PNG/WebP file as the account's profile photo. The file is
+    /// validated (existence, size, extension) before anything is sent.
+    pub fn telegram_set_own_photo(&self, path: String) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.set_own_photo(std::path::Path::new(&path))?)
+    }
+
+    /// Uploads a JPEG/PNG/WebP file as a group's or channel's photo. The server
+    /// checks the admin right and returns its error unchanged.
+    pub fn telegram_set_chat_photo(&self, chat_id: i64, path: String) -> AyuResult<bool> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.set_chat_photo(chat_id, std::path::Path::new(&path))?)
+    }
+
+    /// Changes the signed-in account's username; `None` clears it. Returns the
+    /// username that is now set (also `None` when cleared).
+    pub fn telegram_update_username(&self, username: Option<String>) -> AyuResult<Option<String>> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.update_username(username)?)
+    }
+
+    /// Name, username, phone and bio of the signed-in account.
     pub fn telegram_self_profile(&self) -> AyuResult<FfiSelfProfile> {
         let mut guard = self.lock_telegram();
         let session = guard
@@ -2659,6 +3735,7 @@ impl AyuCore {
             name: profile.name,
             username: profile.username,
             phone: profile.phone,
+            about: profile.about,
             premium: profile.premium,
         })
     }
@@ -2779,6 +3856,29 @@ impl AyuCore {
         reply_to: Option<i64>,
         silent: bool,
     ) -> AyuResult<FfiMessage> {
+        self.send_text_message(chat_id, text, reply_to, silent, false)
+    }
+
+    /// Sends Markdown text and lets the core turn the markers into Telegram
+    /// formatting entities. Old callers keep using [`Self::telegram_send_text`].
+    pub fn telegram_send_text_formatted(
+        &self,
+        chat_id: i64,
+        text: String,
+        reply_to: Option<i64>,
+        silent: bool,
+    ) -> AyuResult<FfiMessage> {
+        self.send_text_message(chat_id, text, reply_to, silent, true)
+    }
+
+    fn send_text_message(
+        &self,
+        chat_id: i64,
+        text: String,
+        reply_to: Option<i64>,
+        silent: bool,
+        formatted: bool,
+    ) -> AyuResult<FfiMessage> {
         if text.trim().is_empty() {
             return Err(AyuError::InvalidArgument("message text is empty".into()));
         }
@@ -2787,7 +3887,11 @@ impl AyuCore {
             let session = guard
                 .as_mut()
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-            session.send_text(chat_id, &text, reply_to, silent)?
+            if formatted {
+                session.send_text_formatted(chat_id, &text, reply_to, silent)?
+            } else {
+                session.send_text(chat_id, &text, reply_to, silent)?
+            }
         };
         let ffi = FfiMessage {
             id: sent.id,
@@ -2817,6 +3921,22 @@ impl AyuCore {
             }),
             forward_from_name: sent.forward_from_name.clone(),
             forward_from_id: sent.forward_from_id,
+            sender_name: sent.sender_name,
+            anonymous_admin: sent.anonymous_admin,
+            web_title: sent.web_page.as_ref().and_then(|web| web.title.clone()),
+            web_description: sent
+                .web_page
+                .as_ref()
+                .and_then(|web| web.description.clone()),
+            web_url: sent.web_page.as_ref().and_then(|web| web.url.clone()),
+            web_site: sent.web_page.as_ref().and_then(|web| web.site_name.clone()),
+            contact: sent
+                .contact
+                .clone()
+                .map(contact_from_remote)
+                .map(Into::into),
+            dice: sent.dice.clone().map(dice_from_remote).map(Into::into),
+            location: sent.location.clone().map(geo_from_remote).map(Into::into),
         };
         let now = now_unix_ms();
         let mut state = self.lock();
@@ -2910,6 +4030,47 @@ impl AyuCore {
         if let Some(chat) = state.store.chat(chat_id)? {
             let mut chat: FfiChat = chat.into();
             chat.last_message_preview = "Location".to_string();
+            chat.last_message_ts = ffi.sent_at;
+            chat.last_message_id = ffi.id;
+            state.store.upsert_chat(&chat.into(), now)?;
+        }
+        Ok(ffi)
+    }
+
+    /// Shares a phone contact card and stores the local row for the dialog
+    /// preview. Telegram ignores the vCard body, so only the name and the
+    /// number are sent.
+    pub fn telegram_send_contact(
+        &self,
+        chat_id: i64,
+        phone: String,
+        first_name: String,
+        last_name: String,
+    ) -> AyuResult<FfiMessage> {
+        let sent = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.send_contact(chat_id, &phone, &first_name, &last_name)?
+        };
+        let mut ffi = remote_to_ffi(sent, MessageStatus::Sent);
+        // Telegram stores no text for a phone card; a readable name keeps the
+        // local cache and the dialog preview meaningful, like the geo fallback
+        // above.
+        if ffi.text.is_empty() {
+            ffi.text = [first_name.trim(), last_name.trim()]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        let now = now_unix_ms();
+        let mut state = self.lock();
+        state.store.insert_message(&ffi.clone().into())?;
+        if let Some(chat) = state.store.chat(chat_id)? {
+            let mut chat: FfiChat = chat.into();
+            chat.last_message_preview = ffi.text.clone();
             chat.last_message_ts = ffi.sent_at;
             chat.last_message_id = ffi.id;
             state.store.upsert_chat(&chat.into(), now)?;
@@ -3158,6 +4319,9 @@ impl AyuCore {
         if let Some(value) = patch.hide_story_views {
             settings.hide_story_views = value;
         }
+        if let Some(value) = patch.mark_read_after_send {
+            settings.mark_read_after_send = value;
+        }
         let entries: Vec<(&str, &str)> = settings
             .to_pairs()
             .iter()
@@ -3367,6 +4531,50 @@ impl AyuCore {
         }))
     }
 
+    /// Whether the plugin registry is in Safe Mode. Safe Mode disables every
+    /// plugin, and the registry refuses to enable any plugin until it is off.
+    pub fn plugin_safe_mode(&self) -> bool {
+        self.lock().plugins.safe_mode()
+    }
+
+    /// Enters or leaves Safe Mode and persists the registry. Leaving Safe Mode
+    /// only removes the block; it never re-enables a plugin by itself.
+    pub fn plugin_set_safe_mode(&self, enabled: bool) -> AyuResult<bool> {
+        let mut state = self.lock();
+        if enabled {
+            state.plugins.enter_safe_mode();
+        } else {
+            state.plugins.exit_safe_mode();
+        }
+        persist_plugins(&mut state)?;
+        Ok(state.plugins.safe_mode())
+    }
+
+    /// Reports a Python-host failure for a plugin. Uses the same registry
+    /// counter as WASM runs, so Safe Mode auto-disable applies equally.
+    pub fn plugin_report_failure(&self, id: String, error: String) -> AyuResult<FfiPlugin> {
+        let mut state = self.lock();
+        state.plugins.record_crash(&id, error)?;
+        persist_plugins(&mut state)?;
+        state
+            .plugins
+            .get(&id)
+            .map(plugin_view)
+            .ok_or_else(|| AyuError::InvalidArgument("plugin not found".into()))
+    }
+
+    /// Clears the crash budget after a healthy Python run.
+    pub fn plugin_report_success(&self, id: String) -> AyuResult<FfiPlugin> {
+        let mut state = self.lock();
+        state.plugins.record_success(&id)?;
+        persist_plugins(&mut state)?;
+        state
+            .plugins
+            .get(&id)
+            .map(plugin_view)
+            .ok_or_else(|| AyuError::InvalidArgument("plugin not found".into()))
+    }
+
     pub fn plugin_run(&self, id: String, event_json: String) -> AyuResult<String> {
         let (path, entry, runtime, storage_allowed, values) = {
             let state = self.lock();
@@ -3482,6 +4690,39 @@ impl AyuCore {
         Ok(enabled)
     }
 
+    /// How long recalled messages are kept, in days. `0` means unlimited.
+    pub fn anti_recall_retention_days(&self) -> u32 {
+        self.lock()
+            .store
+            .get_setting("privacy.anti_recall_days")
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0)
+    }
+
+    /// Stores the retention window; capped so a typo cannot become "forever".
+    pub fn set_anti_recall_retention(&self, days: u32, now_unix_ms: i64) -> AyuResult<u32> {
+        let days = days.min(3650);
+        let mut state = self.lock();
+        state
+            .store
+            .set_setting("privacy.anti_recall_days", &days.to_string(), now_unix_ms)?;
+        Ok(days)
+    }
+
+    /// Deletes recalled rows older than the configured window and returns how
+    /// many were removed. Live messages are never touched.
+    pub fn prune_anti_recall(&self, now_unix_ms: i64) -> AyuResult<u32> {
+        let days = self.anti_recall_retention_days();
+        if days == 0 {
+            return Ok(0);
+        }
+        let cutoff = now_unix_ms / 1000 - i64::from(days) * 86_400;
+        let removed = self.lock().store.prune_deleted_messages(cutoff)?;
+        Ok(removed.min(u32::MAX as usize) as u32)
+    }
+
     // -------------------------------------------------------- diagnostics
 
     pub fn stats(&self) -> AyuResult<FfiStoreStats> {
@@ -3507,6 +4748,53 @@ impl AyuCore {
 }
 
 impl AyuCore {
+    /// Applies already-drained MTProto updates to the local cache. This is the
+    /// single handler used by `telegram_poll_updates`; tests drive it with
+    /// synthetic updates instead of copying the deletion policy.
+    fn apply_remote_updates(&self, updates: Vec<ayu_mtproto::RemoteUpdate>) -> AyuResult<u32> {
+        let mut state = self.lock();
+        let mut applied = 0u32;
+        for update in updates {
+            match update {
+                ayu_mtproto::RemoteUpdate::NewMessage(remote) => {
+                    let message = remote_to_message(remote, MessageStatus::Sent);
+                    let increment = !message.outgoing;
+                    state.store.record_incoming(&message, increment)?;
+                    applied += 1;
+                }
+                ayu_mtproto::RemoteUpdate::MessageEdited(remote) => {
+                    let message = remote_to_message(remote, MessageStatus::Sent);
+                    state.store.apply_edit(&message)?;
+                    applied += 1;
+                }
+                ayu_mtproto::RemoteUpdate::MessageDeleted { chat_id, ids } => {
+                    if let Some(chat_id) = chat_id {
+                        let keep = state
+                            .store
+                            .get_setting("privacy.anti_recall")
+                            .ok()
+                            .flatten()
+                            .map(|value| value != "false")
+                            .unwrap_or(true);
+                        for id in ids {
+                            if keep {
+                                // Anti-recall: keep the cached text and flag the row.
+                                state.store.mark_message_deleted(chat_id, id)?;
+                            } else {
+                                state.store.delete_message(chat_id, id)?;
+                            }
+                            applied += 1;
+                        }
+                    }
+                }
+                ayu_mtproto::RemoteUpdate::Typing { .. } => {
+                    // Stored session-side; `telegram_typing` reads it directly.
+                }
+            }
+        }
+        Ok(applied)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, CoreState> {
         // A panic in one FFI call must not poison the whole session; recover
         // the inner state instead of aborting every subsequent call.
@@ -3533,6 +4821,145 @@ impl AyuCore {
     }
 }
 
+/// Rewrites the cached folder rows after a create/update/delete. Memberships of
+/// cached chats are recomputed by the next dialog sync; this only keeps the tab
+/// definitions (title, emoticon, order) in step with the server.
+fn replace_folder_rows(
+    state: &mut CoreState,
+    folders: &[ayu_mtproto::RemoteFolder],
+) -> AyuResult<()> {
+    let rows: Vec<FolderSummary> = folders
+        .iter()
+        .map(|folder| FolderSummary {
+            id: folder.id,
+            title: folder.title.clone(),
+            emoticon: folder.emoticon.clone(),
+            sort_order: folder.sort_order,
+            unread_count: 0,
+        })
+        .collect();
+    state.store.replace_folders(&rows)?;
+    Ok(())
+}
+
+/// Local half of `telegram_sync_dialogs`: applies an already fetched snapshot
+/// to SQLite. Kept as a free function so duplicate/retry behaviour can be
+/// tested without a network session. `folders = None` means the folder fetch
+/// failed, so cached definitions and memberships must survive.
+fn apply_dialog_snapshot(
+    state: &mut CoreState,
+    dialogs: &[ayu_mtproto::RemoteDialog],
+    folders: Option<&[ayu_mtproto::RemoteFolder]>,
+    pinned: &[i64],
+) -> AyuResult<u32> {
+    let now = now_unix_ms();
+    for dialog in dialogs {
+        let folder_ids = match folders {
+            Some(folders) => folder_ids_for(folders, dialog),
+            None => state
+                .store
+                .chat(dialog.chat_id)?
+                .map(|chat| chat.folder_ids)
+                .unwrap_or_default(),
+        };
+        // Partial user maps (archived responses) can omit names; never
+        // replace a known title with an empty string.
+        let title = if dialog.title.trim().is_empty() {
+            state
+                .store
+                .chat(dialog.chat_id)?
+                .map(|chat| chat.title)
+                .unwrap_or_default()
+        } else {
+            dialog.title.clone()
+        };
+        let chat = FfiChat {
+            id: dialog.chat_id,
+            kind: match dialog.kind {
+                RemoteChatKind::Private => FfiChatKind::Private,
+                RemoteChatKind::Group => FfiChatKind::Group,
+                RemoteChatKind::Channel => FfiChatKind::Channel,
+                RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
+            },
+            title,
+            last_message_preview: dialog
+                .last_message
+                .as_ref()
+                .map(|message| message.text.clone())
+                .unwrap_or_default(),
+            last_message_ts: dialog
+                .last_message
+                .as_ref()
+                .map(|message| message.sent_at)
+                .unwrap_or(0),
+            last_message_id: dialog
+                .last_message
+                .as_ref()
+                .map(|message| message.id)
+                .unwrap_or(0),
+            unread_count: dialog.unread_count,
+            pinned: dialog.pinned,
+            muted: dialog.muted,
+            archived: dialog.archived,
+            avatar_color: avatar_color(dialog.chat_id),
+            folder_ids: folder_ids.clone(),
+        };
+        state.store.upsert_chat(&chat.clone().into(), now)?;
+        if folders.is_some() {
+            state.store.set_chat_folders(dialog.chat_id, &folder_ids)?;
+        }
+        if let Some(message) = &dialog.last_message {
+            let web_page = message.web_page.as_ref().map(|web| WebPagePreview {
+                title: web.title.clone(),
+                description: web.description.clone(),
+                url: web.url.clone(),
+                site_name: web.site_name.clone(),
+            });
+            state.store.insert_message(&Message {
+                id: message.id,
+                chat_id: message.chat_id,
+                sender_id: message.sender_id,
+                sent_at: message.sent_at,
+                text: message.text.clone(),
+                outgoing: message.outgoing,
+                status: MessageStatus::Sent,
+                reply_to: message.reply_to,
+                media: message.media.clone(),
+                deleted: false,
+                edited: false,
+                reactions: Vec::new(),
+                markup: message.markup.clone(),
+                entities: message.entities.clone(),
+                reply_keyboard: message.reply_keyboard.clone(),
+                forward_from_name: message.forward_from_name.clone(),
+                forward_from_id: message.forward_from_id,
+                sender_name: message.sender_name.clone(),
+                web_page,
+                contact: message.contact.clone().map(contact_from_remote),
+                dice: message.dice.clone().map(dice_from_remote),
+                location: message.location.clone().map(geo_from_remote),
+            })?;
+        }
+    }
+    if !pinned.is_empty() {
+        state.store.apply_pinned_order(pinned)?;
+    }
+    if let Some(folders) = folders {
+        let folder_summaries: Vec<FolderSummary> = folders
+            .iter()
+            .map(|folder| FolderSummary {
+                id: folder.id,
+                title: folder.title.clone(),
+                emoticon: folder.emoticon.clone(),
+                sort_order: folder.sort_order,
+                unread_count: 0,
+            })
+            .collect();
+        state.store.replace_folders(&folder_summaries)?;
+    }
+    Ok(dialogs.len() as u32)
+}
+
 fn ms(value: u64) -> std::time::Duration {
     std::time::Duration::from_millis(value)
 }
@@ -3555,7 +4982,88 @@ fn reaction_settled(message: &ayu_mtproto::RemoteMessage, emoticon: Option<&str>
     }
 }
 
+fn contact_from_remote(value: ayu_mtproto::RemoteContactCard) -> ContactCard {
+    ContactCard {
+        phone: value.phone,
+        first_name: value.first_name,
+        last_name: value.last_name,
+        user_id: value.user_id,
+    }
+}
+
+/// Saved contacts are imported by definition; the flag only distinguishes a
+/// failed `importContacts` match, so list rows always report `true`.
+fn ffi_saved_contact(value: ayu_mtproto::RemoteContact) -> FfiContact {
+    FfiContact {
+        user_id: value.user_id,
+        name: value.name,
+        username: value.username,
+        phone: value.phone,
+        access_hash: value.access_hash,
+        imported: true,
+    }
+}
+
+fn ffi_sticker_set(value: RemoteStickerSet) -> FfiStickerSet {
+    FfiStickerSet {
+        id: value.id,
+        access_hash: value.access_hash,
+        title: value.title,
+        short_name: value.short_name,
+        count: value.count,
+        sort_order: value.sort_order,
+        has_thumb: value.has_thumb,
+        archived: value.archived,
+    }
+}
+
+fn ffi_sticker_preview(value: ayu_mtproto::RemoteStickerPreview) -> FfiStickerPreview {
+    FfiStickerPreview {
+        id: value.id,
+        access_hash: value.access_hash,
+        title: value.title,
+        short_name: value.short_name,
+        set_type: value.set_type,
+        count: value.count,
+        archived: value.archived,
+        stickers: value
+            .stickers
+            .into_iter()
+            .map(|item| FfiStickerItem {
+                id: item.id,
+                access_hash: item.access_hash,
+                emoji: item.emoji,
+                mime_type: item.mime_type,
+                width: item.width,
+                height: item.height,
+            })
+            .collect(),
+    }
+}
+
+fn dice_from_remote(value: ayu_mtproto::RemoteDiceRoll) -> DiceRoll {
+    DiceRoll {
+        emoticon: value.emoticon,
+        value: value.value,
+    }
+}
+
+fn geo_from_remote(value: ayu_mtproto::RemoteGeoPlace) -> GeoPlace {
+    GeoPlace {
+        lat: value.lat,
+        long: value.long,
+        title: value.title,
+        address: value.address,
+    }
+}
+
 fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) -> Message {
+    let web_page = remote.web_page.map(|web| WebPagePreview {
+        title: web.title,
+        description: web.description,
+        url: web.url,
+        site_name: web.site_name,
+    });
     Message {
         id: remote.id,
         chat_id: remote.chat_id,
@@ -3574,12 +5082,24 @@ fn remote_to_message(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) 
         reply_keyboard: remote.reply_keyboard,
         forward_from_name: remote.forward_from_name,
         forward_from_id: remote.forward_from_id,
+        sender_name: remote.sender_name,
+        web_page,
+        contact: remote.contact.map(contact_from_remote),
+        dice: remote.dice.map(dice_from_remote),
+        location: remote.location.map(geo_from_remote),
     }
 }
 
 /// Builds an FFI row directly from the server representation so poll metadata
 /// (which storage does not persist) is not lost.
 fn remote_to_ffi(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) -> FfiMessage {
+    let web_page = remote.web_page.map(|web| WebPagePreview {
+        title: web.title,
+        description: web.description,
+        url: web.url,
+        site_name: web.site_name,
+    });
+    let (web_title, web_description, web_url, web_site) = web_page_fields(web_page);
     FfiMessage {
         id: remote.id,
         chat_id: remote.chat_id,
@@ -3608,6 +5128,15 @@ fn remote_to_ffi(remote: ayu_mtproto::RemoteMessage, status: MessageStatus) -> F
         }),
         forward_from_name: remote.forward_from_name,
         forward_from_id: remote.forward_from_id,
+        sender_name: remote.sender_name,
+        anonymous_admin: remote.anonymous_admin,
+        web_title,
+        web_description,
+        web_url,
+        web_site,
+        contact: remote.contact.map(contact_from_remote).map(Into::into),
+        dice: remote.dice.map(dice_from_remote).map(Into::into),
+        location: remote.location.map(geo_from_remote).map(Into::into),
     }
 }
 
@@ -3763,6 +5292,7 @@ fn media_to_ffi(media: MediaRef) -> FfiMedia {
         duration_secs: media.duration_secs,
         file_name: media.file_name,
         spoiler: media.spoiler,
+        waveform: media.waveform,
     }
 }
 
@@ -3916,6 +5446,78 @@ mod tests {
     }
 
     #[test]
+    fn saved_contact_mapping_keeps_the_access_hash_and_imported_flag() {
+        let contact = ffi_saved_contact(ayu_mtproto::RemoteContact {
+            user_id: 77,
+            name: "Ivan Petrov".into(),
+            username: Some("ivan".into()),
+            phone: Some("+79991234567".into()),
+            access_hash: 424_242,
+        });
+        assert_eq!(77, contact.user_id);
+        assert_eq!("Ivan Petrov", contact.name);
+        assert_eq!(Some("ivan".to_string()), contact.username);
+        assert_eq!(Some("+79991234567".to_string()), contact.phone);
+        assert_eq!(424_242, contact.access_hash);
+        assert!(contact.imported);
+    }
+
+    #[test]
+    fn sticker_set_mapping_preserves_unsigned_ids_and_order() {
+        let remote = RemoteStickerSet {
+            id: 0xFFFF_FFFF_FFFF_FF01,
+            access_hash: 424_242,
+            title: "Пушистые коты".into(),
+            short_name: "fluffy_cats".into(),
+            count: 42,
+            sort_order: 3,
+            has_thumb: true,
+            archived: true,
+        };
+        let set = ffi_sticker_set(remote);
+        assert_eq!(set.id, 0xFFFF_FFFF_FFFF_FF01);
+        assert_eq!(set.access_hash, 424_242);
+        assert_eq!(set.title, "Пушистые коты");
+        assert_eq!(set.short_name, "fluffy_cats");
+        assert_eq!(set.count, 42);
+        assert_eq!(set.sort_order, 3);
+        assert!(set.has_thumb && set.archived);
+    }
+
+    #[test]
+    fn sticker_preview_mapping_keeps_every_sticker_field() {
+        let remote = ayu_mtproto::RemoteStickerPreview {
+            id: 0xFFFF_FFFF_FFFF_FF01,
+            access_hash: 424_242,
+            title: "Stickers".into(),
+            short_name: "sticks".into(),
+            set_type: "regular".into(),
+            count: 130,
+            archived: false,
+            stickers: vec![ayu_mtproto::RemoteStickerItem {
+                id: 7,
+                access_hash: 70,
+                emoji: "🙂".into(),
+                mime_type: "image/webp".into(),
+                width: 512,
+                height: 256,
+            }],
+        };
+        let preview = ffi_sticker_preview(remote);
+        assert_eq!(preview.id, 0xFFFF_FFFF_FFFF_FF01);
+        assert_eq!(preview.access_hash, 424_242);
+        assert_eq!(preview.set_type, "regular");
+        assert_eq!(preview.count, 130);
+        assert!(!preview.archived);
+        assert_eq!(preview.stickers.len(), 1);
+        let item = &preview.stickers[0];
+        assert_eq!((item.id, item.access_hash), (7, 70));
+        assert_eq!(item.emoji, "🙂");
+        assert_eq!(item.mime_type, "image/webp");
+        assert_eq!((item.width, item.height), (512, 256));
+    }
+
+    #[test]
     fn roundtrip_through_facade() {
         let core = memory_core();
         core.upsert_chat(chat(), 1).unwrap();
@@ -3943,6 +5545,15 @@ mod tests {
             reply_keyboard: None,
             forward_from_name: None,
             forward_from_id: None,
+            sender_name: None,
+            anonymous_admin: false,
+            web_title: None,
+            web_description: None,
+            web_url: None,
+            web_site: None,
+            contact: None,
+            dice: None,
+            location: None,
         };
         assert!(core.record_incoming(message.clone(), true).unwrap());
         let page = core.load_messages(1, None, 10).unwrap();
@@ -3951,6 +5562,163 @@ mod tests {
         assert!(core.mark_locally_read(1).unwrap());
         assert_eq!(core.chat(1).unwrap().unwrap().unread_count, 0);
         assert!(core.quick_check().unwrap());
+    }
+
+    #[test]
+    fn web_page_preview_roundtrips_through_the_facade() {
+        let core = memory_core();
+        core.upsert_chat(chat(), 1).unwrap();
+        let mut message = fixture_message(9, 1, "https://example.com/story");
+        message.web_title = Some("Preview title".into());
+        message.web_description = Some("Short description".into());
+        message.web_url = Some("https://example.com/story".into());
+        message.web_site = Some("Example".into());
+        core.record_incoming(message.clone(), false).unwrap();
+
+        let page = core.load_messages(1, None, 10).unwrap();
+        assert_eq!(page.messages, vec![message.clone()]);
+
+        // The flat fields are rebuilt into one preview and back without loss.
+        let domain = Message::from(message.clone());
+        assert_eq!(
+            Some("Preview title"),
+            domain
+                .web_page
+                .as_ref()
+                .and_then(|web| web.title.as_deref())
+        );
+        assert_eq!(FfiMessage::from(domain), message);
+
+        // A plain message stays plain: no empty preview object is invented.
+        let plain = fixture_message(10, 1, "no preview");
+        assert_eq!(None, Message::from(plain.clone()).web_page);
+        assert_eq!(
+            FfiMessage::from(Message::from(plain)),
+            fixture_message(10, 1, "no preview")
+        );
+    }
+
+    /// The edit-history record must tell the UI which attachment a revision
+    /// had, not just its previous text.
+    #[test]
+    fn message_edits_expose_revision_media() {
+        let core = memory_core();
+        core.upsert_chat(chat(), 1).unwrap();
+        let mut original = fixture_message(9, 1, "caption");
+        original.media = Some(FfiMedia {
+            id: "A".into(),
+            kind: FfiMediaKind::Photo,
+            size_bytes: 1024,
+            mime_type: "image/jpeg".into(),
+            width: Some(800),
+            height: Some(600),
+            duration_secs: None,
+            file_name: None,
+            spoiler: false,
+            waveform: None,
+        });
+        core.record_incoming(original.clone(), false).unwrap();
+
+        let mut edited = original;
+        edited.text = "new caption".into();
+        edited.edited = true;
+        core.lock()
+            .store
+            .apply_edit(&Message::from(edited))
+            .unwrap();
+
+        let edits = core.message_edits(1, 9).unwrap();
+        assert_eq!(1, edits.len());
+        assert_eq!("caption", edits[0].text);
+        assert_eq!(Some("A"), edits[0].media_id.as_deref());
+        assert_eq!(Some("photo"), edits[0].media_kind.as_deref());
+    }
+
+    /// Voice waveform bytes cross every layer unchanged: FFI record -> domain
+    /// -> SQLite BLOB -> FFI record.
+    #[test]
+    fn voice_waveform_survives_the_facade_and_storage() {
+        let core = memory_core();
+        core.upsert_chat(chat(), 1).unwrap();
+        let mut note = fixture_message(12, 1, "");
+        note.media = Some(FfiMedia {
+            id: "77".into(),
+            kind: FfiMediaKind::Voice,
+            size_bytes: 2048,
+            mime_type: "audio/ogg".into(),
+            width: None,
+            height: None,
+            duration_secs: Some(4),
+            file_name: None,
+            spoiler: false,
+            waveform: Some(vec![0, 5, 31]),
+        });
+        core.record_incoming(note.clone(), false).unwrap();
+
+        let page = core.load_messages(1, None, 10).unwrap();
+        let stored = page
+            .messages
+            .iter()
+            .find(|row| row.id == 12)
+            .expect("stored voice note");
+        assert_eq!(
+            Some(&vec![0, 5, 31]),
+            stored
+                .media
+                .as_ref()
+                .and_then(|media| media.waveform.as_ref())
+        );
+        assert_eq!(note, *stored);
+        assert_eq!(note, FfiMessage::from(Message::from(note.clone())));
+    }
+
+    #[test]
+    fn cards_roundtrip_through_the_facade() {
+        let core = memory_core();
+        core.upsert_chat(chat(), 1).unwrap();
+        let mut contact = fixture_message(10, 1, "Alice Smith");
+        contact.contact = Some(FfiContactCard {
+            phone: "+15551234567".into(),
+            first_name: "Alice".into(),
+            last_name: "Smith".into(),
+            user_id: 42,
+        });
+        let mut dice = fixture_message(11, 1, "🎲 4");
+        dice.dice = Some(FfiDiceRoll {
+            emoticon: "🎲".into(),
+            value: 4,
+        });
+        let mut venue = fixture_message(12, 1, "Cafe");
+        venue.location = Some(FfiGeoPlace {
+            lat: 55.75,
+            long: 37.62,
+            title: Some("Cafe".into()),
+            address: Some("Main street 1".into()),
+        });
+        for message in [&contact, &dice, &venue] {
+            core.record_incoming(message.clone(), false).unwrap();
+        }
+
+        let page = core.load_messages(1, None, 10).unwrap();
+        assert_eq!(3, page.messages.len());
+        for message in [contact.clone(), dice.clone(), venue.clone()] {
+            assert_eq!(
+                Some(&message),
+                page.messages.iter().find(|row| row.id == message.id)
+            );
+            // FFI -> domain -> FFI keeps every nested record.
+            assert_eq!(message, FfiMessage::from(Message::from(message.clone())));
+        }
+
+        let domain = Message::from(venue);
+        assert_eq!(
+            Some("Main street 1"),
+            domain
+                .location
+                .as_ref()
+                .and_then(|geo| geo.address.as_deref())
+        );
+        assert!((domain.location.as_ref().expect("venue").lat - 55.75).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -3977,6 +5745,44 @@ mod tests {
     }
 
     #[test]
+    fn mark_read_after_send_patch_persists() {
+        let core = memory_core();
+        let updated = core
+            .update_ghost_settings(
+                FfiGhostSettingsPatch {
+                    mark_read_after_send: Some(true),
+                    ..Default::default()
+                },
+                10,
+            )
+            .unwrap();
+        assert!(updated.mark_read_after_send);
+        // The receipt switch is not a suppression flag: hiding reads stays off.
+        assert!(!updated.hide_read_receipts);
+        assert_eq!(
+            Some("true".to_string()),
+            core.get_setting("ghost.mark_read_after_send".into())
+                .unwrap()
+        );
+
+        let updated = core
+            .update_ghost_settings(
+                FfiGhostSettingsPatch {
+                    mark_read_after_send: Some(false),
+                    ..Default::default()
+                },
+                11,
+            )
+            .unwrap();
+        assert!(!updated.mark_read_after_send);
+        assert_eq!(
+            Some("false".to_string()),
+            core.get_setting("ghost.mark_read_after_send".into())
+                .unwrap()
+        );
+    }
+
+    #[test]
     fn lifecycle_transitions_are_exposed() {
         let core = memory_core();
         assert_eq!(core.on_visible(100), vec![FfiLifecycleEffect::ResumeSync]);
@@ -3998,5 +5804,1179 @@ mod tests {
     fn version_is_reported() {
         let core = memory_core();
         assert_eq!(core.core_version(), ayu_core::CORE_VERSION);
+    }
+
+    #[test]
+    fn unconfigured_logout_is_rejected_and_signed_out_state_has_no_profile() {
+        let core = memory_core();
+        let error = core.telegram_logout().unwrap_err();
+        assert!(
+            matches!(&error, AyuError::InvalidArgument(message) if message.contains("Telegram is not configured")),
+            "unexpected logout boundary error: {error:?}"
+        );
+
+        let state = ffi_telegram_state(None);
+        assert_eq!(FfiLoginStep::Idle, state.step);
+        assert!(!state.authorized);
+        assert!(state.me.is_none());
+        assert!(state.phone.is_none());
+        assert!(state.password_hint.is_none());
+    }
+
+    fn python_plugin_manifest(id: &str) -> ayu_plugins::Manifest {
+        ayu_plugins::Manifest {
+            id: id.to_string(),
+            name: "Crash test".into(),
+            version: "1.0.0".into(),
+            author: "tests".into(),
+            description: String::new(),
+            runtime: ayu_plugins::PluginRuntime::Python,
+            entry_point: "main.py".into(),
+            api_version: 1,
+            permissions: Vec::new(),
+            dependencies: Vec::new(),
+            compatibility: Default::default(),
+            icon: None,
+            categories: Vec::new(),
+            python_requirements: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn python_failure_reports_auto_disable_and_persist() {
+        let path = reopen_path("plugin-safe-mode");
+        let core = open_at(&path);
+        let id = "com_ayurust_test_crashes";
+        {
+            let mut state = core.lock();
+            state
+                .plugins
+                .install(
+                    python_plugin_manifest(id),
+                    ayu_plugins::TrustLevel::Approved,
+                    ayu_plugins::PermissionSet::empty(),
+                )
+                .unwrap();
+            state.plugins.enable(id).unwrap();
+            persist_plugins(&mut state).unwrap();
+        }
+
+        for expected in 1..=2u32 {
+            let plugin = core
+                .plugin_report_failure(id.to_string(), format!("boom {expected}"))
+                .unwrap();
+            assert!(plugin.enabled, "plugin disabled too early");
+            assert_eq!(expected, plugin.crash_count);
+            assert_eq!(Some(format!("boom {expected}")), plugin.last_failure);
+        }
+        let disabled = core
+            .plugin_report_failure(id.to_string(), "boom 3".into())
+            .unwrap();
+        assert!(!disabled.enabled, "third crash must auto-disable");
+        assert_eq!(3, disabled.crash_count);
+        assert_eq!(Some("boom 3".to_string()), disabled.last_failure);
+
+        drop(core);
+        let reopened = open_at(&path);
+        let persisted = reopened
+            .plugins()
+            .into_iter()
+            .find(|plugin| plugin.id == id)
+            .expect("plugin persisted");
+        assert!(!persisted.enabled);
+        assert_eq!(3, persisted.crash_count);
+        assert_eq!(Some("boom 3".to_string()), persisted.last_failure);
+
+        let reset = reopened.plugin_report_success(id.to_string()).unwrap();
+        assert_eq!(0, reset.crash_count);
+        assert!(reset.last_failure.is_none());
+        // A success clears the budget but does not silently re-enable a plugin
+        // that Safe Mode already disabled.
+        assert!(!reset.enabled);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn safe_mode_disables_persists_and_blocks_enable() {
+        let path = reopen_path("plugin-safe-mode-toggle");
+        let core = open_at(&path);
+        let ids = ["com_ayurust_safe_a", "com_ayurust_safe_b"];
+        {
+            let mut state = core.lock();
+            for id in ids {
+                state
+                    .plugins
+                    .install(
+                        python_plugin_manifest(id),
+                        ayu_plugins::TrustLevel::Approved,
+                        ayu_plugins::PermissionSet::empty(),
+                    )
+                    .unwrap();
+                state.plugins.enable(id).unwrap();
+            }
+            persist_plugins(&mut state).unwrap();
+        }
+
+        assert!(!core.plugin_safe_mode());
+        assert!(core.plugin_set_safe_mode(true).unwrap());
+        assert!(core.plugin_safe_mode());
+        for plugin in core.plugins() {
+            assert!(!plugin.enabled, "Safe Mode left {} enabled", plugin.id);
+        }
+        assert!(
+            core.plugin_set_enabled(ids[0].to_string(), true).is_err(),
+            "enabling a plugin must fail while Safe Mode is on"
+        );
+
+        drop(core);
+        let reopened = open_at(&path);
+        assert!(reopened.plugin_safe_mode());
+        assert_eq!(2, reopened.plugins().len(), "Safe Mode dropped plugins");
+        assert!(reopened.plugins().iter().all(|plugin| !plugin.enabled));
+
+        assert!(!reopened.plugin_set_safe_mode(false).unwrap());
+        assert!(!reopened.plugin_safe_mode());
+        assert_eq!(2, reopened.plugins().len());
+        assert!(
+            reopened.plugins().iter().all(|plugin| !plugin.enabled),
+            "leaving Safe Mode must not enable plugins"
+        );
+        let enabled = reopened
+            .plugin_set_enabled(ids[0].to_string(), true)
+            .unwrap();
+        assert!(enabled.enabled);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn reopen_path(label: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "ayurust-ffi-{label}-{}-{}.sqlite",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    fn open_at(path: &std::path::Path) -> Arc<AyuCore> {
+        AyuCore::open(path.to_string_lossy().into_owned()).unwrap()
+    }
+
+    fn chat_with_id(id: i64) -> FfiChat {
+        let mut value = chat();
+        value.id = id;
+        value.title = format!("Chat {id}");
+        value
+    }
+
+    fn fixture_message(id: i64, chat_id: i64, text: &str) -> FfiMessage {
+        FfiMessage {
+            id,
+            chat_id,
+            sender_id: Some(2),
+            sent_at: 100,
+            text: text.into(),
+            outgoing: false,
+            status: FfiMessageStatus::Sent,
+            reply_to: None,
+            media: None,
+            deleted: false,
+            edited: false,
+            reactions: Vec::new(),
+            poll: None,
+            grouped_id: None,
+            markup: Vec::new(),
+            entities: Vec::new(),
+            reply_keyboard: None,
+            forward_from_name: None,
+            forward_from_id: None,
+            sender_name: None,
+            anonymous_admin: false,
+            web_title: None,
+            web_description: None,
+            web_url: None,
+            web_site: None,
+            contact: None,
+            dice: None,
+            location: None,
+        }
+    }
+
+    /// A deletion event for a chat we know but a message we never stored must
+    /// not invent a row (and therefore must not appear in history or in the
+    /// deleted-messages viewer) or touch another chat with the same message id.
+    #[test]
+    fn deletion_for_absent_message_creates_no_phantom() {
+        let path = reopen_path("absent-delete");
+        let core = open_at(&path);
+        core.upsert_chat(chat_with_id(1), 1).unwrap();
+        core.upsert_chat(chat_with_id(2), 1).unwrap();
+        core.record_incoming(fixture_message(5, 2, "other chat"), false)
+            .unwrap();
+
+        let applied = core
+            .apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::MessageDeleted {
+                chat_id: Some(1),
+                ids: vec![5],
+            }])
+            .unwrap();
+        assert_eq!(1, applied, "the update itself is consumed");
+        assert!(core.load_messages(1, None, 10).unwrap().messages.is_empty());
+        assert!(core.deleted_messages(100).unwrap().is_empty());
+        let other = core.load_messages(2, None, 10).unwrap();
+        assert_eq!(1, other.messages.len());
+        assert_eq!("other chat", other.messages[0].text);
+        assert!(!other.messages[0].deleted);
+        drop(core);
+
+        let reopened = open_at(&path);
+        assert!(reopened
+            .load_messages(1, None, 10)
+            .unwrap()
+            .messages
+            .is_empty());
+        assert!(reopened.deleted_messages(100).unwrap().is_empty());
+        assert_eq!(
+            1,
+            reopened.load_messages(2, None, 10).unwrap().messages.len()
+        );
+    }
+
+    /// Anti-recall disabled through the real setting: the cached row is
+    /// physically removed, the viewer stays empty and the other chat survives.
+    #[test]
+    fn disabled_anti_recall_removes_message_and_keeps_other_chat() {
+        let path = reopen_path("no-anti-recall");
+        let core = open_at(&path);
+        assert!(core.anti_recall_enabled(), "enabled by default");
+        core.set_anti_recall(false, 10).unwrap();
+        assert!(!core.anti_recall_enabled());
+
+        core.upsert_chat(chat_with_id(1), 1).unwrap();
+        core.upsert_chat(chat_with_id(2), 1).unwrap();
+        core.record_incoming(fixture_message(5, 1, "to remove"), false)
+            .unwrap();
+        core.record_incoming(fixture_message(5, 2, "keep me"), false)
+            .unwrap();
+
+        core.apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::MessageDeleted {
+            chat_id: Some(1),
+            ids: vec![5],
+        }])
+        .unwrap();
+        assert!(core.load_messages(1, None, 10).unwrap().messages.is_empty());
+        assert!(core.deleted_messages(100).unwrap().is_empty());
+        let other = core.load_messages(2, None, 10).unwrap();
+        assert_eq!(1, other.messages.len());
+        assert_eq!("keep me", other.messages[0].text);
+        drop(core);
+
+        let reopened = open_at(&path);
+        assert!(!reopened.anti_recall_enabled());
+        assert!(reopened
+            .load_messages(1, None, 10)
+            .unwrap()
+            .messages
+            .is_empty());
+        assert!(reopened.deleted_messages(100).unwrap().is_empty());
+        assert_eq!(
+            1,
+            reopened.load_messages(2, None, 10).unwrap().messages.len()
+        );
+    }
+
+    /// Default/ON branch control: the row is kept with its text and listed in
+    /// the deleted-messages viewer.
+    #[test]
+    fn default_anti_recall_keeps_deleted_row() {
+        let core = memory_core();
+        assert!(core.anti_recall_enabled());
+        core.upsert_chat(chat_with_id(1), 1).unwrap();
+        core.record_incoming(fixture_message(5, 1, "original"), false)
+            .unwrap();
+
+        core.apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::MessageDeleted {
+            chat_id: Some(1),
+            ids: vec![5],
+        }])
+        .unwrap();
+
+        let kept = core.load_messages(1, None, 10).unwrap();
+        assert_eq!(1, kept.messages.len());
+        assert!(kept.messages[0].deleted);
+        assert_eq!("original", kept.messages[0].text);
+        let deleted = core.deleted_messages(100).unwrap();
+        assert_eq!(1, deleted.len());
+        assert_eq!(1, deleted[0].chat_id);
+        assert_eq!(5, deleted[0].message.id);
+    }
+
+    /// Retention keeps recent recalls and removes only rows older than the
+    /// configured window; unlimited (0) removes nothing.
+    #[test]
+    fn anti_recall_retention_prunes_only_old_rows() {
+        let core = memory_core();
+        core.upsert_chat(chat_with_id(1), 1).unwrap();
+        let mut old = fixture_message(1, 1, "old");
+        old.sent_at = 1_000;
+        core.record_incoming(old, false).unwrap();
+        let mut recent = fixture_message(2, 1, "recent");
+        recent.sent_at = 2_000_000;
+        core.record_incoming(recent, false).unwrap();
+        core.apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::MessageDeleted {
+            chat_id: Some(1),
+            ids: vec![1, 2],
+        }])
+        .unwrap();
+        // Backdate the recall timestamps so the test does not depend on the
+        // wall clock: one recall is old, the other sits inside the window.
+        core.lock()
+            .store
+            .mark_message_deleted_at(1, 1, 1_000)
+            .unwrap();
+        core.lock()
+            .store
+            .mark_message_deleted_at(1, 2, 2_500_000)
+            .unwrap();
+        assert_eq!(2, core.deleted_messages(100).unwrap().len());
+
+        assert_eq!(0, core.anti_recall_retention_days());
+        assert_eq!(0, core.prune_anti_recall(2_500_000_000).unwrap());
+        assert_eq!(7, core.set_anti_recall_retention(7, 10).unwrap());
+        // 2_500_000 s minus 7 days keeps the 2_000_000 row and drops the 1_000.
+        assert_eq!(1, core.prune_anti_recall(2_500_000_000).unwrap());
+        let left = core.deleted_messages(100).unwrap();
+        assert_eq!(1, left.len());
+        assert_eq!(2, left[0].message.id);
+        // The cap bounds a typo instead of accepting "forever".
+        assert_eq!(3650, core.set_anti_recall_retention(99_999, 10).unwrap());
+    }
+
+    /// `chat_id = None` (private chats and basic groups have no channel id in
+    /// the update) must be ignored: message ids alone are ambiguous, so no
+    /// chat may be touched.
+    #[test]
+    fn deletion_without_chat_id_is_ignored() {
+        let core = memory_core();
+        core.upsert_chat(chat_with_id(1), 1).unwrap();
+        core.upsert_chat(chat_with_id(2), 1).unwrap();
+        core.record_incoming(fixture_message(5, 1, "first"), false)
+            .unwrap();
+        core.record_incoming(fixture_message(5, 2, "second"), false)
+            .unwrap();
+
+        let applied = core
+            .apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::MessageDeleted {
+                chat_id: None,
+                ids: vec![5],
+            }])
+            .unwrap();
+        assert_eq!(0, applied);
+        for chat_id in [1, 2] {
+            let page = core.load_messages(chat_id, None, 10).unwrap();
+            assert_eq!(1, page.messages.len());
+            assert!(!page.messages[0].deleted);
+        }
+        assert!(core.deleted_messages(100).unwrap().is_empty());
+    }
+
+    fn assert_chat_read_gate(core: &AyuCore, suppressed: bool) {
+        match core.telegram_mark_read(1) {
+            Ok(value) if suppressed => {
+                assert!(!value, "suppressed mark_read must report false");
+            }
+            Ok(value) => {
+                panic!("allowed mark_read must not send without a session, got {value}")
+            }
+            Err(AyuError::InvalidArgument(message)) if !suppressed => {
+                assert!(
+                    message.contains("Telegram is not configured"),
+                    "unexpected boundary error: {message}"
+                );
+            }
+            Err(error) => {
+                panic!("unexpected mark_read result (suppressed={suppressed}): {error:?}")
+            }
+        }
+    }
+
+    fn assert_story_read_gate(core: &AyuCore, suppressed: bool) {
+        match core.telegram_read_stories(1, 10) {
+            Ok(value) if suppressed => {
+                assert!(!value, "suppressed read_stories must report false");
+            }
+            Ok(value) => {
+                panic!("allowed read_stories must not send without a session, got {value}")
+            }
+            Err(AyuError::InvalidArgument(message)) if !suppressed => {
+                assert!(
+                    message.contains("Telegram is not configured"),
+                    "unexpected boundary error: {message}"
+                );
+            }
+            Err(error) => {
+                panic!("unexpected read_stories result (suppressed={suppressed}): {error:?}")
+            }
+        }
+    }
+
+    /// Offline matrix of the two Ghost switches through the production FFI.
+    /// Suppression returns `Ok(false)`; allowed calls stop at the missing
+    /// session with `InvalidArgument("Telegram is not configured")`. Local chat
+    /// reads never depend on either switch and survive a reopen.
+    #[test]
+    fn ghost_matrix_gates_network_but_not_local_reads() {
+        for (index, (hide_reads, hide_stories)) in
+            [(false, false), (true, false), (false, true), (true, true)]
+                .into_iter()
+                .enumerate()
+        {
+            let path = reopen_path(&format!("ghost-matrix-{index}"));
+            let core = open_at(&path);
+            let updated = core
+                .update_ghost_settings(
+                    FfiGhostSettingsPatch {
+                        hide_read_receipts: Some(hide_reads),
+                        hide_story_views: Some(hide_stories),
+                        ..Default::default()
+                    },
+                    1,
+                )
+                .unwrap();
+            assert_eq!(updated.hide_read_receipts, hide_reads);
+            assert_eq!(updated.hide_story_views, hide_stories);
+
+            core.upsert_chat(chat_with_id(1), 1).unwrap();
+            core.upsert_chat(chat_with_id(2), 1).unwrap();
+            core.record_incoming(fixture_message(5, 1, "one"), true)
+                .unwrap();
+            core.record_incoming(fixture_message(6, 2, "two"), true)
+                .unwrap();
+            assert_eq!(1, core.chat(1).unwrap().unwrap().unread_count);
+            assert_eq!(1, core.chat(2).unwrap().unwrap().unread_count);
+
+            // Local read is a separate call and is not gated by either flag.
+            assert!(core.mark_locally_read(1).unwrap());
+            assert_eq!(0, core.chat(1).unwrap().unwrap().unread_count);
+            assert_eq!(1, core.chat(2).unwrap().unwrap().unread_count);
+
+            assert_chat_read_gate(&core, hide_reads);
+            assert_story_read_gate(&core, hide_stories);
+            drop(core);
+
+            let reopened = open_at(&path);
+            let settings = reopened.ghost_settings();
+            assert_eq!(settings.hide_read_receipts, hide_reads);
+            assert_eq!(settings.hide_story_views, hide_stories);
+            assert_eq!(0, reopened.chat(1).unwrap().unwrap().unread_count);
+            assert_eq!(1, reopened.chat(2).unwrap().unwrap().unread_count);
+            assert_chat_read_gate(&reopened, hide_reads);
+            assert_story_read_gate(&reopened, hide_stories);
+        }
+    }
+
+    fn assert_typing_gate(core: &AyuCore, suppressed: bool) {
+        match core.telegram_send_typing(1) {
+            Ok(value) if suppressed => assert!(!value, "suppressed typing must report false"),
+            Ok(value) => panic!("allowed typing must not send without a session, got {value}"),
+            Err(AyuError::InvalidArgument(message)) if !suppressed => {
+                assert!(
+                    message.contains("Telegram is not configured"),
+                    "unexpected typing boundary error: {message}"
+                );
+            }
+            Err(error) => panic!("unexpected typing result (suppressed={suppressed}): {error:?}"),
+        }
+        let entry = core.ghost_audit(1).pop().expect("typing audit entry");
+        assert_eq!("messages.setTyping", entry.method);
+        assert_eq!(suppressed, entry.suppressed);
+        assert_eq!(suppressed, entry.reason.is_some());
+    }
+
+    fn assert_online_gate(core: &AyuCore, online: bool, suppressed: bool) {
+        match core.telegram_set_online(online) {
+            Ok(value) if suppressed => assert!(!value, "suppressed presence must report false"),
+            Ok(value) => panic!("allowed presence must not send without a session, got {value}"),
+            Err(AyuError::InvalidArgument(message)) if !suppressed => {
+                assert!(
+                    message.contains("Telegram is not configured"),
+                    "unexpected presence boundary error: {message}"
+                );
+            }
+            Err(error) => panic!("unexpected presence result (suppressed={suppressed}): {error:?}"),
+        }
+        let entry = core.ghost_audit(1).pop().expect("presence audit entry");
+        assert_eq!(
+            if online {
+                "account.updateStatus(online)"
+            } else {
+                "account.updateStatus(offline)"
+            },
+            entry.method
+        );
+        assert_eq!(suppressed, entry.suppressed);
+        assert_eq!(suppressed, entry.reason.is_some());
+    }
+
+    fn has_effect(effects: &[FfiLifecycleEffect], expected: FfiLifecycleEffect) -> bool {
+        effects.contains(&expected)
+    }
+
+    /// Typing suppression never touches the local draft; the draft is a store
+    /// setting and survives both decisions and a reopen.
+    #[test]
+    fn typing_gate_never_touches_local_draft() {
+        let path = reopen_path("typing-draft");
+        let core = open_at(&path);
+        core.set_draft(1, "local draft".into()).unwrap();
+        core.set_draft(2, "other draft".into()).unwrap();
+
+        for hide in [false, true] {
+            core.update_ghost_settings(
+                FfiGhostSettingsPatch {
+                    hide_typing: Some(hide),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+            assert_typing_gate(&core, hide);
+            assert_eq!(Some("local draft".to_string()), core.draft(1).unwrap());
+            assert_eq!(Some("other draft".to_string()), core.draft(2).unwrap());
+        }
+        drop(core);
+
+        let reopened = open_at(&path);
+        assert!(reopened.ghost_settings().hide_typing);
+        assert_typing_gate(&reopened, true);
+        assert_eq!(Some("local draft".to_string()), reopened.draft(1).unwrap());
+        assert_eq!(Some("other draft".to_string()), reopened.draft(2).unwrap());
+    }
+
+    /// Presence decisions for every reachable lifecycle state, driven only by
+    /// the real FFI transition methods.
+    #[test]
+    fn presence_matrix_across_lifecycle_states() {
+        for hide in [false, true] {
+            let core = open_at(&reopen_path(&format!("presence-{hide}")));
+            core.update_ghost_settings(
+                FfiGhostSettingsPatch {
+                    hide_online_status: Some(hide),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+
+            // Startup state is Idle.
+            assert_eq!(FfiLifecycleState::Idle, core.lifecycle_state());
+            assert_online_gate(&core, true, hide);
+            assert_online_gate(&core, false, false);
+
+            let effects = core.on_visible(1_000);
+            assert!(has_effect(&effects, FfiLifecycleEffect::ResumeSync));
+            assert_eq!(FfiLifecycleState::Foreground, core.lifecycle_state());
+            // Foreground is online regardless of the hide switch.
+            assert_online_gate(&core, true, false);
+            assert_online_gate(&core, false, false);
+
+            let effects = core.on_hidden(2_000);
+            assert!(has_effect(&effects, FfiLifecycleEffect::PauseSync));
+            assert!(has_effect(
+                &effects,
+                FfiLifecycleEffect::CancelBackgroundWork
+            ));
+            assert_eq!(FfiLifecycleState::Background, core.lifecycle_state());
+            assert_online_gate(&core, true, hide);
+            assert_online_gate(&core, false, false);
+
+            let effects = core.tick(2_000 + 10 * 60 * 1_000);
+            assert!(has_effect(&effects, FfiLifecycleEffect::FlushPendingWrites));
+            assert!(has_effect(&effects, FfiLifecycleEffect::ReleaseCaches));
+            assert_eq!(FfiLifecycleState::Idle, core.lifecycle_state());
+            assert_online_gate(&core, true, hide);
+            assert_online_gate(&core, false, false);
+
+            let effects = core.on_network_lost(2_000 + 10 * 60 * 1_000 + 1_000);
+            assert!(has_effect(&effects, FfiLifecycleEffect::PauseSync));
+            assert!(effects
+                .iter()
+                .any(|effect| matches!(effect, FfiLifecycleEffect::ScheduleReconnect { .. })));
+            assert_eq!(FfiLifecycleState::Reconnecting, core.lifecycle_state());
+            assert_online_gate(&core, true, hide);
+            assert_online_gate(&core, false, false);
+
+            let effects = core.on_network_restored();
+            assert!(has_effect(&effects, FfiLifecycleEffect::CancelReconnect));
+            assert_eq!(FfiLifecycleState::Idle, core.lifecycle_state());
+            assert_online_gate(&core, true, hide);
+            assert_online_gate(&core, false, false);
+
+            let effects = core.on_terminate();
+            assert!(has_effect(&effects, FfiLifecycleEffect::CloseNetwork));
+            assert_eq!(FfiLifecycleState::Terminated, core.lifecycle_state());
+            assert_online_gate(&core, true, hide);
+            assert_online_gate(&core, false, false);
+            // A terminated app is not resurrected by a visibility event.
+            assert!(core.on_visible(2_000 + 10 * 60 * 1_000 + 2_000).is_empty());
+            assert_eq!(FfiLifecycleState::Terminated, core.lifecycle_state());
+        }
+    }
+
+    /// Restore paths: foreground, hidden while offline, idle, plus a re-decision
+    /// with the current hide switch after coming back.
+    #[test]
+    fn presence_restore_paths_redecide_with_current_flag() {
+        let core = open_at(&reopen_path("presence-restore"));
+        core.update_ghost_settings(
+            FfiGhostSettingsPatch {
+                hide_online_status: Some(true),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+
+        // Phase 1: Foreground -> loss -> restore. The restore below is a
+        // synthetic state-machine input, not network traffic.
+        core.on_visible(1_000);
+        core.on_network_lost(2_000);
+        assert_eq!(FfiLifecycleState::Reconnecting, core.lifecycle_state());
+        assert_online_gate(&core, true, true);
+        assert_online_gate(&core, false, false);
+        let effects = core.on_network_restored();
+        assert!(has_effect(&effects, FfiLifecycleEffect::CancelReconnect));
+        assert!(has_effect(&effects, FfiLifecycleEffect::ResumeSync));
+        assert_eq!(FfiLifecycleState::Foreground, core.lifecycle_state());
+        assert_online_gate(&core, true, false);
+        assert_online_gate(&core, false, false);
+
+        // Phase 2: the user leaves while already offline: Foreground ->
+        // on_network_lost -> on_hidden. The flag changes during Reconnecting.
+        core.on_network_lost(3_000);
+        assert_eq!(FfiLifecycleState::Reconnecting, core.lifecycle_state());
+        core.update_ghost_settings(
+            FfiGhostSettingsPatch {
+                hide_online_status: Some(false),
+                ..Default::default()
+            },
+            4,
+        )
+        .unwrap();
+        assert_online_gate(&core, true, false);
+        let effects = core.on_hidden(4_000);
+        assert!(has_effect(
+            &effects,
+            FfiLifecycleEffect::CancelBackgroundWork
+        ));
+        assert_eq!(FfiLifecycleState::Reconnecting, core.lifecycle_state());
+        let effects = core.on_network_restored();
+        assert!(has_effect(&effects, FfiLifecycleEffect::CancelReconnect));
+        assert!(!has_effect(&effects, FfiLifecycleEffect::ResumeSync));
+        assert_eq!(FfiLifecycleState::Background, core.lifecycle_state());
+        // Explicit repeat after the restore with the flag that is current now.
+        assert_online_gate(&core, true, false);
+        core.update_ghost_settings(
+            FfiGhostSettingsPatch {
+                hide_online_status: Some(true),
+                ..Default::default()
+            },
+            5,
+        )
+        .unwrap();
+        // Another explicit repeat, now with the switched flag.
+        assert_online_gate(&core, true, true);
+        assert_online_gate(&core, false, false);
+
+        // Phase 3: Idle restores to Idle.
+        core.on_visible(6_000);
+        core.on_hidden(7_000);
+        core.tick(7_000 + 10 * 60 * 1_000);
+        assert_eq!(FfiLifecycleState::Idle, core.lifecycle_state());
+        core.on_network_lost(7_000 + 10 * 60 * 1_000 + 1_000);
+        let effects = core.on_network_restored();
+        assert!(has_effect(&effects, FfiLifecycleEffect::CancelReconnect));
+        assert_eq!(FfiLifecycleState::Idle, core.lifecycle_state());
+        assert_online_gate(&core, true, true);
+        assert_online_gate(&core, false, false);
+    }
+
+    fn synthetic_message(
+        chat_id: i64,
+        id: i64,
+        text: &str,
+        sent_at: i64,
+    ) -> ayu_mtproto::RemoteMessage {
+        ayu_mtproto::RemoteMessage {
+            id,
+            chat_id,
+            sender_id: Some(chat_id),
+            sent_at,
+            text: text.to_string(),
+            outgoing: false,
+            reply_to: None,
+            media: None,
+            reactions: Vec::new(),
+            poll: None,
+            grouped_id: None,
+            markup: Vec::new(),
+            entities: Vec::new(),
+            reply_keyboard: None,
+            forward_from_name: None,
+            forward_from_id: None,
+            sender_name: None,
+            anonymous_admin: false,
+            web_page: None,
+            contact: None,
+            dice: None,
+            location: None,
+        }
+    }
+
+    fn synthetic_dialog(chat_id: i64, unread: u32, preview: &str) -> ayu_mtproto::RemoteDialog {
+        ayu_mtproto::RemoteDialog {
+            chat_id,
+            kind: RemoteChatKind::Private,
+            title: format!("Chat {chat_id}"),
+            unread_count: unread,
+            pinned: false,
+            archived: false,
+            muted: false,
+            is_bot: false,
+            is_contact: false,
+            is_group: false,
+            is_broadcast: false,
+            // Same message id in every dialog is intentional: the cache key is
+            // (chat_id, message_id), not message_id alone.
+            last_message: Some(synthetic_message(chat_id, 10, preview, 100 + chat_id)),
+        }
+    }
+
+    fn synthetic_folder(id: i64, included_chat: i64) -> ayu_mtproto::RemoteFolder {
+        ayu_mtproto::RemoteFolder {
+            id,
+            title: format!("Folder {id}"),
+            emoticon: None,
+            sort_order: id,
+            pinned_peers: Vec::new(),
+            include_peers: vec![included_chat],
+            exclude_peers: Vec::new(),
+            contacts: false,
+            non_contacts: false,
+            groups: false,
+            broadcasts: false,
+            bots: false,
+            exclude_muted: false,
+            exclude_read: false,
+            exclude_archived: false,
+        }
+    }
+
+    #[test]
+    fn repeated_snapshots_and_updates_do_not_duplicate_or_grow_unread() {
+        let path = reopen_path("sync-idempotent");
+        let core = open_at(&path);
+        let mut dialogs = vec![
+            synthetic_dialog(1, 3, "first"),
+            synthetic_dialog(2, 1, "second"),
+        ];
+        dialogs[0].pinned = true;
+        dialogs[1].pinned = true;
+        let folders = vec![synthetic_folder(7, 1)];
+
+        {
+            let mut state = core.lock();
+            assert_eq!(
+                2,
+                apply_dialog_snapshot(&mut state, &dialogs, Some(&folders), &[2, 1]).unwrap()
+            );
+            // The same snapshot again (reconnect retry) must not grow anything.
+            assert_eq!(
+                2,
+                apply_dialog_snapshot(&mut state, &dialogs, Some(&folders), &[2, 1]).unwrap()
+            );
+            assert_eq!(1, state.store.folders().unwrap().len());
+            assert_eq!(1, state.store.message_count(1).unwrap());
+            assert_eq!(1, state.store.message_count(2).unwrap());
+            let chat = state.store.chat(1).unwrap().unwrap();
+            assert_eq!(3, chat.unread_count);
+            assert_eq!(vec![7], chat.folder_ids);
+            assert!(chat.pinned);
+            // Pinned order from the synthetic snapshot, not the pinned flag alone.
+            let listed = state.store.list_dialogs(false, 0, 10).unwrap();
+            assert_eq!(
+                vec![2, 1],
+                listed.iter().map(|chat| chat.id).collect::<Vec<_>>()
+            );
+        }
+
+        // The update path deduplicates by (chat_id, id) and increments unread
+        // at most once, even when the identical event is delivered twice.
+        for _ in 0..2 {
+            core.apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::NewMessage(
+                synthetic_message(1, 10, "first", 101),
+            )])
+            .unwrap();
+        }
+        {
+            let state = core.lock();
+            assert_eq!(1, state.store.message_count(1).unwrap());
+            assert_eq!(3, state.store.chat(1).unwrap().unwrap().unread_count);
+        }
+
+        drop(core);
+        let reopened = open_at(&path);
+        let mut updated = vec![
+            synthetic_dialog(1, 5, "updated"),
+            synthetic_dialog(2, 1, "second"),
+        ];
+        updated[0].pinned = true;
+        updated[1].pinned = true;
+        {
+            let mut state = reopened.lock();
+            assert_eq!(
+                2,
+                apply_dialog_snapshot(&mut state, &updated, Some(&folders), &[2, 1]).unwrap()
+            );
+            assert_eq!(1, state.store.message_count(1).unwrap());
+            let chat = state.store.chat(1).unwrap().unwrap();
+            assert_eq!("Chat 1", chat.title);
+            assert_eq!(5, chat.unread_count);
+            assert_eq!("updated", chat.last_message_preview);
+            assert_eq!(vec![7], chat.folder_ids);
+            let listed = state.store.list_dialogs(false, 0, 10).unwrap();
+            assert_eq!(
+                vec![2, 1],
+                listed.iter().map(|chat| chat.id).collect::<Vec<_>>()
+            );
+            // History row is kept as-is; the snapshot only refreshes chat state.
+            let page = state.store.load_messages(1, None, 10).unwrap();
+            assert_eq!(1, page.messages.len());
+            assert_eq!("first", page.messages[0].text);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn folder_fetch_failure_keeps_definitions_and_membership_but_empty_success_clears() {
+        let path = reopen_path("sync-folder-failure");
+        let core = open_at(&path);
+        let dialogs = vec![synthetic_dialog(1, 2, "hello")];
+        let folders = vec![synthetic_folder(7, 1)];
+        {
+            let mut state = core.lock();
+            apply_dialog_snapshot(&mut state, &dialogs, Some(&folders), &[]).unwrap();
+            assert_eq!(1, state.store.folders().unwrap().len());
+            assert_eq!(vec![7], state.store.chat(1).unwrap().unwrap().folder_ids);
+        }
+
+        // No fresh folder snapshot (fetch failed): cached definitions and
+        // per-chat membership must survive, including the chat row update.
+        {
+            let mut state = core.lock();
+            apply_dialog_snapshot(&mut state, &dialogs, None, &[]).unwrap();
+            assert_eq!(1, state.store.folders().unwrap().len());
+            assert_eq!(vec![7], state.store.chat(1).unwrap().unwrap().folder_ids);
+        }
+
+        // A successful empty folder list is different: the user really has no
+        // folders, so definitions and memberships are replaced.
+        {
+            let mut state = core.lock();
+            apply_dialog_snapshot(&mut state, &dialogs, Some(&[]), &[]).unwrap();
+            assert!(state.store.folders().unwrap().is_empty());
+            assert!(state.store.chat(1).unwrap().unwrap().folder_ids.is_empty());
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn group_permissions_record_keeps_every_flag() {
+        let mapped: FfiGroupPermissions = ayu_mtproto::RemoteGroupPermissions {
+            can_post: true,
+            can_send_media: false,
+            can_create_polls: true,
+            is_admin: true,
+        }
+        .into();
+        assert_eq!(
+            FfiGroupPermissions {
+                can_post: true,
+                can_send_media: false,
+                can_create_polls: true,
+                is_admin: true,
+            },
+            mapped
+        );
+
+        let none = FfiGroupPermissions::from(ayu_mtproto::RemoteGroupPermissions {
+            can_post: false,
+            can_send_media: false,
+            can_create_polls: false,
+            is_admin: false,
+        });
+        assert!(!none.can_post && !none.can_send_media && !none.can_create_polls && !none.is_admin);
+    }
+
+    #[test]
+    fn join_request_record_keeps_every_field() {
+        let mapped: FfiJoinRequest = ayu_mtproto::RemoteJoinRequest {
+            user_id: 42,
+            name: "Ann Lee".to_string(),
+            username: Some("ann".to_string()),
+            date: 1_700_000_000,
+            bio: Some("Let me in".to_string()),
+        }
+        .into();
+        assert_eq!(
+            FfiJoinRequest {
+                user_id: 42,
+                name: "Ann Lee".to_string(),
+                username: Some("ann".to_string()),
+                date: 1_700_000_000,
+                bio: Some("Let me in".to_string()),
+            },
+            mapped
+        );
+
+        // Optional fields survive as `None`, never as an empty string.
+        let minimal = FfiJoinRequest::from(ayu_mtproto::RemoteJoinRequest {
+            user_id: 7,
+            name: "User 7".to_string(),
+            username: None,
+            date: 0,
+            bio: None,
+        });
+        assert!(minimal.username.is_none());
+        assert!(minimal.bio.is_none());
+        assert_eq!("User 7", minimal.name);
+    }
+
+    #[test]
+    fn admin_log_record_keeps_system_entries() {
+        let mapped: FfiAdminLogEntry = ayu_mtproto::RemoteAdminLogEntry {
+            id: 900,
+            user_name: String::new(),
+            action: "participant_join".to_string(),
+            date: 1_700_000_100,
+        }
+        .into();
+        assert_eq!(
+            FfiAdminLogEntry {
+                id: 900,
+                user_name: String::new(),
+                action: "participant_join".to_string(),
+                date: 1_700_000_100,
+            },
+            mapped
+        );
+        // The action type is passed through verbatim: Rust never localizes it.
+        assert_eq!("participant_join", mapped.action);
+    }
+
+    #[test]
+    fn invite_link_record_keeps_every_field() {
+        let mapped: FfiInviteLink = ayu_mtproto::RemoteInviteLink {
+            link: "https://t.me/+abc".to_string(),
+            title: Some("Launch".to_string()),
+            revoked: true,
+            permanent: false,
+            usage: 3,
+            limit: Some(10),
+            expire_date: Some(1_800_000_000),
+            created_by: Some("Ann Lee".to_string()),
+        }
+        .into();
+        assert_eq!(
+            FfiInviteLink {
+                link: "https://t.me/+abc".to_string(),
+                title: Some("Launch".to_string()),
+                revoked: true,
+                permanent: false,
+                usage: 3,
+                limit: Some(10),
+                expire_date: Some(1_800_000_000),
+                created_by: Some("Ann Lee".to_string()),
+            },
+            mapped
+        );
+
+        // Optional fields survive as `None`, never as zero or an empty string.
+        let minimal = FfiInviteLink::from(ayu_mtproto::RemoteInviteLink {
+            link: "https://t.me/+old".to_string(),
+            title: None,
+            revoked: false,
+            permanent: true,
+            usage: 0,
+            limit: None,
+            expire_date: None,
+            created_by: None,
+        });
+        assert!(minimal.title.is_none());
+        assert!(minimal.limit.is_none());
+        assert!(minimal.expire_date.is_none());
+        assert!(minimal.created_by.is_none());
+    }
+
+    #[test]
+    fn story_reply_rejects_blank_text_before_the_session_is_needed() {
+        let core = memory_core();
+        let blank = core
+            .telegram_reply_to_story(1, 1, "  \n ".into())
+            .expect_err("blank body must be rejected");
+        assert!(matches!(blank, AyuError::InvalidArgument(_)));
+
+        // A non-blank body reaches the session lookup, which is the next guard
+        // when Telegram is not configured.
+        let unconfigured = core
+            .telegram_reply_to_story(1, 1, "hello".into())
+            .expect_err("no session");
+        assert!(matches!(unconfigured, AyuError::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn custom_emoji_file_record_keeps_every_field() {
+        let file = FfiCustomEmojiFile::from(ayu_mtproto::CustomEmojiFile {
+            document_id: 536_000_000_000_000_001,
+            path: "/cache/emoji/536000000000000001.webp".into(),
+            mime_type: "image/webp".into(),
+        });
+        assert_eq!(536_000_000_000_000_001, file.document_id);
+        assert_eq!("/cache/emoji/536000000000000001.webp", file.path);
+        assert_eq!("image/webp", file.mime_type);
+    }
+
+    #[test]
+    fn message_entity_mapping_preserves_the_custom_emoji_document_id() {
+        let entity = MessageEntity {
+            kind: EntityKind::CustomEmoji,
+            offset: 1,
+            length: 2,
+            url: None,
+            document_id: Some(536_000_000_000_000_001),
+        };
+        let ffi = FfiMessageEntity::from(entity.clone());
+        assert_eq!(FfiEntityKind::CustomEmoji, ffi.kind);
+        assert_eq!(Some(536_000_000_000_000_001), ffi.document_id);
+        assert_eq!(entity, MessageEntity::from(ffi));
+    }
+
+    #[test]
+    fn chat_stats_record_keeps_every_field_and_the_growth() {
+        let stats = FfiChatStats::from(ayu_mtproto::RemoteChatStats {
+            broadcast: false,
+            period_min_date: 1_700_000_000,
+            period_max_date: 1_700_086_400,
+            followers: None,
+            views_per_post: None,
+            shares_per_post: None,
+            reactions_per_post: None,
+            enabled_notifications_percent: None,
+            members: Some(ayu_mtproto::RemoteStatValue {
+                current: 150.0,
+                previous: 100.0,
+            }),
+            messages: None,
+            viewers: None,
+            posters: None,
+            top_posters: vec![ayu_mtproto::RemoteTopPoster {
+                user_id: 1,
+                name: "Ann Lee".into(),
+                messages: 120,
+                avg_chars: 34,
+            }],
+            top_admins: vec![ayu_mtproto::RemoteTopAdmin {
+                user_id: 2,
+                name: "@bob".into(),
+                deleted: 3,
+                kicked: 1,
+                banned: 2,
+            }],
+            top_inviters: vec![ayu_mtproto::RemoteTopInviter {
+                user_id: 3,
+                name: String::new(),
+                invited: 18,
+            }],
+            recent_posts: vec![ayu_mtproto::RemotePostInteractions {
+                message_id: 12,
+                views: 300,
+                shares: 8,
+                reactions: 21,
+            }],
+        });
+
+        assert!(!stats.broadcast);
+        assert_eq!(1_700_000_000, stats.period_min_date);
+        assert_eq!(1_700_086_400, stats.period_max_date);
+        assert!(stats.followers.is_none());
+        assert!(stats.enabled_notifications_percent.is_none());
+        assert_eq!(
+            Some(FfiStatValue {
+                current: 150.0,
+                previous: 100.0,
+                growth_percent: 50.0,
+            }),
+            stats.members
+        );
+        assert_eq!(
+            vec![FfiTopPoster {
+                user_id: 1,
+                name: "Ann Lee".into(),
+                messages: 120,
+                avg_chars: 34,
+            }],
+            stats.top_posters
+        );
+        assert_eq!("@bob", stats.top_admins[0].name);
+        assert_eq!(3, stats.top_admins[0].deleted);
+        // Unknown users keep an empty name for the UI's numeric fallback.
+        assert_eq!(String::new(), stats.top_inviters[0].name);
+        assert_eq!(18, stats.top_inviters[0].invited);
+        assert_eq!(
+            vec![FfiPostInteractions {
+                message_id: 12,
+                views: 300,
+                shares: 8,
+                reactions: 21,
+            }],
+            stats.recent_posts
+        );
+    }
+
+    #[test]
+    fn chat_stats_requires_an_open_session() {
+        let core = memory_core();
+        let error = core
+            .telegram_chat_stats(-1_000_000_000_001)
+            .expect_err("no session");
+        assert!(matches!(error, AyuError::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn invalid_proxy_setting_fails_before_creating_a_session() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let core = memory_core();
+        core.set_setting(
+            "network.proxy_url".into(),
+            "http://proxy.example:80".into(),
+            0,
+        )
+        .unwrap();
+        let session = std::env::temp_dir().join(format!(
+            "ayurust-ffi-proxy-{}-{}.session",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let error = core
+            .telegram_open(
+                session.to_string_lossy().into_owned(),
+                1,
+                "0123456789abcdef".into(),
+                vec![0_u8; 32],
+            )
+            .expect_err("invalid proxy must be rejected");
+        assert!(matches!(error, AyuError::InvalidArgument(_)));
+        assert!(!session.exists());
     }
 }

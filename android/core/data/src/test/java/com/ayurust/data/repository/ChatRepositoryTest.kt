@@ -108,8 +108,9 @@ class ChatRepositoryTest {
         override suspend fun telegramSubmitCode(code: String): TelegramAuthState = TelegramAuthState()
         override suspend fun telegramSubmitPassword(password: String): TelegramAuthState =
             TelegramAuthState()
-        override suspend fun telegramQrLogin(exceptIds: List<Long>): com.ayurust.data.model.QrLoginState =
-            com.ayurust.data.model.QrLoginState()
+        override suspend fun telegramQrStart(): com.ayurust.data.model.QrLoginCode =
+            com.ayurust.data.model.QrLoginCode()
+        override suspend fun telegramQrPoll(token: ByteArray): String = "waiting"
         override suspend fun telegramLogout(): TelegramAuthState = TelegramAuthState()
         override suspend fun telegramSyncDialogs(limit: Int): Int = 0
         override suspend fun telegramSyncWarnings(): List<String> = emptyList()
@@ -149,7 +150,17 @@ class ChatRepositoryTest {
             phone: String,
         ) = error("not used")
 
-        override suspend fun telegramDeleteContact(chatId: Long) = error("not used")
+        override suspend fun telegramImportContact(
+            phone: String,
+            firstName: String,
+            lastName: String,
+        ) = error("not used")
+
+        override suspend fun telegramDeleteContact(userId: Long, accessHash: Long) =
+            error("not used")
+
+        override suspend fun telegramSearchContacts(query: String) =
+            emptyList<com.ayurust.data.model.Contact>()
 
         override suspend fun telegramSearchMedia(
             chatId: Long,
@@ -376,6 +387,17 @@ class ChatRepositoryTest {
         override suspend fun uninstallPlugin(id: String) = Unit
         override suspend fun pluginRun(id: String, eventJson: String): String =
             error("not used")
+
+        override suspend fun pluginSafeMode(): Boolean = false
+
+        override suspend fun pluginSetSafeMode(enabled: Boolean): Boolean = enabled
+
+        override suspend fun pluginReportFailure(id: String, error: String): PluginInfo =
+            error("not used")
+
+        override suspend fun pluginReportSuccess(id: String): PluginInfo =
+            error("not used")
+
         override suspend fun pluginPythonScript(
             id: String,
         ): com.ayurust.data.model.PluginScript? = null

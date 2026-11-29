@@ -2,9 +2,15 @@ package com.ayurust.data.bridge
 
 import com.ayurust.data.model.Chat
 import com.ayurust.data.model.ChatKind
+import com.ayurust.data.model.ChatStats
+import com.ayurust.data.model.ContactCard
 import com.ayurust.data.model.CoreLifecycleState
 import com.ayurust.data.model.CoreStats
+import com.ayurust.data.model.CustomEmojiFile
+import com.ayurust.data.model.DiceRoll
+import com.ayurust.data.model.DialogFolder
 import com.ayurust.data.model.Folder
+import com.ayurust.data.model.GeoPlace
 import com.ayurust.data.model.GhostAction
 import com.ayurust.data.model.GhostAuditEntry
 import com.ayurust.data.model.GhostDecision
@@ -22,21 +28,34 @@ import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.PluginPermission
 import com.ayurust.data.model.Poll
 import com.ayurust.data.model.PollOption
-import com.ayurust.data.model.QrLoginState
+import com.ayurust.data.model.PostInteractions
+import com.ayurust.data.model.QrLoginCode
+import com.ayurust.data.model.StatValue
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
+import com.ayurust.data.model.TopAdmin
+import com.ayurust.data.model.TopInviter
+import com.ayurust.data.model.TopPoster
+import com.ayurust.data.model.WebPagePreview
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.ayu_ffi.AyuCore
 import uniffi.ayu_ffi.FfiChat
 import uniffi.ayu_ffi.FfiChatKind
+import uniffi.ayu_ffi.FfiChatStats
+import uniffi.ayu_ffi.FfiContact
+import uniffi.ayu_ffi.FfiContactCard
+import uniffi.ayu_ffi.FfiDiceRoll
+import uniffi.ayu_ffi.FfiDraft
+import uniffi.ayu_ffi.FfiGeoPlace
 import uniffi.ayu_ffi.FfiGhostAction
 import uniffi.ayu_ffi.FfiGhostDecision
 import uniffi.ayu_ffi.FfiGhostSettings
 import uniffi.ayu_ffi.FfiGhostSettingsPatch
 import uniffi.ayu_ffi.FfiInlineButton
 import uniffi.ayu_ffi.FfiInlineButtonKind
+import uniffi.ayu_ffi.FfiInviteLink
 import uniffi.ayu_ffi.FfiLifecycleEffect
 import uniffi.ayu_ffi.FfiQrLogin
 import uniffi.ayu_ffi.FfiLoginStep
@@ -58,6 +77,7 @@ import uniffi.ayu_ffi.FfiReplyButtonKind
 import uniffi.ayu_ffi.FfiPoll
 import uniffi.ayu_ffi.FfiPollOption
 import uniffi.ayu_ffi.FfiReaction
+import uniffi.ayu_ffi.FfiStatValue
 
 /**
  * Production bridge over UniFFI-generated bindings.
@@ -107,6 +127,32 @@ class NativeAyuBridge private constructor(
         }
     }
 
+    override suspend fun telegramDialogFolders(): List<DialogFolder> = call {
+        core.telegramDialogFolders().map { folder ->
+            DialogFolder(
+                id = folder.id,
+                title = folder.title,
+                emoticon = folder.emoticon,
+                includeIds = folder.includePeerIds,
+                excludeIds = folder.excludePeerIds,
+            )
+        }
+    }
+
+    override suspend fun telegramSaveFolder(
+        id: Long,
+        title: String,
+        emoticon: String?,
+        includeIds: List<Long>,
+        excludeIds: List<Long>,
+    ): Long = call {
+        core.telegramSaveFolder(id, title, emoticon, includeIds, excludeIds)
+    }
+
+    override suspend fun telegramDeleteFolder(id: Long): Unit = call {
+        core.telegramDeleteFolder(id)
+    }
+
     override suspend fun chat(id: Long): Chat? = call { core.chat(id)?.toDomain() }
 
     override suspend fun upsertChat(chat: Chat, updatedAt: Long): Unit = call {
@@ -126,10 +172,7 @@ class NativeAyuBridge private constructor(
     }
 
     override suspend fun deleteChat(chatId: Long): Boolean = call {
-        // Deletion is intentionally not exposed until the sync layer can also
-        // delete the server-side dialog. Local-only deletion would resurrect on
-        // the next sync.
-        false
+        core.telegramDeleteDialog(chatId)
     }
 
     override suspend fun loadMessages(
@@ -173,7 +216,12 @@ class NativeAyuBridge private constructor(
 
     override suspend fun messageEdits(chatId: Long, messageId: Long): List<com.ayurust.data.model.MessageEdit> = call {
         core.messageEdits(chatId, messageId).map { edit ->
-            com.ayurust.data.model.MessageEdit(text = edit.text, editedAt = edit.editedAt)
+            com.ayurust.data.model.MessageEdit(
+                text = edit.text,
+                editedAt = edit.editedAt,
+                mediaKind = edit.mediaKind,
+                mediaId = edit.mediaId,
+            )
         }
     }
 
@@ -212,6 +260,7 @@ class NativeAyuBridge private constructor(
                 hideTyping = patch.hideTyping,
                 hideReadReceipts = patch.hideReadReceipts,
                 hideStoryViews = patch.hideStoryViews,
+                markReadAfterSend = patch.markReadAfterSend,
             ),
             nowUnixMs,
         ).toDomain()
@@ -241,6 +290,18 @@ class NativeAyuBridge private constructor(
 
     override suspend fun setAntiRecall(enabled: Boolean, nowUnixMs: Long): Boolean = call {
         core.setAntiRecall(enabled, nowUnixMs)
+    }
+
+    override suspend fun antiRecallRetentionDays(): Int = call {
+        core.antiRecallRetentionDays().toInt()
+    }
+
+    override suspend fun setAntiRecallRetention(days: Int, nowUnixMs: Long): Int = call {
+        core.setAntiRecallRetention(days.toUInt(), nowUnixMs).toInt()
+    }
+
+    override suspend fun pruneAntiRecall(nowUnixMs: Long): Int = call {
+        core.pruneAntiRecall(nowUnixMs).toInt()
     }
 
     override suspend fun lifecycleState(): CoreLifecycleState = call {
@@ -306,8 +367,17 @@ class NativeAyuBridge private constructor(
         core.telegramSubmitPassword(password).toDomain()
     }
 
-    override suspend fun telegramQrLogin(exceptIds: List<Long>): QrLoginState = call {
-        core.telegramQrLogin(exceptIds).toDomain()
+    override suspend fun telegramQrStart(): QrLoginCode = call {
+        core.telegramLoginQrStart().toDomain()
+    }
+
+    override suspend fun telegramQrPoll(token: ByteArray): String = call {
+        core.telegramLoginQrPoll(token)
+    }
+
+    override suspend fun telegramQrAccept(token: ByteArray): Boolean = call {
+        core.telegramLoginQrAccept(token)
+        true
     }
 
     override suspend fun telegramLogout(): TelegramAuthState = call {
@@ -330,8 +400,28 @@ class NativeAyuBridge private constructor(
         core.telegramMarkRead(chatId)
     }
 
+    override suspend fun telegramReadUntil(chatId: Long, messageId: Long): Boolean = call {
+        core.telegramReadUntil(chatId, messageId)
+    }
+
+    override suspend fun telegramSetArchived(chatId: Long, archived: Boolean): Boolean = call {
+        core.telegramSetArchived(chatId, archived)
+    }
+
+    override suspend fun telegramSetDialogUnread(peerId: Long, unread: Boolean): Boolean = call {
+        core.telegramSetDialogUnread(peerId, unread)
+    }
+
     override suspend fun telegramSendTyping(chatId: Long): Boolean = call {
         core.telegramSendTyping(chatId)
+    }
+
+    override suspend fun telegramSaveDraft(chatId: Long, text: String): Boolean = call {
+        core.telegramSaveDraft(chatId, text)
+    }
+
+    override suspend fun telegramDrafts(): List<FfiDraft> = call {
+        core.telegramDrafts()
     }
 
     override suspend fun telegramSetOnline(online: Boolean): Boolean = call {
@@ -379,6 +469,10 @@ class NativeAyuBridge private constructor(
         core.telegramClearHistory(chatId)
     }
 
+    override suspend fun telegramDeleteHistory(chatId: Long, maxId: Long) = call {
+        core.telegramDeleteHistory(chatId, maxId)
+    }
+
     override suspend fun telegramReportSpam(chatId: Long) = call {
         core.telegramReportSpam(chatId)
     }
@@ -396,10 +490,24 @@ class NativeAyuBridge private constructor(
         firstName: String,
         lastName: String,
         phone: String,
-    ) = call { core.telegramAddContact(chatId, firstName, lastName, phone) }
+    ) = call { core.telegramAddContactForUser(chatId, firstName, lastName, phone) }
 
-    override suspend fun telegramDeleteContact(chatId: Long) = call {
-        core.telegramDeleteContact(chatId)
+    override suspend fun telegramImportContact(
+        phone: String,
+        firstName: String,
+        lastName: String,
+    ): com.ayurust.data.model.Contact = call {
+        core.telegramAddContact(phone, firstName, lastName).toDomain()
+    }
+
+    override suspend fun telegramDeleteContact(userId: Long, accessHash: Long): Boolean = call {
+        core.telegramDeleteContact(userId, accessHash)
+    }
+
+    override suspend fun telegramSearchContacts(
+        query: String,
+    ): List<com.ayurust.data.model.Contact> = call {
+        core.telegramSearchContacts(query).map { it.toDomain() }
     }
 
     override suspend fun telegramPinnedMessage(chatId: Long): com.ayurust.data.model.Message? = call {
@@ -453,6 +561,10 @@ class NativeAyuBridge private constructor(
 
     override suspend fun telegramChatTtl(chatId: Long): Long = call {
         core.telegramChatTtl(chatId)
+    }
+
+    override suspend fun telegramChatStats(chatId: Long): ChatStats = call {
+        core.telegramChatStats(chatId).toDomain()
     }
 
     override suspend fun telegramSetChatTtl(chatId: Long, periodSecs: Long) = call {
@@ -536,14 +648,7 @@ class NativeAyuBridge private constructor(
     }
 
     override suspend fun telegramContacts(): List<com.ayurust.data.model.Contact> = call {
-        core.telegramContacts().map { contact ->
-            com.ayurust.data.model.Contact(
-                userId = contact.userId,
-                name = contact.name,
-                username = contact.username,
-                phone = contact.phone,
-            )
-        }
+        core.telegramContacts().map { it.toDomain() }
     }
 
     override suspend fun telegramParticipants(
@@ -558,6 +663,22 @@ class NativeAyuBridge private constructor(
                 bot = participant.bot,
             )
         }
+    }
+
+    override suspend fun telegramCanPost(chatId: Long): Boolean = call {
+        core.telegramCanPost(chatId)
+    }
+
+    override suspend fun telegramGroupPermissions(
+        chatId: Long,
+    ): com.ayurust.data.model.GroupPermissions = call {
+        val permissions = core.telegramGroupPermissions(chatId)
+        com.ayurust.data.model.GroupPermissions(
+            canPost = permissions.canPost,
+            canSendMedia = permissions.canSendMedia,
+            canCreatePolls = permissions.canCreatePolls,
+            isAdmin = permissions.isAdmin,
+        )
     }
 
     override suspend fun telegramInviteToGroup(
@@ -597,8 +718,77 @@ class NativeAyuBridge private constructor(
         core.telegramEditChatTitle(chatId, title)
     }
 
+    override suspend fun telegramUpdateChatInfo(
+        chatId: Long,
+        title: String,
+        about: String,
+    ): Boolean = call {
+        core.telegramUpdateChatInfo(chatId, title, about)
+    }
+
     override suspend fun telegramSetSlowMode(chatId: Long, seconds: Long): Unit = call {
         core.telegramSetSlowMode(chatId, seconds)
+    }
+
+    override suspend fun telegramJoinRequests(
+        chatId: Long,
+    ): List<com.ayurust.data.model.JoinRequest> = call {
+        core.telegramJoinRequests(chatId).map { request ->
+            com.ayurust.data.model.JoinRequest(
+                userId = request.userId,
+                name = request.name,
+                username = request.username,
+                date = request.date,
+                bio = request.bio,
+            )
+        }
+    }
+
+    override suspend fun telegramResolveJoinRequest(
+        chatId: Long,
+        userId: Long,
+        approve: Boolean,
+    ): Boolean = call {
+        core.telegramResolveJoinRequest(chatId, userId, approve)
+    }
+
+    override suspend fun telegramAdminLog(
+        chatId: Long,
+    ): List<com.ayurust.data.model.AdminLogEntry> = call {
+        core.telegramAdminLog(chatId).map { entry ->
+            com.ayurust.data.model.AdminLogEntry(
+                id = entry.id,
+                userName = entry.userName,
+                action = entry.action,
+                date = entry.date,
+            )
+        }
+    }
+
+    override suspend fun telegramExportedInvites(
+        chatId: Long,
+    ): List<com.ayurust.data.model.InviteLink> = call {
+        core.telegramExportedInvites(chatId).map { it.toDomain() }
+    }
+
+    override suspend fun telegramCreateInviteLink(
+        chatId: Long,
+        title: String,
+        expireSeconds: Long?,
+        usageLimit: Long?,
+    ): com.ayurust.data.model.InviteLink = call {
+        core.telegramCreateInviteLink(chatId, title, expireSeconds, usageLimit).toDomain()
+    }
+
+    override suspend fun telegramRevokeInviteLink(
+        chatId: Long,
+        link: String,
+    ): com.ayurust.data.model.InviteLink = call {
+        core.telegramRevokeInviteLink(chatId, link).toDomain()
+    }
+
+    override suspend fun telegramDeleteRevokedInvite(chatId: Long, link: String): Unit = call {
+        core.telegramDeleteRevokedInvite(chatId, link)
     }
 
     override suspend fun telegramStories(): List<com.ayurust.data.model.StoryPeer> = call {
@@ -659,6 +849,14 @@ class NativeAyuBridge private constructor(
         core.telegramReactStory(peerId, storyId, emoticon)
     }
 
+    override suspend fun telegramReplyToStory(
+        peerId: Long,
+        storyId: Long,
+        text: String,
+    ): Boolean = call {
+        core.telegramReplyToStory(peerId, storyId, text)
+    }
+
     override suspend fun telegramRecentStickers(): List<com.ayurust.data.model.Sticker> = call {
         core.telegramRecentStickers().map { sticker ->
             com.ayurust.data.model.Sticker(
@@ -681,6 +879,88 @@ class NativeAyuBridge private constructor(
         core.telegramSendSticker(chatId, stickerId).toDomain()
     }
 
+    override suspend fun stickerSets(): List<com.ayurust.data.model.StickerSet> = call {
+        core.telegramStickerSets().map { set ->
+            com.ayurust.data.model.StickerSet(
+                id = set.id,
+                accessHash = set.accessHash,
+                title = set.title,
+                count = set.count.toInt(),
+                hasThumb = set.hasThumb,
+                archived = set.archived,
+            )
+        }
+    }
+
+    override suspend fun uninstallStickerSet(id: ULong, accessHash: Long): Boolean = call {
+        core.telegramUninstallStickerSet(id, accessHash)
+    }
+
+    override suspend fun reorderStickerSets(ids: List<ULong>): Boolean = call {
+        core.telegramReorderStickerSets(ids)
+    }
+
+    override suspend fun stickerSetPreview(
+        id: ULong,
+        accessHash: Long,
+    ): com.ayurust.data.model.StickerPreview = call {
+        core.telegramStickerSetPreview(id, accessHash).let { preview ->
+            com.ayurust.data.model.StickerPreview(
+                id = preview.id,
+                accessHash = preview.accessHash,
+                title = preview.title,
+                shortName = preview.shortName,
+                setType = preview.setType,
+                count = preview.count.toInt(),
+                archived = preview.archived,
+                stickers = preview.stickers.map { item ->
+                    com.ayurust.data.model.StickerItem(
+                        id = item.id,
+                        accessHash = item.accessHash,
+                        emoji = item.emoji,
+                        mimeType = item.mimeType,
+                        width = item.width.toInt(),
+                        height = item.height.toInt(),
+                    )
+                },
+            )
+        }
+    }
+
+    override suspend fun stickerSetPreviewByName(
+        shortName: String,
+    ): com.ayurust.data.model.StickerPreview = call {
+        core.telegramStickerSetPreviewByName(shortName).let { preview ->
+            com.ayurust.data.model.StickerPreview(
+                id = preview.id,
+                accessHash = preview.accessHash,
+                title = preview.title,
+                shortName = preview.shortName,
+                setType = preview.setType,
+                count = preview.count.toInt(),
+                archived = preview.archived,
+                stickers = preview.stickers.map { item ->
+                    com.ayurust.data.model.StickerItem(
+                        id = item.id,
+                        accessHash = item.accessHash,
+                        emoji = item.emoji,
+                        mimeType = item.mimeType,
+                        width = item.width.toInt(),
+                        height = item.height.toInt(),
+                    )
+                },
+            )
+        }
+    }
+
+    override suspend fun installStickerSet(
+        id: ULong,
+        accessHash: Long,
+        archived: Boolean,
+    ): Boolean = call {
+        core.telegramInstallStickerSet(id, accessHash, archived)
+    }
+
     override suspend fun telegramSendStory(
         path: String,
         isVideo: Boolean,
@@ -697,6 +977,15 @@ class NativeAyuBridge private constructor(
             width.toUInt(),
             height.toUInt(),
         )
+    }
+
+    override suspend fun telegramPostStory(
+        kind: String,
+        path: String,
+        caption: String,
+        privacy: String,
+    ): Long = call {
+        core.telegramPostStory(kind, path, caption, privacy)
     }
 
     override suspend fun telegramDeleteMessage(chatId: Long, messageId: Long): Unit = call {
@@ -720,6 +1009,15 @@ class NativeAyuBridge private constructor(
         core.telegramSendText(chatId, text, replyTo, silent).toDomain()
     }
 
+    override suspend fun telegramSendTextFormatted(
+        chatId: Long,
+        text: String,
+        replyTo: Long?,
+        silent: Boolean,
+    ): Message = call {
+        core.telegramSendTextFormatted(chatId, text, replyTo, silent).toDomain()
+    }
+
     override suspend fun telegramDownloadThumbnail(
         chatId: Long,
         messageId: Long,
@@ -731,6 +1029,19 @@ class NativeAyuBridge private constructor(
 
     override suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean = call {
         core.telegramDownloadAvatar(chatId, path)
+    }
+
+    override suspend fun loadCustomEmoji(
+        documentIds: List<Long>,
+        directory: String,
+    ): List<CustomEmojiFile> = call {
+        core.telegramLoadCustomEmoji(documentIds, directory).map { file ->
+            CustomEmojiFile(
+                documentId = file.documentId,
+                path = file.path,
+                mimeType = file.mimeType,
+            )
+        }
     }
 
     override suspend fun telegramSendVoice(
@@ -786,6 +1097,18 @@ class NativeAyuBridge private constructor(
         core.telegramUpdateProfile(firstName, lastName, about)
     }
 
+    override suspend fun telegramUpdateUsername(username: String?): String? = call {
+        core.telegramUpdateUsername(username)
+    }
+
+    override suspend fun telegramSetOwnPhoto(path: String): Boolean = call {
+        core.telegramSetOwnPhoto(path)
+    }
+
+    override suspend fun telegramSetChatPhoto(chatId: Long, path: String): Boolean = call {
+        core.telegramSetChatPhoto(chatId, path)
+    }
+
     override suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile = call {
         core.telegramSelfProfile().let { profile ->
             com.ayurust.data.model.SelfProfile(
@@ -793,6 +1116,7 @@ class NativeAyuBridge private constructor(
                 name = profile.name,
                 username = profile.username,
                 phone = profile.phone,
+                bio = profile.about,
                 premium = profile.premium,
             )
         }
@@ -946,6 +1270,15 @@ class NativeAyuBridge private constructor(
         core.telegramSendLocation(chatId, latitude, longitude).toDomain()
     }
 
+    override suspend fun telegramSendContact(
+        chatId: Long,
+        phone: String,
+        firstName: String,
+        lastName: String,
+    ): Message = call {
+        core.telegramSendContact(chatId, phone, firstName, lastName).toDomain()
+    }
+
     override suspend fun plugins(): List<PluginInfo> = call {
         core.plugins().map(FfiPlugin::toDomain)
     }
@@ -992,6 +1325,22 @@ class NativeAyuBridge private constructor(
         core.pluginRun(id, eventJson)
     }
 
+    override suspend fun pluginSafeMode(): Boolean = call {
+        core.pluginSafeMode()
+    }
+
+    override suspend fun pluginSetSafeMode(enabled: Boolean): Boolean = call {
+        core.pluginSetSafeMode(enabled)
+    }
+
+    override suspend fun pluginReportFailure(id: String, error: String): PluginInfo = call {
+        core.pluginReportFailure(id, error).toDomain()
+    }
+
+    override suspend fun pluginReportSuccess(id: String): PluginInfo = call {
+        core.pluginReportSuccess(id).toDomain()
+    }
+
     override suspend fun trustedSigners(): List<String> = call {
         core.trustedSigners()
     }
@@ -1033,6 +1382,16 @@ class NativeAyuBridge private constructor(
         }
     }
 }
+
+private fun FfiContact.toDomain(): com.ayurust.data.model.Contact =
+    com.ayurust.data.model.Contact(
+        userId = userId,
+        name = name,
+        username = username,
+        phone = phone,
+        accessHash = accessHash,
+        imported = imported,
+    )
 
 private fun FfiChat.toDomain(): Chat = Chat(
     id = id,
@@ -1105,6 +1464,26 @@ private fun FfiMessage.toDomain(): Message = Message(
     markup = markup.map { row -> row.map { it.toDomain() } },
     forwardFromName = forwardFromName,
     forwardFromId = forwardFromId,
+    senderName = senderName,
+    anonymousAdmin = anonymousAdmin,
+    webPage = WebPagePreview.from(
+        title = webTitle,
+        description = webDescription,
+        url = webUrl,
+        siteName = webSite,
+    ),
+    contact = contact?.let {
+        ContactCard(
+            phone = it.phone,
+            firstName = it.firstName,
+            lastName = it.lastName,
+            userId = it.userId,
+        )
+    },
+    dice = dice?.let { DiceRoll(emoticon = it.emoticon, value = it.value) },
+    location = location?.let {
+        GeoPlace(lat = it.lat, long = it.long, title = it.title, address = it.address)
+    },
     replyKeyboard = replyKeyboard?.map { row ->
         row.map { button ->
             com.ayurust.data.model.ReplyButton(
@@ -1143,6 +1522,7 @@ private fun FfiMessage.toDomain(): Message = Message(
             offset = entity.offset.toInt(),
             length = entity.length.toInt(),
             url = entity.url,
+            documentId = entity.documentId,
         )
     },
 )
@@ -1200,6 +1580,10 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
             durationSecs = media.durationSecs?.toUInt(),
             fileName = media.fileName,
             spoiler = media.spoiler,
+            waveform = media.waveform
+                .takeIf { it.isNotEmpty() }
+                ?.map { it.toByte() }
+                ?.toByteArray(),
         )
     },
     deleted = deleted,
@@ -1216,6 +1600,24 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
     markup = markup.map { row -> row.map { it.toFfi() } },
     forwardFromName = forwardFromName,
     forwardFromId = forwardFromId,
+    senderName = senderName,
+    anonymousAdmin = anonymousAdmin,
+    webTitle = webPage?.title,
+    webDescription = webPage?.description,
+    webUrl = webPage?.url,
+    webSite = webPage?.siteName,
+    contact = contact?.let {
+        FfiContactCard(
+            phone = it.phone,
+            firstName = it.firstName,
+            lastName = it.lastName,
+            userId = it.userId,
+        )
+    },
+    dice = dice?.let { FfiDiceRoll(emoticon = it.emoticon, value = it.value) },
+    location = location?.let {
+        FfiGeoPlace(lat = it.lat, long = it.long, title = it.title, address = it.address)
+    },
     replyKeyboard = replyKeyboard?.map { row ->
         row.map { button ->
             FfiReplyButton(
@@ -1254,6 +1656,7 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
             offset = entity.offset.toUInt(),
             length = entity.length.toUInt(),
             url = entity.url,
+            documentId = entity.documentId,
         )
     },
 )
@@ -1319,13 +1722,27 @@ private fun FfiMedia.toDomain(): MediaRef = MediaRef(
     durationSecs = durationSecs?.toInt(),
     fileName = fileName,
     spoiler = spoiler,
+    waveform = waveform?.map { it.toInt() and 0xFF } ?: emptyList(),
 )
+
+private fun FfiInviteLink.toDomain(): com.ayurust.data.model.InviteLink =
+    com.ayurust.data.model.InviteLink(
+        link = link,
+        title = title,
+        revoked = revoked,
+        permanent = permanent,
+        usage = usage,
+        limit = limit,
+        expireDate = expireDate,
+        createdBy = createdBy,
+    )
 
 private fun FfiGhostSettings.toDomain(): GhostSettings = GhostSettings(
     hideOnlineStatus = hideOnlineStatus,
     hideTyping = hideTyping,
     hideReadReceipts = hideReadReceipts,
     hideStoryViews = hideStoryViews,
+    markReadAfterSend = markReadAfterSend,
 )
 
 private fun GhostAction.toFfi(): FfiGhostAction = when (this) {
@@ -1360,10 +1777,10 @@ private fun FfiTelegramState.toDomain(): TelegramAuthState = TelegramAuthState(
     passwordHint = passwordHint,
 )
 
-private fun FfiQrLogin.toDomain(): QrLoginState = QrLoginState(
+private fun FfiQrLogin.toDomain(): QrLoginCode = QrLoginCode(
+    token = token,
     url = url,
-    expiresAt = expiresAt,
-    auth = state.toDomain(),
+    expiresAt = expires,
 )
 
 private fun FfiPluginPermission.toDomain(): PluginPermission =
@@ -1406,4 +1823,59 @@ private fun FfiMessageSearchHit.toDomain(): MessageSearchHit = MessageSearchHit(
     sentAt = sentAt,
     outgoing = outgoing,
     preview = preview,
+)
+
+private fun FfiStatValue.toDomain(): StatValue = StatValue(
+    current = current,
+    previous = previous,
+    growthPercent = growthPercent,
+)
+
+private fun FfiChatStats.toDomain(): ChatStats = ChatStats(
+    broadcast = broadcast,
+    // The FFI layer carries unix seconds in an Int; the domain keeps Long so
+    // every other timestamp in the app has the same type.
+    periodMinDate = periodMinDate.toLong(),
+    periodMaxDate = periodMaxDate.toLong(),
+    followers = followers?.toDomain(),
+    viewsPerPost = viewsPerPost?.toDomain(),
+    sharesPerPost = sharesPerPost?.toDomain(),
+    reactionsPerPost = reactionsPerPost?.toDomain(),
+    enabledNotificationsPercent = enabledNotificationsPercent,
+    members = members?.toDomain(),
+    messages = messages?.toDomain(),
+    viewers = viewers?.toDomain(),
+    posters = posters?.toDomain(),
+    topPosters = topPosters.map { poster ->
+        TopPoster(
+            userId = poster.userId,
+            name = poster.name,
+            messages = poster.messages,
+            avgChars = poster.avgChars,
+        )
+    },
+    topAdmins = topAdmins.map { admin ->
+        TopAdmin(
+            userId = admin.userId,
+            name = admin.name,
+            deleted = admin.deleted,
+            kicked = admin.kicked,
+            banned = admin.banned,
+        )
+    },
+    topInviters = topInviters.map { inviter ->
+        TopInviter(
+            userId = inviter.userId,
+            name = inviter.name,
+            invited = inviter.invited,
+        )
+    },
+    recentPosts = recentPosts.map { post ->
+        PostInteractions(
+            messageId = post.messageId,
+            views = post.views,
+            shares = post.shares,
+            reactions = post.reactions,
+        )
+    },
 )

@@ -9,11 +9,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
@@ -82,30 +84,37 @@ private val DarkColors = darkColorScheme(
     onTertiary = Color(0xFF3C0D0A),
     tertiaryContainer = Color(0xFF4E1A17),
     onTertiaryContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF0E1621),
-    onBackground = Color(0xFFE9EFF5),
-    surface = Color(0xFF17212B),
-    onSurface = Color(0xFFE9EFF5),
-    surfaceVariant = Color(0xFF1F2B38),
-    onSurfaceVariant = Color(0xFF98A8B7),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFF2F2F7),
+    surface = Color(0xFF000000),
+    onSurface = Color(0xFFF2F2F7),
+    surfaceVariant = Color(0xFF1C1C1E),
+    onSurfaceVariant = Color(0xFF8E8E93),
     surfaceTint = Color(0xFF66B8F5),
-    inverseSurface = Color(0xFFE9EFF5),
-    inverseOnSurface = Color(0xFF1B2733),
-    error = Color(0xFFFFB4AB),
+    inverseSurface = Color(0xFFF2F2F7),
+    inverseOnSurface = Color(0xFF1C1C1E),
+    error = Color(0xFFFF453A),
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF5C1A17),
     onErrorContainer = Color(0xFFFFDAD6),
-    outline = Color(0xFF3C4B5A),
-    outlineVariant = Color(0xFF26333F),
+    outline = Color(0xFF3A3A3C),
+    outlineVariant = Color(0xFF2C2C2E),
     scrim = Color(0xFF000000),
-    surfaceBright = Color(0xFF24313D),
-    surfaceDim = Color(0xFF0E1621),
-    surfaceContainerLowest = Color(0xFF0B121A),
-    surfaceContainerLow = Color(0xFF1A2530),
-    surfaceContainer = Color(0xFF1E2A36),
-    surfaceContainerHigh = Color(0xFF24313E),
-    surfaceContainerHighest = Color(0xFF2A3847),
+    surfaceBright = Color(0xFF1C1C1E),
+    surfaceDim = Color(0xFF000000),
+    surfaceContainerLowest = Color(0xFF050505),
+    surfaceContainerLow = Color(0xFF0C0C0D),
+    surfaceContainer = Color(0xFF141416),
+    surfaceContainerHigh = Color(0xFF1C1C1E),
+    surfaceContainerHighest = Color(0xFF242426),
 )
+
+/**
+ * Palette for an imported `.attheme`, built on top of the built-in schemes so
+ * slots the file does not define keep sensible values.
+ */
+fun telegramThemePalette(theme: TelegramThemeFile): TelegramThemePalette =
+    theme.toPalette(LightColors, DarkColors)
 
 /**
  * Compact scale tuned for a messenger: dense metadata at 11-13sp, 16sp chat
@@ -174,6 +183,29 @@ private val AyuTypography = Typography(
 )
 
 /**
+ * Base typography with every style switched to the user's font. Sizes, weights,
+ * line heights and letter spacing stay exactly as the built-in scale defines
+ * them, so a custom font only changes the typeface.
+ */
+private fun Typography.withFontFamily(fontFamily: FontFamily): Typography = Typography(
+    displayLarge = displayLarge.copy(fontFamily = fontFamily),
+    displayMedium = displayMedium.copy(fontFamily = fontFamily),
+    displaySmall = displaySmall.copy(fontFamily = fontFamily),
+    headlineLarge = headlineLarge.copy(fontFamily = fontFamily),
+    headlineMedium = headlineMedium.copy(fontFamily = fontFamily),
+    headlineSmall = headlineSmall.copy(fontFamily = fontFamily),
+    titleLarge = titleLarge.copy(fontFamily = fontFamily),
+    titleMedium = titleMedium.copy(fontFamily = fontFamily),
+    titleSmall = titleSmall.copy(fontFamily = fontFamily),
+    bodyLarge = bodyLarge.copy(fontFamily = fontFamily),
+    bodyMedium = bodyMedium.copy(fontFamily = fontFamily),
+    bodySmall = bodySmall.copy(fontFamily = fontFamily),
+    labelLarge = labelLarge.copy(fontFamily = fontFamily),
+    labelMedium = labelMedium.copy(fontFamily = fontFamily),
+    labelSmall = labelSmall.copy(fontFamily = fontFamily),
+)
+
+/**
  * Accent palettes for chat bubbles, links and selected controls. Containers and
  * "on" colours are derived from the primary so a new swatch needs one value per
  * theme only.
@@ -184,7 +216,7 @@ enum class AyuAccent(val light: Color, val dark: Color) {
     PURPLE(Color(0xFF8A63D2), Color(0xFFB79CE8)),
     ORANGE(Color(0xFFE07B39), Color(0xFFF2A96B)),
     PINK(Color(0xFFD24B8A), Color(0xFFF08CBB)),
-    RED(Color(0xFFD9564F), Color(0xFFFF8E86)),
+    RED(Color(0xFFE53935), Color(0xFFFF5A52)),
     TEAL(Color(0xFF2E9E9E), Color(0xFF6FD0CF)),
 }
 
@@ -194,16 +226,25 @@ enum class AyuAccent(val light: Color, val dark: Color) {
  *
  * [textScale] is a user multiplier on top of the system font scale, so chat and
  * interface text can be resized without editing every screen's typography.
+ *
+ * [importedTheme] replaces the built-in palette with the colours of a Telegram
+ * `.attheme` file; its own light/dark detection wins over [darkTheme] so the
+ * canvas the author picked stays intact.
+ *
+ * [fontFamily] replaces the typeface of every typography style when the user
+ * picked a custom font; null keeps the platform font.
  */
 @Composable
 fun AyuTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     textScale: Float = 1f,
-    accent: AyuAccent = AyuAccent.BLUE,
+    accent: AyuAccent = AyuAccent.RED,
+    importedTheme: TelegramThemePalette? = null,
+    fontFamily: FontFamily? = null,
     content: @Composable () -> Unit,
 ) {
-    val base = if (darkTheme) DarkColors else LightColors
-    val colors = if (accent == AyuAccent.BLUE) {
+    val base = importedTheme?.scheme ?: if (darkTheme) DarkColors else LightColors
+    val colors = if (importedTheme != null || accent == AyuAccent.BLUE) {
         base
     } else {
         val primary = if (darkTheme) accent.dark else accent.light
@@ -228,15 +269,19 @@ fun AyuTheme(
         )
     }
     val view = LocalView.current
+    val typography = remember(fontFamily) {
+        fontFamily?.let { family -> AyuTypography.withFontFamily(family) } ?: AyuTypography
+    }
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars =
+                !(importedTheme?.dark ?: darkTheme)
         }
     }
     MaterialTheme(
         colorScheme = colors,
-        typography = AyuTypography,
+        typography = typography,
     ) {
         if (textScale == 1f) {
             content()

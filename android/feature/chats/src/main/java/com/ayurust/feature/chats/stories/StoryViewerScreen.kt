@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,13 +18,18 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
@@ -46,11 +52,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -81,10 +92,14 @@ fun StoryViewerScreen(
     onPrevious: () -> Unit,
     onRetry: () -> Unit,
     onReact: (String) -> Unit,
+    onReplyDraftChange: (String) -> Unit = {},
+    onSendReply: () -> Unit = {},
     onOpenViewers: () -> Unit = {},
     onCloseViewers: () -> Unit = {},
 ) {
     val strings = LocalUiStrings.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val peer = state.activePeerId?.let { id -> state.peers.firstOrNull { it.peerId == id } }
         ?: return
     val story = peer.stories.getOrNull(state.index) ?: return
@@ -94,13 +109,34 @@ fun StoryViewerScreen(
     var videoPlaying by remember(key) { mutableStateOf(true) }
     var videoAttempt by remember(key) { androidx.compose.runtime.mutableIntStateOf(0) }
     var playbackError by remember(key) { mutableStateOf<String?>(null) }
+    var replyFocused by remember { mutableStateOf(false) }
     val photoProgress = remember(key) { Animatable(0f) }
 
     LaunchedEffect(key, media?.path) {
         playbackError = null
-        if (media != null && !media.isVideo) {
+    }
+
+    // A focused reply composer holds the photo: its timer and the progress bar
+    // restart when the field loses focus.
+    LaunchedEffect(key, media?.path, replyFocused) {
+        if (media != null && !media.isVideo && !replyFocused) {
             photoProgress.snapTo(0f)
             photoProgress.animateTo(1f, tween(durationMillis = 5_000, easing = LinearEasing))
+        }
+    }
+
+    // Swiping to another story drops the composer (the ViewModel clears the
+    // draft), so the focus and the keyboard go with it.
+    LaunchedEffect(key) {
+        focusManager.clearFocus()
+        replyFocused = false
+    }
+
+    // A successful reply clears the draft; drop focus so the keyboard closes.
+    LaunchedEffect(state.repliesSent) {
+        if (state.repliesSent > 0) {
+            focusManager.clearFocus()
+            keyboard?.hide()
         }
     }
 
@@ -132,7 +168,7 @@ fun StoryViewerScreen(
             media.isVideo -> StoryVideo(
                 media = media,
                 attempt = videoAttempt,
-                paused = !videoPlaying,
+                paused = !videoPlaying || replyFocused,
                 onProgress = { videoProgress = it },
                 onFinished = onNext,
                 onError = { message -> playbackError = message },
@@ -141,6 +177,7 @@ fun StoryViewerScreen(
             else -> StoryPhoto(
                 media = media,
                 story = story,
+                paused = replyFocused,
                 onFinished = onNext,
             )
         }
@@ -245,38 +282,64 @@ fun StoryViewerScreen(
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
-        }
-
-        if (story.caption.isNotBlank()) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
-                        ),
-                    )
-                    .padding(horizontal = 16.dp, vertical = 22.dp),
-            ) {
+            if (state.readStatus == StoryReadStatus.FAILED) {
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = story.caption,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
+                    text = strings.storyReadFailed,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(50))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
 
-        StoryReactions(
-            chosen = story.sentReaction,
-            error = state.reactionError,
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (story.caption.isBlank()) 26.dp else 104.dp),
-            onReact = onReact,
-        )
+                .fillMaxWidth()
+                .imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (story.caption.isNotBlank()) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
+                            ),
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text(
+                        text = story.caption,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            StoryReactions(
+                chosen = story.sentReaction,
+                error = state.reactionError,
+                onReact = onReact,
+            )
+
+            Spacer(Modifier.height(10.dp))
+            StoryReplyBar(
+                draft = state.replyDraft,
+                sending = state.sendingReply,
+                error = state.replyError,
+                onDraftChange = onReplyDraftChange,
+                onSend = onSendReply,
+                onFocusChange = { replyFocused = it },
+            )
+            Spacer(Modifier.height(12.dp))
+        }
     }
 
     val viewers = state.viewers
@@ -375,6 +438,107 @@ private fun StoryReactions(
 }
 
 
+/**
+ * Compact reply composer pinned to the bottom of the viewer. The field and the
+ * send button are disabled while a reply is in flight, and the button also
+ * stays inert for a whitespace-only draft.
+ */
+@Composable
+private fun StoryReplyBar(
+    draft: String,
+    sending: Boolean,
+    error: String?,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onFocusChange: (Boolean) -> Unit,
+) {
+    val strings = LocalUiStrings.current
+    val sendEnabled = canSendStoryReply(draft, sending)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.4f))
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+            ) {
+                if (draft.isEmpty()) {
+                    Text(
+                        text = strings.reply,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.55f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = onDraftChange,
+                    enabled = !sending,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = if (sending) {
+                            Color.White.copy(alpha = 0.6f)
+                        } else {
+                            Color.White
+                        },
+                    ),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = { if (sendEnabled) onSend() },
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onFocusChange(it.isFocused) },
+                )
+            }
+            Spacer(Modifier.size(8.dp))
+            if (sending) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .padding(10.dp),
+                    color = Color.White.copy(alpha = 0.85f),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                IconButton(onClick = onSend, enabled = sendEnabled) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = strings.reply,
+                        tint = if (sendEnabled) {
+                            Color.White
+                        } else {
+                            Color.White.copy(alpha = 0.35f)
+                        },
+                    )
+                }
+            }
+        }
+        error?.let { message ->
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.85f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun StoryProgress(count: Int, index: Int, currentProgress: Float) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
@@ -398,14 +562,22 @@ private fun StoryProgress(count: Int, index: Int, currentProgress: Float) {
 }
 
 @Composable
-private fun StoryPhoto(media: StoryMedia, story: Story, onFinished: () -> Unit) {
+private fun StoryPhoto(
+    media: StoryMedia,
+    story: Story,
+    paused: Boolean,
+    onFinished: () -> Unit,
+) {
     val strings = LocalUiStrings.current
     val ratio = story.media?.let { ref ->
         val width = ref.width ?: 0
         val height = ref.height ?: 0
         if (width > 0 && height > 0) width.toFloat() / height.toFloat() else null
     }
-    LaunchedEffect(media.path) {
+    // Typing a reply holds the story: the five-second timer restarts when the
+    // composer loses focus.
+    LaunchedEffect(media.path, paused) {
+        if (paused) return@LaunchedEffect
         delay(5_000)
         onFinished()
     }

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.ayurust.data.model.MediaKind
 import com.ayurust.data.model.Story
 import com.ayurust.data.model.StoryPeer
+import com.ayurust.data.repository.StoriesGateway
 import com.ayurust.data.repository.TelegramRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -39,26 +40,39 @@ data class StoriesUiState(
     val loadingStory: String? = null,
     /** Download failure for the current story. */
     val storyError: String? = null,
-    /** Ghost Mode suppressed the read receipt for the open story. */
-    val ghostSuppressed: Boolean = false,
+    /** Read-receipt result for the story on screen; see [StoryReadTracker]. */
+    val readStatus: StoryReadStatus = StoryReadStatus.IDLE,
     /** A story is being uploaded right now. */
     val addingStory: Boolean = false,
     val addError: String? = null,
+    /** Server id of the last story published from the composer. */
+    val addedStoryId: Long? = null,
     /** Failure of the last story reaction, shown inside the viewer. */
     val reactionError: String? = null,
+    /** Draft of the reply composer, bound to the story on screen. */
+    val replyDraft: String = "",
+    /** A reply for the current story is in flight. */
+    val sendingReply: Boolean = false,
+    /** Failure of the last reply attempt, shown next to the composer. */
+    val replyError: String? = null,
+    /** Successful replies; the viewer hides the keyboard when it grows. */
+    val repliesSent: Int = 0,
     /** Viewers dialog: `null` closed, otherwise the fetched (possibly empty) list. */
     val viewers: List<com.ayurust.data.model.StoryViewer>? = null,
     val viewersLoading: Boolean = false,
     val viewersError: String? = null,
-)
+) {
+    /** True only when the core explicitly suppressed the receipt (Ghost Mode). */
+    val ghostSuppressed: Boolean get() = readStatus == StoryReadStatus.SUPPRESSED
+}
 
 /**
  * Story list and viewer state. One instance lives for the whole activity so the
  * chat-list strip and the viewer share the same cache and read state.
  */
 class StoriesViewModel(
-    private val telegram: TelegramRepository,
-    private val resolver: android.content.ContentResolver,
+    private val telegram: StoriesGateway,
+    private val resolver: android.content.ContentResolver?,
     cacheDir: File,
 ) : ViewModel() {
 
@@ -69,6 +83,11 @@ class StoriesViewModel(
 
     private val inFlight = mutableMapOf<String, Job>()
     private var lastRefreshMs = 0L
+
+    /** Keeps the read receipt bound to the visible story. */
+    private val readTracker = StoryReadTracker { view ->
+        telegram.readStories(view.peerId, view.maxReadId)
+    }
 
     init {
         refresh()
@@ -86,11 +105,35 @@ class StoriesViewModel(
             _state.update { it.copy(loading = true, error = null) }
             try {
                 val peers = telegram.stories().getOrThrow()
+                var rebind = false
                 _state.update { current ->
-                    current.copy(peers = peers, loading = false, error = null)
+                    val refresh = applyStoryRefresh(current, peers)
+                    if (refresh.viewChanged) rebind = true
+                    current.copy(
+                        peers = refresh.peers,
+                        loading = false,
+                        error = null,
+                        activePeerId = refresh.activePeerId,
+                        index = refresh.index,
+                        readStatus = if (refresh.keepReadStatus) {
+                            current.readStatus
+                        } else {
+                            StoryReadStatus.IDLE
+                        },
+                        replyDraft = if (refresh.viewChanged) "" else current.replyDraft,
+                        replyError = if (refresh.viewChanged) null else current.replyError,
+                    )
                 }
-                // Keep the open viewer in sync when a refresh lands mid-view.
-                _state.value.activePeerId?.let { peerId -> ensureCurrentStory(peerId) }
+                val activeId = _state.value.activePeerId
+                if (activeId != null) {
+                    ensureCurrentStory(activeId)
+                }
+                if (rebind) {
+                    // The story at this index changed (or the author is gone):
+                    // drop the previous receipt instead of relabelling the new view.
+                    readTracker.leave()
+                    if (activeId != null) markCurrentRead()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -109,7 +152,9 @@ class StoriesViewModel(
                 activePeerId = peerId,
                 index = start,
                 storyError = null,
-                ghostSuppressed = false,
+                readStatus = StoryReadStatus.IDLE,
+                replyDraft = "",
+                replyError = null,
             )
         }
         ensureCurrentStory(peerId)
@@ -117,7 +162,17 @@ class StoriesViewModel(
     }
 
     fun close() {
-        _state.update { it.copy(activePeerId = null, index = 0, storyError = null) }
+        readTracker.leave()
+        _state.update {
+            it.copy(
+                activePeerId = null,
+                index = 0,
+                storyError = null,
+                readStatus = StoryReadStatus.IDLE,
+                replyDraft = "",
+                replyError = null,
+            )
+        }
         inFlight.values.forEach { it.cancel() }
         inFlight.clear()
     }
@@ -127,7 +182,15 @@ class StoriesViewModel(
         val current = _state.value
         val peer = activePeer(current) ?: return
         if (current.index + 1 < peer.stories.size) {
-            _state.update { it.copy(index = it.index + 1, storyError = null) }
+            _state.update {
+                it.copy(
+                    index = it.index + 1,
+                    storyError = null,
+                    readStatus = StoryReadStatus.IDLE,
+                    replyDraft = "",
+                    replyError = null,
+                )
+            }
         } else {
             val nextPeer = nextPeerWithStories(current, peer.peerId)
             if (nextPeer == null) {
@@ -135,7 +198,14 @@ class StoriesViewModel(
                 return
             }
             _state.update {
-                it.copy(activePeerId = nextPeer.peerId, index = 0, storyError = null)
+                it.copy(
+                    activePeerId = nextPeer.peerId,
+                    index = 0,
+                    storyError = null,
+                    readStatus = StoryReadStatus.IDLE,
+                    replyDraft = "",
+                    replyError = null,
+                )
             }
         }
         ensureCurrentStory(_state.value.activePeerId ?: return)
@@ -147,12 +217,27 @@ class StoriesViewModel(
         val current = _state.value
         val peer = activePeer(current) ?: return
         if (current.index > 0) {
-            _state.update { it.copy(index = it.index - 1, storyError = null) }
+            _state.update {
+                it.copy(
+                    index = it.index - 1,
+                    storyError = null,
+                    readStatus = StoryReadStatus.IDLE,
+                    replyDraft = "",
+                    replyError = null,
+                )
+            }
         } else {
             val previousPeer = previousPeerWithStories(current, peer.peerId) ?: return
             val lastIndex = previousPeer.stories.lastIndex.coerceAtLeast(0)
             _state.update {
-                it.copy(activePeerId = previousPeer.peerId, index = lastIndex, storyError = null)
+                it.copy(
+                    activePeerId = previousPeer.peerId,
+                    index = lastIndex,
+                    storyError = null,
+                    readStatus = StoryReadStatus.IDLE,
+                    replyDraft = "",
+                    replyError = null,
+                )
             }
         }
         ensureCurrentStory(_state.value.activePeerId ?: return)
@@ -165,6 +250,10 @@ class StoriesViewModel(
      */
     fun addStory(uri: android.net.Uri, isVideo: Boolean) {
         if (_state.value.addingStory) return
+        val resolver = resolver ?: run {
+            _state.update { it.copy(addError = "file picker is unavailable") }
+            return
+        }
         _state.update { it.copy(addingStory = true, addError = null) }
         viewModelScope.launch {
             val extension = if (isVideo) "mp4" else "jpg"
@@ -229,6 +318,78 @@ class StoriesViewModel(
 
     fun clearAddError() {
         _state.update { it.copy(addError = null) }
+    }
+
+    /** Consumes the one-shot "story published" signal after the UI shows it. */
+    fun consumeAddedStory() {
+        _state.update { it.copy(addedStoryId = null) }
+    }
+
+    /**
+     * Publishes a picked photo or video with a caption and audience. The file is
+     * copied into the app cache, uploaded and then deleted; validation runs
+     * before the upload so oversized or empty files cost no bandwidth. Progress
+     * is indeterminate because the FFI upload is one blocking call.
+     */
+    fun publishStory(
+        uri: android.net.Uri,
+        kind: StoryKind,
+        caption: String,
+        privacy: StoryPrivacy,
+        mimeType: String? = null,
+    ) {
+        if (_state.value.addingStory) return
+        val resolver = resolver ?: run {
+            _state.update { it.copy(addError = "file picker is unavailable") }
+            return
+        }
+        if (StoryComposerRules.captionError(caption) != null) {
+            _state.update { it.copy(addError = "story caption is too long") }
+            return
+        }
+        _state.update { it.copy(addingStory = true, addError = null, addedStoryId = null) }
+        viewModelScope.launch {
+            val extension = StoryComposerRules.fileExtension(mimeType, kind)
+            val target = File(outboxDir, "story_${System.currentTimeMillis()}.$extension")
+            try {
+                val copied = withContext(Dispatchers.IO) {
+                    outboxDir.mkdirs()
+                    resolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    target.length()
+                }
+                check(copied > 0L) { "could not read the selected file" }
+                val fileError = StoryComposerRules.fileError(target.name, null, copied)
+                if (fileError != null) {
+                    error(
+                        when (fileError) {
+                            StoryFileError.TOO_LARGE -> "story file is larger than 20 MB"
+                            StoryFileError.EMPTY_FILE -> "story file is empty"
+                            StoryFileError.UNSUPPORTED_TYPE -> "choose a photo or video"
+                        },
+                    )
+                }
+                val storyId = telegram
+                    .postStory(kind.wire, target.absolutePath, caption.trim(), privacy.wire)
+                    .getOrThrow()
+                _state.update {
+                    it.copy(addingStory = false, addError = null, addedStoryId = storyId)
+                }
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        addingStory = false,
+                        addError = error.message ?: "story was not published",
+                    )
+                }
+            } finally {
+                withContext(Dispatchers.IO) { target.delete() }
+            }
+        }
     }
 
     /** Toggles the account's reaction to the open story. */
@@ -303,6 +464,58 @@ class StoriesViewModel(
                     }
                 },
             )
+        }
+    }
+
+    /** Updates the reply draft of the story on screen. */
+    fun updateReplyDraft(draft: String) {
+        _state.update { it.copy(replyDraft = draft, replyError = null) }
+    }
+
+    /**
+     * Sends the reply draft to the story on screen. The draft is cleared only
+     * while that same story is still visible, so a late answer cannot wipe a
+     * reply typed after swiping to another story.
+     */
+    fun sendReply() {
+        val current = _state.value
+        if (current.sendingReply) return
+        val peer = activePeer(current) ?: return
+        val story = peer.stories.getOrNull(current.index) ?: return
+        val view = currentStoryView(current) ?: return
+        val payload = storyReplyPayload(current.replyDraft) ?: return
+        _state.update { it.copy(sendingReply = true, replyError = null) }
+        viewModelScope.launch {
+            try {
+                val sent = telegram.replyToStory(peer.peerId, story.id, payload).getOrThrow()
+                check(sent) { "reply was not sent" }
+                _state.update { state ->
+                    val stillShowing = currentStoryView(state) == view
+                    state.copy(
+                        sendingReply = false,
+                        replyError = null,
+                        replyDraft = if (stillShowing) "" else state.replyDraft,
+                        repliesSent = if (stillShowing) {
+                            state.repliesSent + 1
+                        } else {
+                            state.repliesSent
+                        },
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update { state ->
+                    state.copy(
+                        sendingReply = false,
+                        replyError = if (currentStoryView(state) == view) {
+                            error.message ?: "reply was not sent"
+                        } else {
+                            state.replyError
+                        },
+                    )
+                }
+            }
         }
     }
 
@@ -400,32 +613,57 @@ class StoriesViewModel(
 
     /**
      * Sends a read receipt for the visible story. Rust applies the Ghost policy
-     * and returns `false` when story views are hidden; the UI then states that
-     * the view was not sent instead of pretending otherwise.
+     * and returns `false` when story views are hidden, `true` when the call was
+     * sent, and an error when the request failed; the three cases are kept
+     * apart on screen.
+     *
+     * The local read mark advances before the call, so a transport failure
+     * neither loses the viewer's progress nor claims Ghost Mode protected it.
      */
     private fun markCurrentRead() {
         val state = _state.value
         val peer = activePeer(state) ?: return
         val story = peer.stories.getOrNull(state.index) ?: return
+        val view = StoryReadView(peer.peerId, story.id, story.id)
+        readTracker.enter(view)
+        advanceLocalRead(peer.peerId, story.id)
+        _state.update { it.copy(readStatus = readTracker.status) }
         viewModelScope.launch {
-            val sent = runCatching { telegram.readStories(peer.peerId, story.id).getOrThrow() }
-                .getOrDefault(false)
+            val status = readTracker.mark(view) ?: return@launch
             _state.update { current ->
-                val updatedPeers = current.peers.map { candidate ->
-                    if (candidate.peerId != peer.peerId) {
-                        candidate
+                if (isShowing(current, view)) {
+                    current.copy(readStatus = status)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    /** Local progress first: the viewer must not lose it when the network fails. */
+    private fun advanceLocalRead(peerId: Long, storyId: Long) {
+        _state.update { current ->
+            current.copy(
+                peers = current.peers.map { peer ->
+                    if (peer.peerId != peerId) {
+                        peer
                     } else {
-                        candidate.copy(
-                            maxReadId = maxOf(candidate.maxReadId, story.id),
-                            stories = candidate.stories.map { item ->
-                                if (item.id <= story.id) item.copy(viewed = true) else item
+                        peer.copy(
+                            maxReadId = maxOf(peer.maxReadId, storyId),
+                            stories = peer.stories.map { item ->
+                                if (item.id <= storyId) item.copy(viewed = true) else item
                             },
                         )
                     }
-                }
-                current.copy(peers = updatedPeers, ghostSuppressed = !sent)
-            }
+                },
+            )
         }
+    }
+
+    /** True when [view] is the story currently occupying the viewer slot. */
+    private fun isShowing(state: StoriesUiState, view: StoryReadView): Boolean {
+        val current = currentStoryView(state) ?: return false
+        return current.peerId == view.peerId && current.storyId == view.storyId
     }
 
     private fun storyFile(peerId: Long, story: Story): File {

@@ -3,7 +3,9 @@
 > **Device performance numbers are not claimed yet.** Host-side storage numbers
 > are recorded below; Android startup/frame/battery budgets still need a named
 > reference device and a benchmark build. This file is the measurement
-> contract, not a marketing page.
+> contract, not a marketing page. The latest emulator-only evidence, baseline
+> profile details and remaining blockers are in
+> [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md); those numbers are provisional.
 
 ## Budgets (targets, not guarantees)
 

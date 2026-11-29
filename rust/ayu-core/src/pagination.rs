@@ -192,6 +192,11 @@ mod tests {
             reply_keyboard: None,
             forward_from_name: None,
             forward_from_id: None,
+            sender_name: None,
+            web_page: None,
+            contact: None,
+            dice: None,
+            location: None,
         }
     }
 
