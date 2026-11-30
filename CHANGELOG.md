@@ -9,6 +9,13 @@ the release script appends one patch version per build.
 - Animated TGS/WebM engine, notification expansion and the remaining master-plan
   stages.
 
+## 0.1.6 — 2026-11-30
+
+### Added
+- Targeted dialog-row refresh from UniFFI read/message callbacks; the app no
+  longer reloads the whole dialog page for every update.
+- Open-chat message updates arrive through the same callback path.
+
 ## 0.1.5 — 2026-11-30
 
 ### Added
