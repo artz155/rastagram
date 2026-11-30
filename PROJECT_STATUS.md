@@ -38,6 +38,12 @@ Last updated: 2026-11-30
   and contain only their declared native ABIs. Update install over 0.1.6 kept
   `firstInstallTime`/app data; a logged-in session could not be tested because
   the emulator has no authenticated account.
+* 0.1.8 is the update-compatible build: same `com.ayurust.app` package and
+  cert, versionCode 9. A separate `debug-updates/0.1.8 debug-update.apk`
+  (`com.ayurust.app.debug`, same cert, code 9) updates an older debug install
+  in place; verified on the emulator with `firstInstallTime` unchanged. Debug
+  and release packages have separate Android data directories, so a release
+  APK can never inherit a debug build's session.
 
 ## Current increment: profile galleries, server music and event-driven reads
 
