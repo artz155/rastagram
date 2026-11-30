@@ -119,8 +119,8 @@ bridge call fails with "Rust core is not available" because the old
 
 ```powershell
 python scripts\verify-apk.py `
-  "C:\Users\...\AyuRust-0.1.3-<build-id>-universal-release.apk" `
-  "C:\Users\...\AyuRust-0.1.2-release.apk"
+  "C:\Users\...\0.1.6 uni.apk" `
+  "C:\Users\...\0.1.5 uni.apk"
 ```
 
 The script prints versionCode/versionName, APK SHA-256, `classes.dex`, both
@@ -153,7 +153,13 @@ For every patch use the release script, not a raw Gradle command:
 The script builds `:app:assembleRelease`, signs with
 `android/keystore.properties` when present (otherwise the local debug key for
 testing), and copies the result to
-`%USERPROFILE%\Desktop\релизы приложух\AyuRust-<version>-release.apk`.
+`%USERPROFILE%\Desktop\релизы приложух\<version> uni.apk` (or `arm.apk` /
+`x86.apk` for ABI builds). The folder keeps **one file per version and ABI**:
+build the universal APK with `-Abi universal`, then `-Abi arm64-v8a` and
+`-Abi x86_64` with `-Bump none -Force` when hardware splits are published.
+Run `.\scripts\organize-releases.ps1` after a group of builds; it keeps the
+newest universal per version, keeps the complete universal/arm/x86 triple for
+the latest version, removes duplicate build IDs and renames the survivors.
 It refuses to overwrite an existing file unless `-Force` is passed, so patched
 APKs never share a name.
 

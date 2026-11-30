@@ -5,9 +5,10 @@ Builds, signs and names an AyuRust release with a unique version.
 .DESCRIPTION
 Reads android/version.properties, bumps it (patch by default), builds the
 release APK, signs it with the configured release keystore or the local debug
-key, and copies it to the release folder as AyuRust-<version>-release.apk.
-The script never publishes anything and refuses to overwrite an existing APK
-unless -Force is supplied.
+key, and copies it to the release folder as `<version> uni.apk`,
+`<version> arm.apk` or `<version> x86.apk` (one file per ABI, no build-id
+duplicates). The script never publishes anything and refuses to overwrite an
+existing APK unless -Force is supplied.
 
 .EXAMPLE
 .\scripts\build-release.ps1
@@ -103,7 +104,6 @@ $buildInfo = Join-Path $android "app\build\generated\ayuBuildInfo\assets\build-i
 if (-not (Test-Path $buildInfo)) { throw "Missing generated build info: $buildInfo" }
 $buildId = (Get-Content $buildInfo | Where-Object { $_ -match '^buildId=' } | Select-Object -First 1) -replace '^buildId=', ''
 if (-not $buildId) { $buildId = "$($target.Name)-$($target.Code)" }
-$safeBuildId = $buildId -replace '[^0-9A-Za-z._-]', '_'
 
 $releaseDir = Join-Path $android "app\build\outputs\apk\release"
 $baseName = if ($Abi -eq "universal") { "app-release" } else { "app-$Abi-release" }
@@ -129,7 +129,12 @@ if (Test-Path $signedByGradle) {
 }
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-$destination = Join-Path $OutputDir "AyuRust-$safeBuildId-$Abi-release.apk"
+$abiLabel = switch ($Abi) {
+    "universal" { "uni" }
+    "arm64-v8a" { "arm" }
+    "x86_64" { "x86" }
+}
+$destination = Join-Path $OutputDir "$($target.Name) $abiLabel.apk"
 if ((Test-Path $destination) -and -not $Force) {
     throw "$destination already exists; pass -Force to overwrite"
 }
