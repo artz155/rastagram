@@ -109,6 +109,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1434,8 +1435,16 @@ private fun ChatListAppBar(
     var menuOpen by remember { mutableStateOf(false) }
     val strings = LocalUiStrings.current
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        // Black-to-accent wash keeps the header part of the Ayu canvas instead of
+        // a flat grey band; the accent is the user's palette (red by default).
+        color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.background(
+            Brush.verticalGradient(
+                0f to MaterialTheme.colorScheme.surface,
+                1f to MaterialTheme.colorScheme.primary.copy(alpha = 0.06f),
+            ),
+        ),
     ) {
         Column(
             Modifier
@@ -1686,8 +1695,8 @@ private fun ChatListAppBar(
             )
             if (folders.isEmpty()) {
                 HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                 )
             }
         }
@@ -2019,7 +2028,7 @@ private fun ChatRowContent(
             .then(rowSize)
             .background(
                 if (selected) {
-                    MaterialTheme.colorScheme.secondaryContainer
+                    MaterialTheme.colorScheme.primaryContainer
                 } else {
                     MaterialTheme.colorScheme.surface
                 },

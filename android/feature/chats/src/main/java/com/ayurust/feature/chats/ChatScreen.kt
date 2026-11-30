@@ -330,6 +330,9 @@ fun ChatScreen(
     val rows = remember(state.messages, state.filterRegexes, state.revealedFiltered) {
         buildChatRows(state.messages) { state.isFiltered(it) }
     }
+    // Reply previews resolve the quoted message by id. A linear scan per visible
+    // bubble made a full window O(n²); one map per message list keeps it O(1).
+    val messagesById = remember(state.messages) { state.messages.associateBy { it.id } }
     LaunchedEffect(state.jumpRequest) {
         val id = state.highlightedId ?: return@LaunchedEffect
         val index = rows.indexOfFirst { row -> row.messages.any { it.id == id } }
@@ -499,10 +502,18 @@ fun ChatScreen(
 
     LaunchedEffect(lifecycleOwner, active) {
         if (!active) return@LaunchedEffect
+        // Live message/read events are the primary update path. The local page
+        // is reloaded as a safety net only, and immediately after a resume so a
+        // background gap never delays the first visible message.
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastRefreshAt = 0L
             while (true) {
-                delay(2_000)
-                onRefresh()
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (ChatRefreshPolicy.isDue(now - lastRefreshAt)) {
+                    lastRefreshAt = now
+                    onRefresh()
+                }
+                delay(ChatRefreshPolicy.TICK_MS)
             }
         }
     }
@@ -711,7 +722,9 @@ fun ChatScreen(
                         },
                     )
                     HorizontalDivider(
-                        color = colors.outlineVariant.copy(alpha = if (scrolled) 1f else 0f),
+                        // A thin accent line marks the header once the history is
+                        // scrolled; the tint follows the Ayu accent (red by default).
+                        color = colors.primary.copy(alpha = if (scrolled) 0.35f else 0f),
                     )
                 }
             },
@@ -995,7 +1008,7 @@ fun ChatScreen(
                                                     MessageBubble(
                                                         message = message,
                                                         repliedTo = message.replyTo?.let { id ->
-                                                            state.messages.firstOrNull { it.id == id }
+                                                            messagesById[id]
                                                         },
                                                         thumbnailPath = state.thumbnails[message.id],
                                                         onTap = { openMedia(message) },
@@ -1046,7 +1059,7 @@ fun ChatScreen(
                                             messages = row.photos,
                                             repliedTo = row.photos.firstNotNullOfOrNull { photo ->
                                                 photo.replyTo
-                                            }?.let { id -> state.messages.firstOrNull { it.id == id } },
+                                            }?.let { id -> messagesById[id] },
                                             thumbnails = state.thumbnails,
                                             onTap = openMedia,
                                             onLongPress = longPress,
@@ -1139,9 +1152,12 @@ fun ChatScreen(
                         editing = state.editing,
                         botCommands = state.botCommands,
                         replyKeyboard = remember(state.messages) {
+                            // Highest id carrying a keyboard, without sorting the
+                            // whole in-memory window on every new message.
                             state.messages
-                                .sortedByDescending { it.id }
-                                .firstOrNull { it.replyKeyboard != null }
+                                .maxByOrNull { message ->
+                                    if (message.replyKeyboard != null) message.id else Long.MIN_VALUE
+                                }
                                 ?.replyKeyboard
                         },
                         silentSend = state.silentSend,

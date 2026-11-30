@@ -226,21 +226,43 @@ fun AyuApp(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             container.telegramRepository.setOnline(true)
             var ticks = 0
+            var lastReconcileAtMs = 0L
+            // Targeted callbacks are the primary list update path. Timestamping
+            // them lets the periodic reconcile skip a pass that would only
+            // repeat what the list already received.
+            var lastEventAtMs = 0L
+            val eventJob = launch {
+                kotlinx.coroutines.flow.merge(
+                    container.telegramRepository.readUpdates,
+                    container.telegramRepository.messageUpdates,
+                ).collect { lastEventAtMs = android.os.SystemClock.elapsedRealtime() }
+            }
             try {
                 while (true) {
                     container.telegramRepository.pollUpdates()
                     ticks += 1
-                    if (ticks % 30 == 0) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (SyncReconcilePolicy.shouldReconcile(
+                            nowMs = now,
+                            lastEventAtMs = lastEventAtMs,
+                            lastReconcileAtMs = lastReconcileAtMs,
+                            ticksSinceReconcile = ticks,
+                        )
+                    ) {
                         // Full reconciliation is a safety net for new dialogs and
-                        // missed events; ordinary read/message updates reach the
-                        // list through targeted UniFFI callbacks.
+                        // missed events; it runs at the 60 s cadence while the
+                        // account is quiet and is capped at three minutes while
+                        // targeted events keep arriving.
+                        ticks = 0
+                        lastReconcileAtMs = now
                         container.telegramRepository.syncDialogs()
                         logSyncWarnings(container)
                         container.chatRepository.refresh()
                     }
-                    kotlinx.coroutines.delay(2_000)
+                    kotlinx.coroutines.delay(SyncReconcilePolicy.POLL_INTERVAL_MS)
                 }
             } finally {
+                eventJob.cancel()
                 container.telegramRepository.setOnline(false)
             }
         }
@@ -343,18 +365,26 @@ fun AyuApp(
     )
     val avatarsState = chatListViewModel.avatars.collectAsState()
     // Saved Messages carries the signed-in account's own peer, so its cached
-    // avatar is the user's profile photo. Collecting only this entry keeps the
-    // rest of the app out of recomposition when other avatars arrive.
-    val selfChatState by container.chatRepository.state.collectAsState()
-    val selfChatId = selfChatState.chats
-        .firstOrNull { it.kind == com.ayurust.data.model.ChatKind.SAVED_MESSAGES }
-        ?.id
+    // avatar is the user's profile photo. Only the id is kept in state: reading
+    // the whole chat list at the app root recomposed every route on each new
+    // message, while the id changes rarely.
+    @Suppress("ProduceStateDoesNotAssignValue")
+    val selfChatId by produceState(0L, container.chatRepository) {
+        container.chatRepository.state
+            .map { chats ->
+                chats.chats
+                    .firstOrNull { it.kind == com.ayurust.data.model.ChatKind.SAVED_MESSAGES }
+                    ?.id ?: 0L
+            }
+            .distinctUntilChanged()
+            .collect { value = it }
+    }
     // The producer assigns `value`; the checker misfires under K2 UAST
     // resolution (same false positive as the font loader below).
     @Suppress("ProduceStateDoesNotAssignValue")
     val selfAvatar by produceState<String?>(null, selfChatId, chatListViewModel) {
         val id = selfChatId
-        if (id == null) {
+        if (id == 0L) {
             value = null
             return@produceState
         }
@@ -364,7 +394,7 @@ fun AyuApp(
             .collect { value = it }
     }
     LaunchedEffect(selfChatId) {
-        if (selfChatId != null && selfAvatar == null) {
+        if (selfChatId != 0L && selfAvatar == null) {
             chatListViewModel.requestAvatar(selfChatId)
         }
     }

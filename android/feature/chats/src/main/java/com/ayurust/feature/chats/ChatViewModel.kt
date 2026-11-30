@@ -3,6 +3,7 @@ package com.ayurust.feature.chats
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -46,6 +47,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -55,6 +58,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
 
+@Immutable
 data class DownloadedMedia(
     val path: String,
     val mimeType: String,
@@ -65,6 +69,7 @@ data class DownloadedMedia(
  * A full-size photo opened inside the app instead of an external viewer.
  * [width] and [height] keep the viewer aspect ratio without decoding the file.
  */
+@Immutable
 data class ViewerMedia(
     val path: String,
     val mimeType: String,
@@ -74,6 +79,7 @@ data class ViewerMedia(
 )
 
 /** A video or round video opened in the in-app player. */
+@Immutable
 data class VideoPlayback(
     val path: String,
     val mimeType: String,
@@ -82,6 +88,7 @@ data class VideoPlayback(
 )
 
 /** Progress of the inline voice player. */
+@Immutable
 data class VoicePlayback(
     val messageId: Long,
     val positionMs: Long,
@@ -95,6 +102,7 @@ data class VoicePlayback(
  * How a translated bubble was produced: the detected source and requested
  * target language, plus whether the on-device engine handled it.
  */
+@Immutable
 data class TranslationOrigin(
     val sourceTag: String,
     val targetTag: String,
@@ -366,6 +374,12 @@ class ChatViewModel(
     private var lastServerDraft: String? = null
     private var searchJob: Job? = null
 
+    /**
+     * Folds refresh requests from live events and the screen fallback into at
+     * most one running and one trailing local-page read.
+     */
+    private val localRefresh = RefreshCoalescer()
+
     /** Message ids already queued for a thumbnail download in this session. */
     private val requestedThumbnails = mutableSetOf<Long>()
 
@@ -513,17 +527,22 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             // Read receipts are pushed from Rust after the SQLite commit; only
-            // the open chat repaints, and only its status fields change.
-            telegram.readUpdates.collect { changedChatId ->
-                if (changedChatId == chatId) refreshReadStatuses()
-            }
+            // the open chat repaints, and only its status fields change. A slow
+            // repository read conflates duplicate events instead of queueing a
+            // separate page load per receipt.
+            telegram.readUpdates
+                .filter { changedChatId -> changedChatId == chatId }
+                .conflate()
+                .collect { refreshReadStatuses() }
         }
         viewModelScope.launch {
             // A new/edited/deleted row for this chat lands in SQLite first, then
-            // this event merges it without waiting for the next full sync.
-            telegram.messageUpdates.collect { changedChatId ->
-                if (changedChatId == chatId) refreshLocal()
-            }
+            // this event merges it without waiting for the next full sync. A
+            // burst (album, forward batch) collapses into one trailing reload.
+            telegram.messageUpdates
+                .filter { changedChatId -> changedChatId == chatId }
+                .conflate()
+                .collect { refreshLocal() }
         }
         typingJob = viewModelScope.launch {
             // Typing only decorates the title: it starts after the history is on
@@ -3324,58 +3343,70 @@ class ChatViewModel(
         }
     }
 
-    /** Merges the newest local page after the foreground update poller ran. */
+    /** Merges the newest local page after a live event or the fallback poll. */
     fun refreshLocal() {
         if (_state.value.loading) return
+        // A burst of events shares one DB read; the trailing pass reflects the
+        // state after the last event instead of replaying every intermediate one.
+        if (!localRefresh.request()) return
         viewModelScope.launch {
             try {
-                val page = repository.loadPage(chatId, null, pageSize)
-                // A live poll arrives as an empty local row; fetch the server
-                // copy once so its question and counts can be joined in. New
-                // photos need the same refresh to recover their album id,
-                // which SQLite does not persist.
-                val blank = page.messages.filter { message ->
-                    message.id > 0 && message.poll == null &&
-                        message.text.isBlank() && message.media == null &&
-                        probedBlankMessages.add(message.id)
-                }
-                val newestKnown = _state.value.messages.firstOrNull()?.id ?: 0
-                val newPhotos = page.messages.any { message ->
-                    message.id > newestKnown && message.groupedId == null &&
-                        message.media?.kind == MediaKind.PHOTO
-                }
-                if (blank.isNotEmpty() || newPhotos) {
-                    telegram.fetchHistory(chatId, pageSize).getOrNull()?.let { fetched ->
-                        rememberPolls(fetched)
-                        rememberGroups(fetched)
-                    }
-                }
-                _state.update { current ->
-                    val existing = current.messages.associateBy { it.id }
-                    val merged = withServerMetadata(page.messages + current.messages)
-                        .distinctBy { it.id }
-                        .sortedByDescending { it.id }
-                        .take(maxInMemory)
-                        .map { message ->
-                            if (message.poll != null) {
-                                message
-                            } else {
-                                existing[message.id]?.poll
-                                    ?.let { poll -> message.copy(poll = poll) }
-                                    ?: message
-                            }
-                        }
-                    current.copy(messages = merged)
-                }
-                prefetchThumbnails(page.messages)
-                autoTranslateIncoming(page.messages)
-                loadCustomEmoji(page.messages)
+                do {
+                    refreshLocalOnce()
+                } while (localRefresh.finish())
             } catch (cancelled: CancellationException) {
+                localRefresh.cancel()
                 throw cancelled
             } catch (_: Throwable) {
                 // Keep the visible history; a later poll will retry.
+                localRefresh.cancel()
             }
         }
+    }
+
+    /** One local-page merge; the caller owns [localRefresh]. */
+    private suspend fun refreshLocalOnce() {
+        val page = repository.loadPage(chatId, null, pageSize)
+        // A live poll arrives as an empty local row; fetch the server
+        // copy once so its question and counts can be joined in. New
+        // photos need the same refresh to recover their album id,
+        // which SQLite does not persist.
+        val blank = page.messages.filter { message ->
+            message.id > 0 && message.poll == null &&
+                message.text.isBlank() && message.media == null &&
+                probedBlankMessages.add(message.id)
+        }
+        val newestKnown = _state.value.messages.firstOrNull()?.id ?: 0
+        val newPhotos = page.messages.any { message ->
+            message.id > newestKnown && message.groupedId == null &&
+                message.media?.kind == MediaKind.PHOTO
+        }
+        if (blank.isNotEmpty() || newPhotos) {
+            telegram.fetchHistory(chatId, pageSize).getOrNull()?.let { fetched ->
+                rememberPolls(fetched)
+                rememberGroups(fetched)
+            }
+        }
+        _state.update { current ->
+            val existing = current.messages.associateBy { it.id }
+            val merged = withServerMetadata(page.messages + current.messages)
+                .distinctBy { it.id }
+                .sortedByDescending { it.id }
+                .take(maxInMemory)
+                .map { message ->
+                    if (message.poll != null) {
+                        message
+                    } else {
+                        existing[message.id]?.poll
+                            ?.let { poll -> message.copy(poll = poll) }
+                            ?: message
+                    }
+                }
+            current.copy(messages = merged)
+        }
+        prefetchThumbnails(page.messages)
+        autoTranslateIncoming(page.messages)
+        loadCustomEmoji(page.messages)
     }
 
     fun loadOlder() {

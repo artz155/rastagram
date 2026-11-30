@@ -93,6 +93,9 @@ class ChatListViewModel(
     private val _avatars = MutableStateFlow<Map<Long, String>>(emptyMap())
     val avatars: StateFlow<Map<Long, String>> = _avatars.asStateFlow()
 
+    /** Chat ids whose cache directory was already checked once in this session. */
+    private val probedCachedAvatars = mutableSetOf<Long>()
+
     private val _startedChat = MutableStateFlow<Chat?>(null)
     /** Set after "@username" resolves; the app opens the conversation. */
     val startedChat: StateFlow<Chat?> = _startedChat.asStateFlow()
@@ -212,14 +215,21 @@ class ChatListViewModel(
         // device visible after a restart; a failure just keeps the local rows.
         viewModelScope.launch { loadDrafts() }
         // Cached avatars are surfaced before any network request so reopening the
-        // app shows photos immediately.
+        // app shows photos immediately. The repository emits on every message,
+        // so only chats that were not probed yet touch the filesystem; the old
+        // version ran two stat calls per chat for every emission.
         viewModelScope.launch {
             repository.state.collect { state ->
-                val known = state.chats.mapNotNull { chat ->
-                    avatarStore.cached(chat.id)?.let { path -> chat.id to path }
+                val known = _avatars.value
+                val missing = buildMap {
+                    for (chat in state.chats) {
+                        if (chat.id in known || !probedCachedAvatars.add(chat.id)) continue
+                        val path = avatarStore.cached(chat.id) ?: continue
+                        put(chat.id, path)
+                    }
                 }
-                if (known.isNotEmpty()) {
-                    _avatars.update { it + known }
+                if (missing.isNotEmpty()) {
+                    _avatars.update { it + missing }
                 }
             }
         }
