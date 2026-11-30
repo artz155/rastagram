@@ -54,6 +54,12 @@ Last updated: 2026-11-30
   folder has the complete `0.1.10 uni/arm/x86` triple (versionCode 11).
   `0.1.9` remains as the previous complete triple. Debug-channel update:
   `Desktop\AyuRust-debug-update\0.1.10 debug-update.apk`.
+* 0.1.10 is published as a GitHub Release:
+  `https://github.com/artz155/rastagram/releases/tag/v0.1.10`. The publisher
+  tags `v<version>`, generates a changelog from the previous tag, uploads
+  ASCII-named assets, verifies each downloaded SHA-256 and prints the direct
+  asset URLs. `build-release.ps1` now publishes automatically after the third
+  ABI is present.
 * 0.1.8 is the update-compatible build: same `com.ayurust.app` package and
   cert, versionCode 9. A separate `Desktop\AyuRust-debug-update\0.1.8
   debug-update.apk` (`com.ayurust.app.debug`, same cert, code 9) updates an
