@@ -82,23 +82,16 @@ if (-not (Test-Path $gradle)) { throw "Missing Gradle wrapper: $gradle" }
 
 Push-Location $android
 try {
-    $applicationArgs = if ($ApplicationId) { @("-Payu.applicationId=$ApplicationId") } else { @() }
-    if ($Abi -eq "universal") {
-        & $gradle --no-daemon --console=plain :app:assembleRelease `
-            @applicationArgs `
-            "-Payu.versionCode=$($target.Code)" `
-            "-Payu.versionName=$($target.Name)" `
-            "-Payu.apiId=$ApiId" `
-            "-Payu.apiHash=$ApiHash"
-    } else {
-        & $gradle --no-daemon --console=plain :app:assembleRelease `
-            "-Payu.abiSplits=true" `
-            @applicationArgs `
-            "-Payu.versionCode=$($target.Code)" `
-            "-Payu.versionName=$($target.Name)" `
-            "-Payu.apiId=$ApiId" `
-            "-Payu.apiHash=$ApiHash"
-    }
+    $gradleArgs = @("--no-daemon", "--console=plain", ":app:assembleRelease")
+    if ($Abi -ne "universal") { $gradleArgs += "-Payu.abiSplits=true" }
+    if ($ApplicationId) { $gradleArgs += "-Payu.applicationId=$ApplicationId" }
+    $gradleArgs += @(
+        "-Payu.versionCode=$($target.Code)",
+        "-Payu.versionName=$($target.Name)",
+        "-Payu.apiId=$ApiId",
+        "-Payu.apiHash=$ApiHash"
+    )
+    & $gradle @gradleArgs
     if ($LASTEXITCODE -ne 0) { throw "Gradle release build failed" }
 } finally {
     Pop-Location
