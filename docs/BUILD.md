@@ -128,9 +128,9 @@ The script prints versionCode/versionName, APK SHA-256, `classes.dex`, both
 `assets/build-info.properties` (version, build id, Git SHA, timestamp).
 
 Evidence from 0.1.6: universal APK is 94,546,294 bytes, SHA-256
-`9EC78E7C…38F4589`; its `classes.dex` and both Rust libraries differ from
+`A8D25596…2DEF35D3`; its `classes.dex` and both Rust libraries differ from
 0.1.5. The embedded build id is
-`0.1.6-10efaee2ef11-20261130-050622` (clean Git SHA `10efaee2ef11`). The ARM64-only
+`0.1.6-f9302d7f57df-20261130-051405` (clean Git SHA `f9302d7f57df`). The ARM64-only
 APK is 53,597,422 bytes and contains only `lib/arm64-v8a/`.
 
 ## Versioning and release naming
