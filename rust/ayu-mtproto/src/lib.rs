@@ -14655,7 +14655,7 @@ mod tests {
 
     #[test]
     fn archive_paging_covers_small_and_large_accounts_without_gaps() {
-        for total in [0usize, 1, 99, 100, 101, 200, 1000, 10_000] {
+        for total in [0usize, 1, 99, 100, 101, 200, 1000, 5000, 10_000] {
             for limit in [1usize, 37, 100, 200] {
                 let (seen, cursor) = drain_archive(total, limit);
                 let expected: Vec<i32> = (1..=total as i32).rev().collect();

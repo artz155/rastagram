@@ -38,7 +38,8 @@ class ChatScrollHarnessActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val chats = List(CHAT_COUNT) { index ->
+        val count = intent.getIntExtra(EXTRA_CHAT_COUNT, CHAT_COUNT).coerceIn(0, 10_000)
+        val chats = List(count) { index ->
             Chat(
                 id = 1000L + index,
                 kind = when (index % 3) {
@@ -96,5 +97,6 @@ class ChatScrollHarnessActivity : ComponentActivity() {
 
     private companion object {
         const val CHAT_COUNT = 150
+        const val EXTRA_CHAT_COUNT = "chat_count"
     }
 }

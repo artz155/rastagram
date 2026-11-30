@@ -10,7 +10,7 @@ account/device run. `BLOCKED` names what is missing.
 | SYNC-01 read sync | IMPLEMENTED | `messages.readHistory`, channel read history, dialog unread marks → SQLite → UniFFI callbacks → Kotlin flows | Rust mapping + 3 `UpdateSignals` burst tests + 6 adaptive-reconcile tests; real two-client verification still pending |
 | SYNC-02 dialog folders | PARTIAL | `messages.getDialogFilters`, archive membership, per-folder included/excluded peers | `fetch_folders` + `folder_ids_for` are implemented; membership is only complete after SYNC-03 has fetched every dialog |
 | SYNC-02A folder UI | PARTIAL | All chats, archive, user folders, pinned order, counters, search | UI filters the loaded SQLite pages; server pagination and cross-folder search outside the first pages are the current gap |
-| SYNC-03 full dialog pagination | IN PROGRESS | `messages.getDialogs` pages for folder 0 and archive, server count, resumable cursor, cache-first UI | P0; root cause traced to `telegram_sync_dialogs(limit=200)` and archive fetching a single 200-row request |
+| SYNC-03 full dialog pagination | IMPLEMENTED | `messages.getDialogs` cursor pages for folder 0 and archive, server count, resumable cursor, cache-first UI | Unit-tested for 0/99/100/101/200/1000/10000 rows, mid/beyond errors, resume, restart, dedup and canceled/repeated loops; device account run pending |
 
 ## SYNC-03 invariants
 

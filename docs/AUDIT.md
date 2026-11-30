@@ -171,7 +171,7 @@
 ## Производительность, стабильность, диагностика
 | Пункт | Статус | Комментарий |
 |---|---|---|
-| Холодный/тёплый запуск, офлайн-кэш, пагинация | ✅ | |
+| Холодный/тёплый запуск, офлайн-кэш, пагинация | 🟡 | локальная пагинация и cache-first есть; SYNC-03 добавил серверные страницы, но аккаунт 1000+ на устройстве ещё не проверен |
 | 120 Гц, baseline profiles | 🟡 | профиль подключён, замеров нет |
 | Кэш медиа, низкий фон, отсутствие busy polling | ✅ | опрос 2 с только на экране |
 | Раздельные APK по ABI | ✅ | `-Payu.abiSplits=true`, по умолчанию один APK arm64 + x86_64 |
@@ -211,6 +211,26 @@ Newly addressed in this increment: incoming read-history/channel updates are
 applied to SQLite, outgoing delivery ticks repaint from a per-chat read
 sequence, and chat history is painted from cache before the network refresh.
 
-Still open: open-chat receipt repaint is polling-based (typing cadence), profile
-avatar history, Telegram `saved_music`, animated TGS/WebM engine, PIN throttling,
-and physical-device performance comparison. See `docs/MASTER_PLAN.md`.
+## SYNC-03: dialog list truncation (2026-11-30)
+
+A ~1000-dialog account showed only the first 100–200 chats. Root cause: the
+Kotlin repository called `telegram_sync_dialogs(limit = 200)`, Rust fetched one
+`client.iter_dialogs()` batch and capped it, and the archive sent one raw
+`messages.getDialogs` request with offset zero. SQLite therefore never received
+later pages, so local `loadMore()` correctly found nothing.
+
+The fix is cursor-based on both sides: grammers `DialogIter` for folder 0,
+raw `messages.getDialogs` keyset offsets for archive folder 1, per-page SQLite
+transactions, resumable network errors, cache-first background traversal, and
+full-cache dialog search. Folder membership is computed for every page.
+
+Unit coverage includes 0/99/100/101/200/1000/10000 rows, mid-page and later
+network failures, resume, restart deduplication, concurrent-sync suppression,
+reconcile without a full refetch, and search beyond the first SQLite page.
+A real 1000-dialog account/device run is still required before claiming
+DEVICE_VERIFIED; see `docs/SYNC_MATRIX.md`.
+
+Still open: open-chat receipt repaint is polling-based (typing cadence),
+channel/group avatar history is not exposed by layer 233, server-side dialog
+search beyond local LIKE, and physical-device performance comparison. See
+`docs/MASTER_PLAN.md`.

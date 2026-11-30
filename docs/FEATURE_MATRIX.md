@@ -20,7 +20,9 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 ## Chats
 | Feature | Status |
 |---|---|
-| Dialog list, unread counts, muted state | ✅ |
+| Dialog list, unread counts, muted state | ✅ (SYNC-03 cursor pages; 1000+ device run pending) |
+| Full dialog history / archive pagination | 🟡 (cursor + cache-first implemented and unit-tested; real account verification pending) |
+| Dialog search beyond the first page | ✅ (SQLite-wide title/preview LIKE; server-side dialog search not exposed) |
 | Pinned chats, server pin order | ✅ |
 | Folders with tab strip and unread badges | ✅ |
 | Archive folder | ✅ |

@@ -38,6 +38,15 @@ Last updated: 2026-11-30
   and contain only their declared native ABIs. Update install over 0.1.6 kept
   `firstInstallTime`/app data; a logged-in session could not be tested because
   the emulator has no authenticated account.
+* SYNC-03: the server dialog list is now cursor-paged instead of one 200-row
+  request. Folder 0 uses a grammers `DialogIter` cursor, archive uses raw
+  `messages.getDialogs` keyset offsets, and each page is committed to SQLite in
+  one transaction. The UI shows cached rows immediately, pages in the
+  background, keeps `endReached` closed while sync is incomplete, searches the
+  whole local cache and reports server/local counts, pages, state and last
+  error in Settings diagnostics. Unit coverage spans 0–10000 dialogs, mid-sync
+  failures, resume, restart, duplicates and concurrent sync guards. A real
+  1000-dialog account/device run is still required.
 * 0.1.8 is the update-compatible build: same `com.ayurust.app` package and
   cert, versionCode 9. A separate `Desktop\AyuRust-debug-update\0.1.8
   debug-update.apk` (`com.ayurust.app.debug`, same cert, code 9) updates an

@@ -60,7 +60,7 @@ class AppContainer(
 
     val bridgeProvider = AyuBridgeProvider { openBridge() }
     val accounts = AccountSlots(appContext)
-    val chatRepository = ChatRepository(bridgeProvider)
+    val chatRepository = ChatRepository(bridgeProvider, scope = scope)
     val messageRepository = MessageRepository(bridgeProvider)
     val ghostRepository = GhostRepository(bridgeProvider)
     val pluginRepository = PluginRepository(bridgeProvider)
