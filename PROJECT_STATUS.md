@@ -48,6 +48,11 @@ Last updated: 2026-11-30
   5000), mid-sync failures, resume, restart, duplicates, concurrent sync guards
   and a 1000-row instrumentation scroll to the oldest chat. A real 1000-dialog
   account/device run is still required.
+* 0.1.9 adds the SYNC-03 cursor pagination (see above). Release folder has the
+  complete `0.1.9 uni/arm/x86` triple (versionCode 10); the old `0.1.0–0.1.8`
+  entries remain one-per-version, with complete triples where available.
+  Debug-channel update: `Desktop\AyuRust-debug-update\0.1.9 debug-update.apk`
+  (`com.ayurust.app.debug`, same signing key).
 * 0.1.8 is the update-compatible build: same `com.ayurust.app` package and
   cert, versionCode 9. A separate `Desktop\AyuRust-debug-update\0.1.8
   debug-update.apk` (`com.ayurust.app.debug`, same cert, code 9) updates an
