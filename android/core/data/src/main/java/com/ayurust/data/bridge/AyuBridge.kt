@@ -19,6 +19,8 @@ import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.QrLoginCode
 import com.ayurust.data.model.TelegramAuthState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * Boundary between Kotlin and the Rust core.
@@ -30,6 +32,9 @@ import com.ayurust.data.model.TelegramAuthState
  */
 interface AyuBridge {
     val version: String
+
+    /** Read-history events emitted after SQLite has been updated. */
+    val readUpdates: Flow<Long> get() = emptyFlow()
 
     suspend fun listDialogs(archived: Boolean = false, offset: Int = 0, limit: Int = 50): List<Chat>
     suspend fun listDialogsInFolder(
@@ -130,6 +135,8 @@ interface AyuBridge {
     suspend fun telegramSyncDialogs(limit: Int = 200): Int
     suspend fun telegramSyncWarnings(): List<String>
     suspend fun telegramPollUpdates(): Int
+    /** Monotonic read-event counter for one chat; 0 when no session exists. */
+    suspend fun telegramReadSequence(chatId: Long): Long = 0
     suspend fun telegramMarkRead(chatId: Long): Boolean
     /** Moves a chat into the archive (folder 1) or back on the server. */
     suspend fun telegramSetArchived(chatId: Long, archived: Boolean): Boolean = false

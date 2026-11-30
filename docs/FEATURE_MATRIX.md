@@ -12,10 +12,10 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Phone + code + 2FA login, resend, flood wait | ✅ |
 | Session persistence and logout | ✅ |
 | Registration of a brand-new number | ❌ (`auth.signUp` not wired) |
-| Multi-account switching | ❌ (single account per install) |
+| Multi-account switching | ✅ (account slots, isolated sessions/plugins) |
 | Passcode / app lock | ✅ |
 | Biometric unlock for the app lock | ✅ |
-| Proxy (MTProto/SOCKS) | ❌ |
+| Proxy (MTProto/SOCKS) | ✅ (validated proxy setting; Rust transport) |
 
 ## Chats
 | Feature | Status |
@@ -47,14 +47,15 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Reactions, chosen state, list of who reacted | ✅ |
 | In-chat search with jump to message, jump to date | ✅ |
 | Global server search merged with local | ✅ |
-| Read receipts with Ghost Mode | ✅ |
-| Typing indicators (sending) | 🟡 (receiving not surfaced) |
+| Read receipts with Ghost Mode | ✅ (incoming read updates now update unread/outgoing state) |
+| Cross-client read synchronization | 🟡 (read history/channel updates applied; dialog list refreshes per batch) |
+| Typing indicators (sending and receiving) | ✅ |
 | Text formatting (bold/italic/strike/code/links/mentions) | ✅ |
 | Copy message link, share text to other apps | ✅ |
 | Polls: create, display, vote | ✅ |
 | Location sharing (coordinate fallback) | ✅ |
-| Contact cards, live location | ❌ |
-| Inline bots, buttons, web pages preview | ❌ |
+| Contact cards, live location | 🟡 (contact cards and static location; live location missing) |
+| Inline bots, buttons, web pages preview | ✅ |
 
 ## Media
 | Feature | Status |
@@ -64,13 +65,13 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Round video notes: record, zoom, lens switch, send | ✅ |
 | Voice messages: record, inline playback, send | ✅ |
 | Files/documents: download, open, send | ✅ |
-| Stickers: recent picker, previews, send | ✅ |
-| Animated stickers (TGS/WebM playback) | ❌ (emoji fallback) |
+| Stickers: recent picker, previews, send | ✅ (recent list persisted; thumbs cached) |
+| Animated stickers (TGS/WebM playback) | ❌ (emoji/thumbnail fallback) |
 | GIFs/animations | 🟡 (metadata + play as video) |
 | Albums (up to 10 photos, grouped grid) | ✅ |
-| Custom emoji in text | ❌ |
+| Custom emoji in text | 🟡 (static inline thumbs; no TGS/WebM animation) |
 | Emoji picker (7 categories, appends to the draft) | ✅ |
-| Download manager / disk quota | 🟡 (256 MB–2 GB quota with oldest-first eviction; no download list) |
+| Download manager / disk quota | ✅ (active/finished list, quota, oldest-first eviction) |
 | Save photos/videos to gallery, files/audio to Downloads | ✅ |
 
 ## Stories
@@ -91,6 +92,9 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Other users' profile (name, @username, phone, bio, premium) | ✅ |
 | Chat info screen (local data, mute/pin/delete) | ✅ |
 | Avatars (profile photos), initials fallback | ✅ |
+| Avatar history gallery (`photos.getUserPhotos`) | ❌ |
+| Local music card/player and playlists | ✅ (local files only) |
+| Telegram profile music (`saved_music`) | ❌ (server API not wired; no fake local sync) |
 
 ## Safety and appearance
 | Feature | Status |
@@ -110,7 +114,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 ## Calls and live features
 | Feature | Status |
 |---|---|
-| Audio/video calls, group calls | ⛔ (needs the native WebRTC/voip engine) |
+| Audio/video calls, group calls | ⛔ (state machines only; needs the native WebRTC/voip engine) |
 | Live location | ❌ |
 | Voice chats | ⛔ |
 

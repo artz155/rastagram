@@ -15,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -33,6 +35,10 @@ class TelegramRepository(
 ) : StoriesGateway {
     private val _state = MutableStateFlow(TelegramAuthState())
     val state: StateFlow<TelegramAuthState> = _state.asStateFlow()
+
+    /** Read-history events from Rust; emitted after SQLite is updated. */
+    val readUpdates: Flow<Long>
+        get() = provider.bridge?.readUpdates ?: emptyFlow()
 
     suspend fun open(
         apiId: Int,
@@ -110,6 +116,11 @@ class TelegramRepository(
     /** Applies queued real-time updates. Returns how many rows changed. */
     suspend fun pollUpdates(): Result<Int> = callResult {
         it.telegramPollUpdates()
+    }
+
+    /** Monotonic read-event counter for a chat; see `telegram_read_sequence`. */
+    suspend fun readSequence(chatId: Long): Result<Long> = callResult {
+        it.telegramReadSequence(chatId)
     }
 
     /** Typing action, suppressed by Ghost Mode when configured. */

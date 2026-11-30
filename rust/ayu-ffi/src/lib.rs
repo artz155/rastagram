@@ -1607,6 +1607,8 @@ struct CoreState {
     ghost: GhostPolicy,
     audit: ayu_core::ghost::GhostAuditLog,
     plugins: PluginRegistry,
+    /// Read-event counters, bumped only after the update is applied to SQLite.
+    read_sequences: std::collections::BTreeMap<i64, u64>,
 }
 
 /// The single Rust object held by Android. All methods lock one mutex; calls
@@ -1623,6 +1625,16 @@ pub struct AyuCore {
     /// Non-fatal problems from the last sync (folder/pin fetch failures), drained
     /// by the UI so a partially degraded sync is visible in diagnostics.
     sync_warnings: Mutex<Vec<String>>,
+    /// Optional Kotlin listener called after read updates are committed.
+    update_listener: Mutex<Option<Box<dyn UpdateListener>>>,
+}
+
+/// Event sink for read-history updates. Called on the Rust update thread after
+/// SQLite has been updated; the Kotlin implementation only publishes the chat
+/// id into a `SharedFlow`.
+#[uniffi::export(callback_interface)]
+pub trait UpdateListener: Send + Sync {
+    fn on_read_update(&self, chat_id: i64);
 }
 
 #[uniffi::export]
@@ -1649,10 +1661,12 @@ impl AyuCore {
                 ghost: GhostPolicy::new(settings),
                 audit: ayu_core::ghost::GhostAuditLog::new(256),
                 plugins,
+                read_sequences: std::collections::BTreeMap::new(),
             }),
             telegram: Mutex::new(None),
             telegram_open: Mutex::new(()),
             sync_warnings: Mutex::new(Vec::new()),
+            update_listener: Mutex::new(None),
         }))
     }
 
@@ -2174,6 +2188,26 @@ impl AyuCore {
             }
         };
         self.apply_remote_updates(updates)
+    }
+
+    /// Number of read updates applied for a chat since this process started.
+    /// Cheap enough to poll with the typing indicator.
+    pub fn telegram_read_sequence(&self, chat_id: i64) -> AyuResult<u64> {
+        Ok(self
+            .lock()
+            .read_sequences
+            .get(&chat_id)
+            .copied()
+            .unwrap_or(0))
+    }
+
+    /// Registers the UI event sink. The callback fires after the read update is
+    /// persisted, so a collector that reads SQLite immediately sees new state.
+    pub fn set_update_listener(&self, listener: Option<Box<dyn UpdateListener>>) {
+        *self
+            .update_listener
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = listener;
     }
 
     /// Marks the chat read up to `message_id` unconditionally.
@@ -4754,6 +4788,7 @@ impl AyuCore {
     fn apply_remote_updates(&self, updates: Vec<ayu_mtproto::RemoteUpdate>) -> AyuResult<u32> {
         let mut state = self.lock();
         let mut applied = 0u32;
+        let mut read_chats = Vec::new();
         for update in updates {
             match update {
                 ayu_mtproto::RemoteUpdate::NewMessage(remote) => {
@@ -4789,6 +4824,51 @@ impl AyuCore {
                 }
                 ayu_mtproto::RemoteUpdate::Typing { .. } => {
                     // Stored session-side; `telegram_typing` reads it directly.
+                }
+                ayu_mtproto::RemoteUpdate::ReadHistory {
+                    chat_id,
+                    max_id,
+                    outgoing,
+                    unread_count,
+                    unread_mark,
+                } => {
+                    if outgoing {
+                        applied += state.store.mark_outgoing_read_through(chat_id, max_id)?;
+                    }
+                    if let Some(unread_mark) = unread_mark {
+                        // The dialog flag is separate from the read markers on
+                        // the server; the list stores it as a one-message badge.
+                        let changed = if unread_mark {
+                            state.store.set_unread(chat_id, 1)?
+                        } else {
+                            state.store.clear_dialog_unread_mark(chat_id)?
+                        };
+                        if changed {
+                            applied += 1;
+                        }
+                    }
+                    if let Some(unread) = unread_count {
+                        if state.store.set_unread(chat_id, unread)? {
+                            applied += 1;
+                        }
+                    }
+                    // Bump only after the cache write: a chat screen that sees
+                    // the new sequence must find the updated statuses in SQLite.
+                    let counter = state.read_sequences.entry(chat_id).or_insert(0u64);
+                    *counter += 1;
+                    read_chats.push(chat_id);
+                }
+            }
+        }
+        drop(state);
+        if !read_chats.is_empty() {
+            let listener = self
+                .update_listener
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(listener) = listener.as_ref() {
+                for chat_id in read_chats {
+                    listener.on_read_update(chat_id);
                 }
             }
         }
@@ -6950,6 +7030,98 @@ mod tests {
             .telegram_chat_stats(-1_000_000_000_001)
             .expect_err("no session");
         assert!(matches!(error, AyuError::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn read_receipts_update_message_status_and_unread() {
+        struct RecordingListener(std::sync::Arc<std::sync::Mutex<Vec<i64>>>);
+        impl UpdateListener for RecordingListener {
+            fn on_read_update(&self, chat_id: i64) {
+                self.0.lock().unwrap().push(chat_id);
+            }
+        }
+
+        let core = memory_core();
+        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        core.set_update_listener(Some(Box::new(RecordingListener(received.clone()))));
+        let dialogs = vec![synthetic_dialog(1, 4, "hello")];
+        {
+            let mut state = core.lock();
+            apply_dialog_snapshot(&mut state, &dialogs, None, &[1]).unwrap();
+        }
+
+        let mut outgoing = synthetic_message(1, 11, "sent", 120);
+        outgoing.outgoing = true;
+        core.apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::NewMessage(outgoing)])
+            .unwrap();
+
+        let applied = core
+            .apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::ReadHistory {
+                chat_id: 1,
+                max_id: 11,
+                outgoing: true,
+                unread_count: None,
+                unread_mark: None,
+            }])
+            .unwrap();
+        assert_eq!(1, applied);
+        {
+            let state = core.lock();
+            let page = state.store.load_messages(1, None, 10).unwrap();
+            let sent = page
+                .messages
+                .iter()
+                .find(|message| message.id == 11)
+                .expect("sent message");
+            assert_eq!(MessageStatus::Read, sent.status);
+            // A peer's read receipt does not change our unread counter.
+            assert_eq!(4, state.store.chat(1).unwrap().unwrap().unread_count);
+        }
+
+        core.apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::ReadHistory {
+            chat_id: 1,
+            max_id: 10,
+            outgoing: false,
+            unread_count: Some(2),
+            unread_mark: None,
+        }])
+        .unwrap();
+        assert_eq!(2, core.lock().store.chat(1).unwrap().unwrap().unread_count);
+
+        core.apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::ReadHistory {
+            chat_id: 1,
+            max_id: 0,
+            outgoing: false,
+            unread_count: None,
+            unread_mark: Some(true),
+        }])
+        .unwrap();
+        assert_eq!(1, core.lock().store.chat(1).unwrap().unwrap().unread_count);
+
+        core.apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::ReadHistory {
+            chat_id: 1,
+            max_id: 0,
+            outgoing: false,
+            unread_count: None,
+            unread_mark: Some(false),
+        }])
+        .unwrap();
+        assert_eq!(0, core.lock().store.chat(1).unwrap().unwrap().unread_count);
+
+        // Clearing a stale mark must not erase a real backlog that arrived
+        // after it.
+        core.lock().store.set_unread(1, 4).unwrap();
+        core.apply_remote_updates(vec![ayu_mtproto::RemoteUpdate::ReadHistory {
+            chat_id: 1,
+            max_id: 0,
+            outgoing: false,
+            unread_count: None,
+            unread_mark: Some(false),
+        }])
+        .unwrap();
+        assert_eq!(4, core.lock().store.chat(1).unwrap().unwrap().unread_count);
+        assert_eq!(5, core.telegram_read_sequence(1).unwrap());
+        assert_eq!(vec![1, 1, 1, 1, 1], *received.lock().unwrap());
     }
 
     #[test]

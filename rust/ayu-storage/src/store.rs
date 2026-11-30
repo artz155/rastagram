@@ -244,6 +244,28 @@ impl Store {
         )? > 0)
     }
 
+    /// Clears the one-message "mark as unread" badge without wiping a real
+    /// unread backlog that arrived after the mark was set.
+    pub fn clear_dialog_unread_mark(&mut self, chat_id: i64) -> StorageResult<bool> {
+        Ok(exec_cached(
+            &self.conn,
+            "UPDATE chats SET unread_count = 0 WHERE id = ?1 AND unread_count <= 1",
+            params![chat_id],
+        )? > 0)
+    }
+
+    /// Marks outgoing messages up to the peer's read receipt as read. Returns
+    /// how many cached rows changed; a receipt for an uncached page is a no-op.
+    pub fn mark_outgoing_read_through(&mut self, chat_id: i64, max_id: i64) -> StorageResult<u32> {
+        let changed = exec_cached(
+            &self.conn,
+            "UPDATE messages SET status = 'read'
+             WHERE chat_id = ?1 AND outgoing = 1 AND id <= ?2 AND status != 'read'",
+            params![chat_id, max_id],
+        )?;
+        Ok(changed as u32)
+    }
+
     pub fn set_pinned(&mut self, chat_id: i64, pinned: bool) -> StorageResult<bool> {
         Ok(exec_cached(
             &self.conn,

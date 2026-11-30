@@ -54,12 +54,13 @@ Debug-цифры включают harness/Compose-инструментацию �
 
 - После старта: `ayurust.db` 13 страниц × 4096 B (~53 KB), WAL, 0 messages,
   0 chats.
-- Rust benchmark (host): seed 500 chats + 10k messages — 212.4 ms; 10 страниц
-  диалогов — 0.95 ms; 10 страниц сообщений — 0.89 ms; 1000 вставок — 18.8 ms;
-  поиск — 1.12 ms; 100× `quick_check` — 308.6 ms.
-
-DB benchmark снят на хосте, не на Android; seeded 500-dialog БД на устройстве
-не проверялась.
+- Rust benchmark (host, после оптимизации v19): seed 500 chats + 10k messages —
+  75 ms; 10 страниц диалогов — <1 ms; 10 страниц сообщений — <1 ms; 1000 вставок —
+  8.6 ms; поиск — <2 ms. Предыдущая серия до индексов: 179 ms seed, 17.3 ms
+  вставки; разница объясняется keyset-пагинацией, кэшем statements и
+  индексами `idx_messages_chat_sent_at` / `idx_messages_deleted`.
+- DB benchmark снят на хосте, не на Android; seeded 500-dialog БД на устройстве
+  не проверялась.
 
 ## Baseline profile
 
@@ -74,7 +75,22 @@ DB benchmark снят на хосте, не на Android; seeded 500-dialog БД
 - Это startup/HRF профиль, не полный Macrobenchmark journey. На физическом
   устройстве его нужно перегенерировать и проверить.
 
+## 2026-11-30 recheck
+
+- Release + v19 cache, after installing over the previous build: five valid COLD
+  starts (923/1176 single runs before the script fix) — automated series
+  1046, 915, 898, 931, 1012 ms, median 931 ms.
+- Warm starts: 238, 104, 82, 152, 146 ms, median 146 ms.
+- PSS 36,658 kB; RSS 133,772 kB.
+- Idle 30 s: 0 alarms, 0 wake-lock lines, 0 running job lines for the package.
+- The jank section is invalid on the login screen (0 frames recorded); run it on
+  a seeded chat harness instead. `measure-performance.ps1` now force-stops the
+  package and rejects a non-COLD launch state instead of reporting 0 ms.
+- No new physical-device evidence. The next meaningful P00 result requires the
+  owner's Redmi Note 13 Pro+ and a seeded account.
+
 ## Ограничения
+
 
 - Нет физического устройства; startup > бюджета 500 ms на эмуляторе.
 - Jank p95 нестабилен (software rendering).

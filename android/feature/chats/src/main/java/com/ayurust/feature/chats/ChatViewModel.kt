@@ -405,6 +405,7 @@ class ChatViewModel(
     private var stickerSetsJob: Job? = null
     private var secondaryMetadataJob: Job? = null
     private var typingJob: Job? = null
+    private var initialJob: Job? = null
 
     init {
         // Critical path: the history and the composer permission start with the
@@ -417,15 +418,27 @@ class ChatViewModel(
             }
         }
         viewModelScope.launch {
-            // Pull the latest server page before the first local read, so a
-            // freshly synced dialog has more than its last message. Offline
-            // simply falls back to the cache. Opening the chat is also the
-            // point where a read receipt is sent, subject to Ghost Mode.
+            // Cache first: paint the locally cached page immediately. The
+            // network refresh below merges into SQLite and reloads only after
+            // it has something new, so a slow connection never produces an
+            // empty conversation.
+            loadInitial(remoteExhausted = false)
+        }
+        viewModelScope.launch {
+            // Read receipt is a server side effect; it must not gate history.
             telegram.markRead(chatId)
-            val fetched = telegram.fetchHistory(chatId, pageSize).getOrDefault(emptyList())
+        }
+        viewModelScope.launch {
+            // Pull the latest server page in the background. Offline simply
+            // keeps the cached page above. A failed fetch must not mark the
+            // history as exhausted.
+            val fetched = telegram.fetchHistory(chatId, pageSize).getOrNull() ?: return@launch
             rememberPolls(fetched)
             rememberGroups(fetched)
-            loadInitial(remoteExhausted = fetched.size < pageSize)
+            loadInitial(
+                remoteExhausted = fetched.size < pageSize,
+                showLoading = false,
+            )
         }
         // Local reads: cheap, but they must not delay the history above.
         viewModelScope.launch {
@@ -468,6 +481,15 @@ class ChatViewModel(
             pruneStickerRecents()
         }
         viewModelScope.launch {
+            // The server list is refreshed lazily when the panel opens, but the
+            // last known stickers paint immediately and keep the panel useful
+            // while offline.
+            val cached = StickerListCache.decode(repository.setting(StickerListCache.KEY))
+            if (cached.isNotEmpty()) {
+                _state.update { it.copy(stickers = cached) }
+            }
+        }
+        viewModelScope.launch {
             initialMessageId?.let { id ->
                 val message = telegram.fetchMessage(chatId, id).getOrNull()
                 if (message != null) {
@@ -486,6 +508,13 @@ class ChatViewModel(
             ChatStartupPolicy.deferred.forEachIndexed { index, load ->
                 delay(ChatStartupPolicy.secondaryDelay(index))
                 runSecondaryLoad(load)
+            }
+        }
+        viewModelScope.launch {
+            // Read receipts are pushed from Rust after the SQLite commit; only
+            // the open chat repaints, and only its status fields change.
+            telegram.readUpdates.collect { changedChatId ->
+                if (changedChatId == chatId) refreshReadStatuses()
             }
         }
         typingJob = viewModelScope.launch {
@@ -552,6 +581,29 @@ class ChatViewModel(
             _state.value.typing
         }
 
+    /**
+     * Re-reads the local page after a server read event and patches only the
+     * status field, so scroll position and message identity stay untouched.
+     */
+    private suspend fun refreshReadStatuses() {
+        val page = runCatching { repository.loadPage(chatId, null, pageSize) }.getOrNull()
+            ?: return
+        val statuses = page.messages.associate { it.id to it.status }
+        _state.update { state ->
+            var changed = false
+            val updated = state.messages.map { message ->
+                val status = statuses[message.id]
+                if (status != null && status != message.status) {
+                    changed = true
+                    message.copy(status = status)
+                } else {
+                    message
+                }
+            }
+            if (changed) state.copy(messages = updated) else state
+        }
+    }
+
     /** Explicit "read until": sends the receipt even when Ghost hides reads. */
     fun readUntil(message: Message) {
         if (message.id <= 0) return
@@ -609,40 +661,48 @@ class ChatViewModel(
         }
     }
 
-    fun loadInitial(remoteExhausted: Boolean = _state.value.remoteExhausted) {
+    fun loadInitial(
+        remoteExhausted: Boolean = _state.value.remoteExhausted,
+        showLoading: Boolean = true,
+    ) {
+        initialJob?.cancel()
         initialLoaded = false
         // The page reset closes the sticker panel; stop work that belonged to it.
         stickerListJob?.cancel()
         cancelStickerPrefetch()
         // Thumbnails and the open viewer outlive a page reload: resending a
         // message reloads the page and must not blank already decoded previews.
-        _state.value = ChatUiState(
-            loading = true,
-            remoteExhausted = remoteExhausted,
-            draft = _state.value.draft,
-            thumbnails = _state.value.thumbnails,
-            viewer = _state.value.viewer,
-            filterRegexes = _state.value.filterRegexes,
-            filterConfig = _state.value.filterConfig,
-            voicePlayback = _state.value.voicePlayback,
-            translations = _state.value.translations,
-            translationOrigins = _state.value.translationOrigins,
-            customEmojiPaths = _state.value.customEmojiPaths,
-            stickers = _state.value.stickers,
-            stickerThumbs = _state.value.stickerThumbs,
-            scheduled = _state.value.scheduled,
-            scheduledOpen = _state.value.scheduledOpen,
-            scheduledLoading = _state.value.scheduledLoading,
-            scheduledError = _state.value.scheduledError,
-            canPost = _state.value.canPost,
-            senderNames = _state.value.senderNames,
-            recentEmojis = _state.value.recentEmojis,
-            recentStickers = _state.value.recentStickers,
-            callbackAlert = _state.value.callbackAlert,
-            externalUrl = _state.value.externalUrl,
-            pendingInlineKeys = _state.value.pendingInlineKeys,
-        )
-        viewModelScope.launch {
+        if (showLoading) {
+            _state.value = ChatUiState(
+                loading = true,
+                remoteExhausted = remoteExhausted,
+                draft = _state.value.draft,
+                thumbnails = _state.value.thumbnails,
+                viewer = _state.value.viewer,
+                filterRegexes = _state.value.filterRegexes,
+                filterConfig = _state.value.filterConfig,
+                voicePlayback = _state.value.voicePlayback,
+                translations = _state.value.translations,
+                translationOrigins = _state.value.translationOrigins,
+                customEmojiPaths = _state.value.customEmojiPaths,
+                stickers = _state.value.stickers,
+                stickerThumbs = _state.value.stickerThumbs,
+                scheduled = _state.value.scheduled,
+                scheduledOpen = _state.value.scheduledOpen,
+                scheduledLoading = _state.value.scheduledLoading,
+                scheduledError = _state.value.scheduledError,
+                canPost = _state.value.canPost,
+                senderNames = _state.value.senderNames,
+                recentEmojis = _state.value.recentEmojis,
+                recentStickers = _state.value.recentStickers,
+                callbackAlert = _state.value.callbackAlert,
+                externalUrl = _state.value.externalUrl,
+                pendingInlineKeys = _state.value.pendingInlineKeys,
+            )
+        } else {
+            _state.update { it.copy(loading = false, error = null) }
+        }
+        initialJob = viewModelScope.launch {
             try {
                 val page = repository.loadPage(chatId, null, pageSize)
                 nextBeforeId = page.messages.lastOrNull()?.id
@@ -2165,6 +2225,7 @@ class ChatViewModel(
         stickerListJob = viewModelScope.launch {
             try {
                 val stickers = telegram.recentStickers().getOrThrow().distinctBy { it.id }
+                runCatching { repository.saveSetting(StickerListCache.KEY, StickerListCache.encode(stickers)) }
                 // Directory listing is small but it is still disk I/O.
                 val cached = withContext(Dispatchers.IO) { stickerCache.cachedPaths() }
                 _state.update { current ->
@@ -3254,7 +3315,8 @@ class ChatViewModel(
     }
 
     /** Merges the newest local page after the foreground update poller ran. */
-    fun refreshLocal() {        if (_state.value.loading) return
+    fun refreshLocal() {
+        if (_state.value.loading) return
         viewModelScope.launch {
             try {
                 val page = repository.loadPage(chatId, null, pageSize)

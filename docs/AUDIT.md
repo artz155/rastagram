@@ -193,3 +193,24 @@
    папок в сторе.
 3. **Сессия не переносилась в приложение**: `adb root` перезапускает adbd,
    копирование шло без root. Перенос сделан после `uid=0` + `restorecon`.
+
+## Local reconciliation (2026-11-30)
+
+The external snapshot was `f30c0e6`; the local tree is newer. The following
+findings in this document are already stale and must not be re-implemented:
+
+- multi-account switching, QR login, passcode/biometrics, plugin grants and
+  editable plugin settings are present;
+- SQLite v19 indexes, keyset pagination and prepared statements are in place;
+- voice waveforms, custom emoji static thumbs, sticker-set links, contact
+  cards, local music and downloadable examples are present;
+- the release script reads `android/version.properties` and writes unique
+  `AyuRust-<version>-release.apk` names.
+
+Newly addressed in this increment: incoming read-history/channel updates are
+applied to SQLite, outgoing delivery ticks repaint from a per-chat read
+sequence, and chat history is painted from cache before the network refresh.
+
+Still open: open-chat receipt repaint is polling-based (typing cadence), profile
+avatar history, Telegram `saved_music`, animated TGS/WebM engine, PIN throttling,
+and physical-device performance comparison. See `docs/MASTER_PLAN.md`.

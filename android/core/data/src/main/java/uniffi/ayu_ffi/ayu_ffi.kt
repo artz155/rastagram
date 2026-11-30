@@ -652,6 +652,28 @@ internal open class UniffiForeignFutureResultVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfaceUpdateListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`chatId`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onReadUpdate")
+internal open class UniffiVTableCallbackInterfaceUpdateListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onReadUpdate`: UniffiCallbackInterfaceUpdateListenerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onReadUpdate`: UniffiCallbackInterfaceUpdateListenerMethod0? = null,
+    ): UniffiVTableCallbackInterfaceUpdateListener(`uniffiFree`,`uniffiClone`,`onReadUpdate`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceUpdateListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onReadUpdate` = other.`onReadUpdate`
+    }
+
+}
 
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
@@ -779,6 +801,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_set_unread(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_set_update_listener(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_stats(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_add_contact(
@@ -900,6 +924,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_privacy(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_react_story(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_sequence(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_stories(
     ): Int
@@ -1049,6 +1075,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_constructor_ayucore_open(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_updatelistener_on_read_update(
+    ): Int
     external fun ffi_ayu_ffi_uniffi_contract_version(
     ): Int
 
@@ -1065,6 +1093,7 @@ internal object UniffiLib {
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "ayu_ffi"))
+        uniffiCallbackInterfaceUpdateListener.register(this)
 
     }
 
@@ -1177,6 +1206,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_set_unread(`ptr`: Long,`chatId`: Long,`unread`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
+    external fun uniffi_ayu_ffi_fn_method_ayucore_set_update_listener(`ptr`: Long,`listener`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_stats(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_add_contact(`ptr`: Long,`phone`: RustBuffer.ByValue,`firstName`: RustBuffer.ByValue,`lastName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -1299,6 +1330,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_react_story(`ptr`: Long,`peerId`: Long,`storyId`: Long,`emoticon`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_read_sequence(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_read_stories(`ptr`: Long,`peerId`: Long,`maxId`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_read_until(`ptr`: Long,`chatId`: Long,`messageId`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -1444,6 +1477,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_upsert_chat(`ptr`: Long,`chat`: RustBuffer.ByValue,`updatedAt`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_warn(`ptr`: Long,`message`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_ayu_ffi_fn_init_callback_vtable_updatelistener(`vtable`: UniffiVTableCallbackInterfaceUpdateListener,
     ): Unit
     external fun ffi_ayu_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -1717,6 +1752,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_set_unread() and 0xFFFF) != 43603) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_set_update_listener() and 0xFFFF) != 3462) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_stats() and 0xFFFF) != 21579) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1898,6 +1936,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_react_story() and 0xFFFF) != 57882) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_sequence() and 0xFFFF) != 19130) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_read_stories() and 0xFFFF) != 13910) {
@@ -2122,6 +2163,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_constructor_ayucore_open() and 0xFFFF) != 33839) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_updatelistener_on_read_update() and 0xFFFF) != 57933) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
 }
 
 /**
@@ -2213,7 +2257,38 @@ object UniffiWithHandle
  *
  * @suppress
  * */
-object NoHandle
+object NoHandle// Magic number for the Rust proxy to call using the same mechanism as every other method,
+// to free the callback once it's dropped by Rust.
+internal const val IDX_CALLBACK_FREE = 0
+// Callback return codes
+internal const val UNIFFI_CALLBACK_SUCCESS = 0
+internal const val UNIFFI_CALLBACK_ERROR = 1
+internal const val UNIFFI_CALLBACK_UNEXPECTED_ERROR = 2
+
+/**
+ * @suppress
+ */
+public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: FfiConverter<CallbackInterface, Long> {
+    internal val handleMap = UniffiHandleMap<CallbackInterface>()
+
+    internal fun drop(handle: Long) {
+        handleMap.remove(handle)
+    }
+
+    override fun lift(value: Long): CallbackInterface {
+        return handleMap.get(value)
+    }
+
+    override fun read(buf: ByteBuffer) = lift(buf.getLong())
+
+    override fun lower(value: CallbackInterface) = handleMap.insert(value)
+
+    override fun allocationSize(value: CallbackInterface) = 8UL
+
+    override fun write(value: CallbackInterface, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
 /**
  * The cleaner interface for Object finalization code to run.
  * This is the entry point to any implementation that we're using.
@@ -2794,6 +2869,12 @@ public interface AyuCoreInterface {
 
     fun `setUnread`(`chatId`: kotlin.Long, `unread`: kotlin.UInt): kotlin.Boolean
 
+    /**
+     * Registers the UI event sink. The callback fires after the read update is
+     * persisted, so a collector that reads SQLite immediately sees new state.
+     */
+    fun `setUpdateListener`(`listener`: UpdateListener?)
+
     fun `stats`(): FfiStoreStats
 
     /**
@@ -3131,6 +3212,12 @@ public interface AyuCoreInterface {
      * Sets or clears the account's reaction to a story.
      */
     fun `telegramReactStory`(`peerId`: kotlin.Long, `storyId`: kotlin.Long, `emoticon`: kotlin.String?)
+
+    /**
+     * Number of read updates applied for a chat since this process started.
+     * Cheap enough to poll with the typing indicator.
+     */
+    fun `telegramReadSequence`(`chatId`: kotlin.Long): kotlin.ULong
 
     /**
      * Marks stories as viewed unless Ghost Mode hides story views.
@@ -4452,6 +4539,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
 
 
+    /**
+     * Registers the UI event sink. The callback fires after the read update is
+     * persisted, so a collector that reads SQLite immediately sees new state.
+     */override fun `setUpdateListener`(`listener`: UpdateListener?)
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_set_update_listener(
+        it,
+
+        FfiConverterOptionalTypeUpdateListener.lower(`listener`),_status)
+}
+    }
+
+
+
+
     @Throws(AyuException::class)override fun `stats`(): FfiStoreStats {
             return FfiConverterTypeFfiStoreStats.lift(
     callWithHandle {
@@ -5615,6 +5719,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 }
     }
 
+
+
+
+    /**
+     * Number of read updates applied for a chat since this process started.
+     * Cheap enough to poll with the typing indicator.
+     */
+    @Throws(AyuException::class)override fun `telegramReadSequence`(`chatId`: kotlin.Long): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_read_sequence(
+        it,
+
+        FfiConverterLong.lower(`chatId`),_status)
+}
+    }
+    )
+    }
 
 
 
@@ -11651,6 +11774,71 @@ public object FfiConverterTypeFfiTypingKind: FfiConverterRustBuffer<FfiTypingKin
 
 
 
+
+/**
+ * Event sink for read-history updates. Called on the Rust update thread after
+ * SQLite has been updated; the Kotlin implementation only publishes the chat
+ * id into a `SharedFlow`.
+ */
+public interface UpdateListener {
+
+    fun `onReadUpdate`(`chatId`: kotlin.Long)
+
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceUpdateListener {
+    internal object `onReadUpdate`: UniffiCallbackInterfaceUpdateListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`chatId`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeUpdateListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onReadUpdate`(
+                    FfiConverterLong.lift(`chatId`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeUpdateListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeUpdateListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceUpdateListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onReadUpdate`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_ayu_ffi_fn_init_callback_vtable_updatelistener(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeUpdateListener: FfiConverterCallbackInterface<UpdateListener>()
+
+
+
+
 /**
  * @suppress
  */
@@ -12156,6 +12344,38 @@ public object FfiConverterOptionalTypeFfiTypingKind: FfiConverterRustBuffer<FfiT
         } else {
             buf.put(1)
             FfiConverterTypeFfiTypingKind.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeUpdateListener: FfiConverterRustBuffer<UpdateListener?> {
+    override fun read(buf: ByteBuffer): UpdateListener? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeUpdateListener.read(buf)
+    }
+
+    override fun allocationSize(value: UpdateListener?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeUpdateListener.allocationSize(value)
+        }
+    }
+
+    override fun write(value: UpdateListener?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeUpdateListener.write(value, buf)
         }
     }
 }

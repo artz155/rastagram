@@ -39,6 +39,11 @@ import com.ayurust.data.model.TopPoster
 import com.ayurust.data.model.WebPagePreview
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 import uniffi.ayu_ffi.AyuCore
 import uniffi.ayu_ffi.FfiChat
@@ -78,6 +83,7 @@ import uniffi.ayu_ffi.FfiPoll
 import uniffi.ayu_ffi.FfiPollOption
 import uniffi.ayu_ffi.FfiReaction
 import uniffi.ayu_ffi.FfiStatValue
+import uniffi.ayu_ffi.UpdateListener
 
 /**
  * Production bridge over UniFFI-generated bindings.
@@ -95,6 +101,20 @@ class NativeAyuBridge private constructor(
     private val coreVersion: String,
     private val dispatcher: CoroutineDispatcher,
 ) : AyuBridge {
+
+    private val _readUpdates = MutableSharedFlow<Long>(extraBufferCapacity = 64)
+    override val readUpdates: SharedFlow<Long> = _readUpdates.asSharedFlow()
+
+    private val readListener = object : UpdateListener {
+        override fun onReadUpdate(chatId: Long) {
+            // Called from the Rust update thread; tryEmit never blocks it.
+            _readUpdates.tryEmit(chatId)
+        }
+    }
+
+    init {
+        runCatching { core.setUpdateListener(readListener) }
+    }
 
     override val version: String get() = coreVersion
 
@@ -394,6 +414,10 @@ class NativeAyuBridge private constructor(
 
     override suspend fun telegramPollUpdates(): Int = call {
         core.telegramPollUpdates().toInt()
+    }
+
+    override suspend fun telegramReadSequence(chatId: Long): Long = call {
+        core.telegramReadSequence(chatId).toLong()
     }
 
     override suspend fun telegramMarkRead(chatId: Long): Boolean = call {

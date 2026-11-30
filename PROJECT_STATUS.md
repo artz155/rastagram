@@ -2,6 +2,27 @@
 
 Last updated: 2026-11-30
 
+## Current increment: read receipts and cache-first history
+
+* Rust now maps `updateReadHistoryInbox/Outbox`,
+  `updateReadChannelInbox/Outbox` and `updateDialogUnreadMark` into a
+  `RemoteUpdate::ReadHistory` event. The FFI applies it to SQLite: outgoing
+  messages up to the peer's receipt become read, inbox/channel counters use the
+  server's authoritative `still_unread_count`, and a cleared unread mark no
+  longer wipes a real backlog.
+* A per-chat monotonic read-event counter lets an open conversation repaint
+  delivery ticks without reloading the list or resetting scroll. The dialog
+  list still refreshes once per applied batch.
+* Opening a chat now paints the cached page first and fetches the server page in
+  the background. Read receipts no longer block history, and a failed fetch
+  leaves the cache visible instead of marking the history exhausted.
+* Recent sticker metadata is mirrored locally (`StickerListCache`), so the
+  picker paints known stickers before the server list arrives and while offline.
+* Release `0.1.2` (versionCode 3) is built and signed with the local test key;
+  the release script copies it as `AyuRust-0.1.2-release.apk`.
+
+Last updated: 2026-11-30
+
 ## Current increment: storage hot paths
 
 * Prepared-statement cache (capacity 64) covers write paths; keyset pagination

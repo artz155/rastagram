@@ -69,10 +69,27 @@ function Get-LaunchComponent {
 
 function Get-TotalTime {
     param([string]$Component, [switch]$Cold)
-    $arguments = @("shell", "am", "start", "-W")
-    if ($Cold) { $arguments += "-S" }
-    $arguments += @("-n", $Component)
-    $output = Invoke-Adb $arguments
+    if ($Cold) {
+        # `am start -S` is unreliable here: the update service can keep a HOT
+        # process and then TotalTime is measured against an already-running app.
+        # Force-stop first, verify the process is gone, and require COLD state.
+        Invoke-Adb @("shell", "am", "force-stop", $Package) | Out-Null
+        Start-Sleep -Seconds 1
+        $processId = ""
+        try {
+            $processId = (Invoke-Adb @("shell", "pidof", $Package)).Trim()
+        } catch {
+            # pidof exits non-zero when the package is already stopped.
+        }
+        if ($processId) {
+            Invoke-Adb @("shell", "am", "force-stop", $Package) | Out-Null
+            Start-Sleep -Seconds 1
+        }
+    }
+    $output = Invoke-Adb @("shell", "am", "start", "-W", "-n", $Component)
+    if ($Cold -and $output -notmatch "LaunchState:\s*COLD") {
+        throw "Cold start returned a non-COLD launch state: $output"
+    }
     $match = [regex]::Match($output, "TotalTime:\s*(\d+)")
     if (-not $match.Success) {
         throw "am start did not report TotalTime: $output"

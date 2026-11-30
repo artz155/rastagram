@@ -927,6 +927,16 @@ pub enum RemoteUpdate {
         user_id: Option<i64>,
         kind: TypingKind,
     },
+    /// A server-side read marker or dialog unread flag. `unread_count` is the
+    /// authoritative remaining unread count when the update carries one;
+    /// `unread_mark` is the explicit "mark as unread" dialog flag.
+    ReadHistory {
+        chat_id: i64,
+        max_id: i64,
+        outgoing: bool,
+        unread_count: Option<u32>,
+        unread_mark: Option<bool>,
+    },
 }
 
 /// One poll of Telegram's QR login, see [`TelegramSession::qr_login`].
@@ -7556,13 +7566,13 @@ fn remote_update(
             })
         }
         _ => match update {
-            Update::Raw(raw) => raw_typing_update(&raw.raw),
+            Update::Raw(raw) => raw_update(&raw.raw),
             _ => None,
         },
     }
 }
 
-fn raw_typing_update(update: &grammers_client::tl::enums::Update) -> Option<RemoteUpdate> {
+fn raw_update(update: &grammers_client::tl::enums::Update) -> Option<RemoteUpdate> {
     use grammers_client::tl;
     match update {
         tl::enums::Update::UserTyping(typing) => Some(RemoteUpdate::Typing {
@@ -7576,6 +7586,51 @@ fn raw_typing_update(update: &grammers_client::tl::enums::Update) -> Option<Remo
             user_id: raw_peer_id(&typing.from_id),
             kind: typing_kind(&typing.action),
         }),
+        tl::enums::Update::ReadHistoryInbox(read) => {
+            raw_peer_id(&read.peer).map(|chat_id| RemoteUpdate::ReadHistory {
+                chat_id,
+                max_id: i64::from(read.max_id),
+                outgoing: false,
+                unread_count: Some(read.still_unread_count.max(0) as u32),
+                unread_mark: None,
+            })
+        }
+        tl::enums::Update::ReadHistoryOutbox(read) => {
+            raw_peer_id(&read.peer).map(|chat_id| RemoteUpdate::ReadHistory {
+                chat_id,
+                max_id: i64::from(read.max_id),
+                outgoing: true,
+                unread_count: None,
+                unread_mark: None,
+            })
+        }
+        tl::enums::Update::ReadChannelInbox(read) => Some(RemoteUpdate::ReadHistory {
+            chat_id: -(1_000_000_000_000 + read.channel_id),
+            max_id: i64::from(read.max_id),
+            outgoing: false,
+            unread_count: Some(read.still_unread_count.max(0) as u32),
+            unread_mark: None,
+        }),
+        tl::enums::Update::ReadChannelOutbox(read) => Some(RemoteUpdate::ReadHistory {
+            chat_id: -(1_000_000_000_000 + read.channel_id),
+            max_id: i64::from(read.max_id),
+            outgoing: true,
+            unread_count: None,
+            unread_mark: None,
+        }),
+        tl::enums::Update::DialogUnreadMark(mark) => {
+            let peer = match &mark.peer {
+                tl::enums::DialogPeer::Peer(dialog) => &dialog.peer,
+                _ => return None,
+            };
+            raw_peer_id(peer).map(|chat_id| RemoteUpdate::ReadHistory {
+                chat_id,
+                max_id: 0,
+                outgoing: false,
+                unread_count: None,
+                unread_mark: Some(mark.unread),
+            })
+        }
         _ => None,
     }
 }
@@ -12672,5 +12727,83 @@ mod tests {
         let document = document_with(vec![audio_attribute(true, Some(values.clone()))]);
         let waveform = document_waveform(&document).expect("waveform");
         assert_eq!(&values[..MAX_WAVEFORM_BYTES], waveform.as_slice());
+    }
+
+    #[test]
+    fn read_updates_map_to_history_events() {
+        use grammers_client::tl;
+
+        let inbox = tl::enums::Update::ReadHistoryInbox(tl::types::UpdateReadHistoryInbox {
+            folder_id: None,
+            peer: tl::enums::Peer::User(tl::types::PeerUser { user_id: 42 }),
+            top_msg_id: None,
+            max_id: 77,
+            still_unread_count: 3,
+            pts: 10,
+            pts_count: 1,
+        });
+        assert_eq!(
+            Some(RemoteUpdate::ReadHistory {
+                chat_id: 42,
+                max_id: 77,
+                outgoing: false,
+                unread_count: Some(3),
+                unread_mark: None,
+            }),
+            raw_update(&inbox)
+        );
+
+        let outbox = tl::enums::Update::ReadHistoryOutbox(tl::types::UpdateReadHistoryOutbox {
+            peer: tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 9 }),
+            max_id: 12,
+            pts: 11,
+            pts_count: 1,
+        });
+        assert_eq!(
+            Some(RemoteUpdate::ReadHistory {
+                chat_id: -1_000_000_000_009,
+                max_id: 12,
+                outgoing: true,
+                unread_count: None,
+                unread_mark: None,
+            }),
+            raw_update(&outbox)
+        );
+
+        let channel = tl::enums::Update::ReadChannelInbox(tl::types::UpdateReadChannelInbox {
+            folder_id: None,
+            channel_id: 9,
+            max_id: 5,
+            still_unread_count: 0,
+            pts: 12,
+        });
+        assert_eq!(
+            Some(RemoteUpdate::ReadHistory {
+                chat_id: -1_000_000_000_009,
+                max_id: 5,
+                outgoing: false,
+                unread_count: Some(0),
+                unread_mark: None,
+            }),
+            raw_update(&channel)
+        );
+
+        let mark = tl::enums::Update::DialogUnreadMark(tl::types::UpdateDialogUnreadMark {
+            unread: true,
+            peer: tl::enums::DialogPeer::Peer(tl::types::DialogPeer {
+                peer: tl::enums::Peer::User(tl::types::PeerUser { user_id: 7 }),
+            }),
+            saved_peer_id: None,
+        });
+        assert_eq!(
+            Some(RemoteUpdate::ReadHistory {
+                chat_id: 7,
+                max_id: 0,
+                outgoing: false,
+                unread_count: None,
+                unread_mark: Some(true),
+            }),
+            raw_update(&mark)
+        );
     }
 }
