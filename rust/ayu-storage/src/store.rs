@@ -258,7 +258,8 @@ impl Store {
         Ok(result)
     }
 
-    pub fn count_dialogs(&self) -> StorageResult<i64> {        Ok(self
+    pub fn count_dialogs(&self) -> StorageResult<i64> {
+        Ok(self
             .conn
             .query_row("SELECT COUNT(*) FROM chats", [], |row| row.get(0))?)
     }
@@ -1786,14 +1787,20 @@ mod tests {
             store.upsert_chat(&chat(id, "chat"), 100).unwrap();
         }
         let first = store.list_dialogs(false, 0, 2).unwrap();
-        assert_eq!(first.iter().map(|chat| chat.id).collect::<Vec<_>>(), vec![5, 4]);
+        assert_eq!(
+            first.iter().map(|chat| chat.id).collect::<Vec<_>>(),
+            vec![5, 4]
+        );
         let cursor = DialogCursor::from(first.last().unwrap());
 
         // A newly active dialog appears above the page. OFFSET paging would
         // repeat 4 here; keyset paging continues strictly below it.
         store.upsert_chat(&chat(6, "new"), 200).unwrap();
         let next = store.list_dialogs_after(false, cursor, 10).unwrap();
-        assert_eq!(next.iter().map(|chat| chat.id).collect::<Vec<_>>(), vec![3, 2, 1]);
+        assert_eq!(
+            next.iter().map(|chat| chat.id).collect::<Vec<_>>(),
+            vec![3, 2, 1]
+        );
     }
 
     #[test]
