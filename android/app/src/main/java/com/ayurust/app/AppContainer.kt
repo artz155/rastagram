@@ -36,6 +36,18 @@ class AppContainer(
     /** Account slot this graph is bound to; the active slot by default. */
     val accountSlot: Int = AccountSlots(context.applicationContext).activeSlot,
 ) {
+    /**
+     * Unique id of this graph. A screen captures it before an async operation
+     * and compares afterwards; a different container (account switch) or a
+     * released one means the result must be dropped instead of applied to the
+     * new account's UI.
+     */
+    val generation: Long = NEXT_GENERATION.getAndIncrement()
+
+    @Volatile
+    var isReleased: Boolean = false
+        private set
+
     val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -85,6 +97,7 @@ class AppContainer(
     )
 
     private fun openBridge(): AyuBridge {
+        check(!isReleased) { "account container $generation has been released" }
         val databaseFile = accounts.databaseFile(accountSlot)
         databaseFile.parentFile?.mkdirs()
         return try {
@@ -127,8 +140,13 @@ class AppContainer(
      * Stops background work when the app switches to another account slot.
      * The stale bridge/provider is dropped with the scope; the replacement
      * container gets its own SQLite connection and session.
+     *
+     * [isReleased] is set before the scope is cancelled so an in-flight call
+     * that resumes later cannot open the old slot's database or session again.
      */
     fun release() {
+        if (isReleased) return
+        isReleased = true
         networkMonitor.stop()
         musicPlayer.release()
         com.ayurust.data.repository.PythonRuntimeProvider.runtime?.clearHooks()
@@ -136,12 +154,19 @@ class AppContainer(
     }
 
     fun shutdown() {
+        if (isReleased) return
+        isReleased = true
         networkMonitor.stop()
         musicPlayer.release()
         lifecycleCoordinator.onProcessTerminating()
     }
 
+    /** True while [generation] still identifies the live graph. */
+    fun isCurrent(token: Long): Boolean = !isReleased && token == generation
+
     companion object {
         private const val TAG = "AyuRust"
+
+        private val NEXT_GENERATION = java.util.concurrent.atomic.AtomicLong(1L)
     }
 }

@@ -45,15 +45,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ayurust.app.AppContainer
+import com.ayurust.app.security.SafPluginFiles
+import com.ayurust.app.security.SafStreams
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.PluginRunOutput
 import com.ayurust.data.model.PluginSettingRow
 import com.ayurust.ui.components.formatByteSize
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,11 +72,16 @@ fun PluginsScreen(container: AppContainer, onBack: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val path = withContext(Dispatchers.IO) { copyPlugin(context, uri) }
-                if (path == null) {
+                try {
+                    val path = withContext(Dispatchers.IO) { copyPlugin(context, uri) }
                     viewModel.clearError()
-                } else {
                     viewModel.inspect(path)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: SafStreams.LimitExceededException) {
+                    viewModel.showError(strings.pluginTooLarge)
+                } catch (_: Throwable) {
+                    viewModel.showError(strings.pluginImportFailed)
                 }
             }
         }
@@ -617,31 +626,44 @@ private fun copyBundledPlugin(context: android.content.Context, name: String): S
     }
 }
 
-private fun copyPlugin(context: android.content.Context, uri: android.net.Uri): String? {
-    return try {
-        val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) cursor.getString(index) else null
-            } else {
-                null
-            }
+private fun displayName(context: android.content.Context, uri: android.net.Uri): String? =
+    try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
         }
-        val lowerName = name?.lowercase().orEmpty()
-        val extension = when {
-            lowerName.endsWith(".elyx.zip") -> "elyx.zip"
-            lowerName.endsWith(".eaf.zip") -> "eaf.zip"
-            else -> lowerName.substringAfterLast('.', "ayup")
-                .takeIf { it == "ayup" || it == "py" || it == "plugin" || it == "elyx" || it == "eaf" }
-                ?: "ayup"
-        }
-        val directory = File(context.filesDir, "plugins").apply { mkdirs() }
-        val target = File(directory, "incoming-${System.currentTimeMillis()}.$extension")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        target.absolutePath
     } catch (_: Throwable) {
         null
+    }
+
+/**
+ * Copies the picked document into private storage with a hard byte limit.
+ * The provider's declared size is deliberately ignored: it can lie, be
+ * missing or be smaller than the actual stream.
+ */
+private fun copyPlugin(context: android.content.Context, uri: android.net.Uri): String {
+    val target = File(
+        File(context.filesDir, "plugins").apply { mkdirs() },
+        SafPluginFiles.incomingName(displayName(context, uri), System.currentTimeMillis()),
+    )
+    return try {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IOException("plugin file is not readable")
+        input.use { source ->
+            target.outputStream().use { sink ->
+                SafStreams.copyLimited(source, sink, SafStreams.MAX_PLUGIN_BYTES)
+            }
+        }
+        target.absolutePath
+    } catch (error: Throwable) {
+        // A rejected or truncated copy must not leave a half file that could be
+        // inspected or installed later.
+        target.delete()
+        throw error
     }
 }

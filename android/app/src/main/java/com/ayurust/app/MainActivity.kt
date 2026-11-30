@@ -110,6 +110,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         ) == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
 
     private fun promptBiometric(container: AppContainer) {
+        val token = container.generation
         val executor = androidx.core.content.ContextCompat.getMainExecutor(this)
         val prompt = androidx.biometric.BiometricPrompt(
             this,
@@ -118,7 +119,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 override fun onAuthenticationSucceeded(
                     result: androidx.biometric.BiometricPrompt.AuthenticationResult,
                 ) {
-                    container.appLock.unlock()
+                    // The account may have been switched while the prompt was
+                    // open; never unlock the replacement container's gate.
+                    if (container.isCurrent(token)) container.appLock.unlock()
                 }
             },
         )

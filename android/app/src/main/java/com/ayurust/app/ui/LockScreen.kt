@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
@@ -19,22 +18,32 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ayurust.app.security.AppLock
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Full-screen PIN gate shown instead of the app while [AppLock.locked] is set.
- * The dots fill as digits are typed and the attempt is verified after every
- * fourth digit, so there is no separate "unlock" button.
+ * The dots fill as digits are typed; the check key submits the PIN once, so a
+ * failed submission is one throttled attempt rather than one per partially
+ * typed prefix. While a lockout is active the remaining time is shown and the
+ * check key does nothing.
  */
 @Composable
 fun LockScreen(
@@ -43,22 +52,64 @@ fun LockScreen(
     onBiometricUnlock: (() -> Unit)? = null,
 ) {
     var pin by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var remainingMillis by remember { mutableLongStateOf(lock.remainingLockoutMillis()) }
+    var busy by remember { mutableStateOf(false) }
+    // Bumped for every submission; a result from an older attempt is ignored
+    // even if it arrives after the PIN has been edited or the screen re-created.
+    var attempt by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
     val strings = LocalUiStrings.current
 
-    LaunchedEffect(pin) {
-        // PINs can be 4-8 digits; try every length from 4 onwards and only
-        // reset once the maximum length is reached. This keeps existing
-        // 5-8 digit PINs usable without storing their length.
-        if (pin.length >= 4 && lock.verify(pin)) {
-            lock.unlock()
-            onUnlocked()
-        } else if (pin.length >= 8) {
-            error = true
-            pin = ""
+    // Count down without blocking the frame. The effect restarts whenever the
+    // submit handler records a new deadline.
+    LaunchedEffect(remainingMillis) {
+        while (remainingMillis > 0L) {
+            delay(500L)
+            remainingMillis = lock.remainingLockoutMillis()
+        }
+        // The countdown reached zero: the lockout message is no longer true.
+        if (remainingMillis == 0L && error != null) error = null
+    }
+
+    val submit = {
+        if (!busy) {
+            val submitted = pin
+            val current = ++attempt
+            busy = true
+            error = null
+            scope.launch {
+                val result = lock.verify(submitted)
+                // The screen may have been disposed or another attempt started
+                // while the KDF ran.
+                if (current != attempt) return@launch
+                busy = false
+                pin = ""
+                when (result) {
+                    is AppLock.PinResult.Success -> {
+                        lock.unlock()
+                        onUnlocked()
+                    }
+
+                    is AppLock.PinResult.Wrong -> {
+                        if (result.remainingMillis > 0L) {
+                            remainingMillis = result.remainingMillis
+                            error = formatPinLockout(strings, result.remainingMillis)
+                        } else {
+                            error = strings.wrongPinTryAgain
+                        }
+                    }
+
+                    is AppLock.PinResult.Locked -> {
+                        remainingMillis = result.remainingMillis
+                        error = formatPinLockout(strings, result.remainingMillis)
+                    }
+                }
+            }
         }
     }
 
+    val locked = remainingMillis > 0L
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -72,9 +123,13 @@ fun LockScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = if (error) strings.wrongPinTryAgain else strings.enterYourPin,
+                text = when {
+                    error != null -> error.orEmpty()
+                    locked -> formatPinLockout(strings, remainingMillis)
+                    else -> strings.enterYourPin
+                },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (error) {
+                color = if (error != null || locked) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -100,14 +155,14 @@ fun LockScreen(
             Spacer(Modifier.height(36.dp))
             Keypad(
                 onDigit = { digit ->
-                    if (pin.length < 8) pin += digit
+                    if (!locked && !busy && pin.length < 8) pin += digit
                 },
-                onBackspace = { if (pin.isNotEmpty()) pin = pin.dropLast(1) },
-                onClear = { pin = "" },
+                onBackspace = { if (!locked && !busy && pin.isNotEmpty()) pin = pin.dropLast(1) },
+                onSubmit = { if (pin.length >= 4) submit() },
             )
             onBiometricUnlock?.let { unlock ->
                 Spacer(Modifier.height(16.dp))
-                androidx.compose.material3.TextButton(onClick = unlock) {
+                TextButton(onClick = unlock) {
                     Text("Unlock with fingerprint")
                 }
             }
@@ -119,8 +174,9 @@ fun LockScreen(
 private fun Keypad(
     onDigit: (Char) -> Unit,
     onBackspace: () -> Unit,
-    onClear: () -> Unit,
+    onSubmit: () -> Unit,
 ) {
+    val strings = LocalUiStrings.current
     val rows = listOf(
         listOf('1', '2', '3'),
         listOf('4', '5', '6'),
@@ -136,9 +192,25 @@ private fun Keypad(
             Spacer(Modifier.height(14.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            KeyButton(label = "") { onClear() }
+            IconButton(
+                onClick = onSubmit,
+                modifier = Modifier
+                    .size(72.dp)
+                    .semantics { contentDescription = strings.ok },
+            ) {
+                Text(
+                    text = "\u2713",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             KeyButton(label = "0") { onDigit('0') }
-            KeyButton(label = "\u232B") { onBackspace() }
+            IconButton(onClick = onBackspace, modifier = Modifier.size(72.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Backspace,
+                    contentDescription = strings.clear,
+                )
+            }
         }
     }
 }
@@ -149,14 +221,10 @@ private fun KeyButton(label: String, onClick: () -> Unit) {
         onClick = onClick,
         modifier = Modifier.size(72.dp),
     ) {
-        if (label.isEmpty()) {
-            Spacer(Modifier.width(0.dp))
-        } else {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

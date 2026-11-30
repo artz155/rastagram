@@ -3,6 +3,7 @@ package com.ayurust.app
 import android.content.Context
 import android.net.Uri
 import com.ayurust.app.security.Appearance
+import com.ayurust.app.security.SafStreams
 import com.ayurust.app.security.TranslationSettings
 import com.ayurust.feature.chats.ChatRowSwipePolicy
 import com.ayurust.feature.chats.GestureAction
@@ -16,11 +17,11 @@ import com.ayurust.ui.components.WallpaperEffectsPolicy
 import com.ayurust.ui.components.WallpaperStyle
 import com.ayurust.ui.theme.AyuAccent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
 /**
@@ -33,6 +34,10 @@ object SettingsBackup {
 
     /** Hard limit applied before a backup from SAF is fully loaded. */
     const val MAX_BACKUP_BYTES = 256 * 1024
+
+    /** Raised instead of parsing a document above [MAX_BACKUP_BYTES]. */
+    class BackupTooLargeException internal constructor() :
+        IllegalArgumentException("settings backup is too large")
 
     private const val FORMAT = 1
     private const val MAX_QUOTA_MB = 1_048_576L
@@ -179,16 +184,10 @@ object SettingsBackup {
     }
 
     /** Reads at most [MAX_BACKUP_BYTES]; larger input is rejected before parsing. */
-    fun readLimited(input: InputStream): String {
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8 * 1024)
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            if (output.size() + read > MAX_BACKUP_BYTES) invalidBackup()
-            output.write(buffer, 0, read)
-        }
-        return output.toString(Charsets.UTF_8.name())
+    fun readLimited(input: InputStream): String = try {
+        SafStreams.readUtf8(input, MAX_BACKUP_BYTES.toLong())
+    } catch (_: SafStreams.LimitExceededException) {
+        throw BackupTooLargeException()
     }
 
     /** Opens a local content URI and restores it entirely off the UI thread. */
@@ -196,12 +195,23 @@ object SettingsBackup {
         val raw = context.contentResolver.openInputStream(uri)
             ?.use { readLimited(it) }
             ?: invalidBackup()
+        // The account may have been switched while the document was read; do
+        // not apply a stale restore in that case.
+        ensureActive()
         restore(context, raw)
     }
 
-    /** Writes the portable backup to a user-selected document, off the UI thread. */
+    /**
+     * Writes the portable backup to a user-selected document, off the UI thread.
+     * The serialized document is checked against the same limit as an import so
+     * a later restore cannot be rejected by our own writer.
+     */
     suspend fun exportToUri(context: Context, uri: Uri) = withContext(Dispatchers.IO) {
         val json = export(context)
+        ensureActive()
+        if (json.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
+            throw BackupTooLargeException()
+        }
         val stream = context.contentResolver.openOutputStream(uri, "wt")
             ?: error("cannot open backup destination")
         stream.bufferedWriter(Charsets.UTF_8).use { writer -> writer.write(json) }

@@ -166,6 +166,11 @@ class PluginsViewModel(private val repository: PluginRepository) : ViewModel() {
         _state.update { it.copy(error = null) }
     }
 
+    /** Shows a copy/inspection failure that happened outside the repository. */
+    fun showError(message: String) {
+        _state.update { it.copy(error = message) }
+    }
+
     private fun run(block: suspend () -> Unit) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, error = null) }

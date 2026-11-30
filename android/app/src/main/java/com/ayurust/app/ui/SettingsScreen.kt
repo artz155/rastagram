@@ -200,6 +200,7 @@ fun SettingsScreen(
     var lockPin by remember { mutableStateOf("") }
     var lockConfirm by remember { mutableStateOf("") }
     var lockError by remember { mutableStateOf<String?>(null) }
+    var lockBusy by remember { mutableStateOf(false) }
     var filtersText by remember { mutableStateOf("") }
     var mediaBytes by remember { mutableStateOf(0L) }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
@@ -335,16 +336,22 @@ fun SettingsScreen(
             restoreBusy = true
             restoreNotice = null
             scope.launch {
+                val token = container.generation
                 try {
                     val count = com.ayurust.app.SettingsBackup
                         .restoreFromUri(container.appContext, uri)
+                    if (!container.isCurrent(token)) return@launch
                     restoreNotice = String.format(strings.restoreDone, count)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
+                } catch (tooLarge: com.ayurust.app.SettingsBackup.BackupTooLargeException) {
+                    if (!container.isCurrent(token)) return@launch
+                    restoreNotice = strings.restoreTooLarge
                 } catch (_: Throwable) {
+                    if (!container.isCurrent(token)) return@launch
                     restoreNotice = strings.restoreFailed
                 } finally {
-                    restoreBusy = false
+                    if (container.isCurrent(token)) restoreBusy = false
                 }
             }
         }
@@ -356,16 +363,19 @@ fun SettingsScreen(
             backupSaveBusy = true
             backupSaveNotice = null
             scope.launch {
+                val token = container.generation
                 try {
                     com.ayurust.app.SettingsBackup
                         .exportToUri(container.appContext, uri)
+                    if (!container.isCurrent(token)) return@launch
                     backupSaveNotice = strings.backupSaveDone
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
+                    if (!container.isCurrent(token)) return@launch
                     backupSaveNotice = strings.backupSaveFailed
                 } finally {
-                    backupSaveBusy = false
+                    if (container.isCurrent(token)) backupSaveBusy = false
                 }
             }
         }
@@ -688,7 +698,12 @@ fun SettingsScreen(
                                 onClick = {
                                     lockPin = ""
                                     lockConfirm = ""
-                                    lockError = null
+                                    val remaining = container.appLock.remainingLockoutMillis()
+                                    lockError = if (remaining > 0L) {
+                                        formatPinLockout(strings, remaining)
+                                    } else {
+                                        null
+                                    }
                                     lockOpen = true
                                 },
                             )
@@ -2330,20 +2345,53 @@ fun SettingsScreen(
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     onClick = {
+                        if (lockBusy) return@TextButton
                         if (enabled) {
-                            if (container.appLock.verify(lockPin)) {
-                                container.appLock.disable()
-                                lockOpen = false
-                            } else {
-                                lockError = strings.wrongPin
+                            lockBusy = true
+                            val token = container.generation
+                            scope.launch {
+                                try {
+                                    val result = container.appLock.verify(lockPin)
+                                    if (!container.isCurrent(token)) return@launch
+                                    when (result) {
+                                        is com.ayurust.app.security.AppLock.PinResult.Success -> {
+                                            container.appLock.disable()
+                                            lockOpen = false
+                                        }
+
+                                        is com.ayurust.app.security.AppLock.PinResult.Wrong -> {
+                                            lockError = if (result.remainingMillis > 0L) {
+                                                formatPinLockout(strings, result.remainingMillis)
+                                            } else {
+                                                strings.wrongPin
+                                            }
+                                        }
+
+                                        is com.ayurust.app.security.AppLock.PinResult.Locked -> {
+                                            lockError =
+                                                formatPinLockout(strings, result.remainingMillis)
+                                        }
+                                    }
+                                } finally {
+                                    if (container.isCurrent(token)) lockBusy = false
+                                }
                             }
                         } else if (lockPin.length < 4) {
                             lockError = strings.pinTooShort
                         } else if (lockPin != lockConfirm) {
                             lockError = strings.pinsDoNotMatch
                         } else {
-                            container.appLock.setPin(lockPin)
-                            lockOpen = false
+                            val token = container.generation
+                            val pin = lockPin
+                            lockBusy = true
+                            scope.launch {
+                                try {
+                                    container.appLock.setPin(pin)
+                                    if (container.isCurrent(token)) lockOpen = false
+                                } finally {
+                                    if (container.isCurrent(token)) lockBusy = false
+                                }
+                            }
                         }
                     },
                 ) { Text(if (enabled) strings.turnOff else strings.save) }
