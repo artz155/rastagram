@@ -176,7 +176,7 @@ if (-not $NoPublish) {
         try {
             & $publisher -Version $target.Name -OutputDir $OutputDir
         } catch {
-            Write-Warning "GitHub release upload failed: $($_.Exception.Message)"
+            throw "GitHub release upload failed: $($_.Exception.Message)"
         }
     } else {
         Write-Host "GitHub release not published yet: $($releaseAssets.Count)/3 ABI APKs present"
