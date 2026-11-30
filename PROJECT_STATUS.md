@@ -33,6 +33,11 @@ Last updated: 2026-11-30
 * Release folder policy: `<version> uni.apk`, `<version> arm.apk`,
   `<version> x86.apk`; duplicate build IDs are removed by
   `scripts/organize-releases.ps1`.
+* 0.1.7 verification: Rust 336, JVM core 81 / app 322 / chats 666,
+  instrumentation **93/93**, lint 0; universal/arm/x86 signed with the same key
+  and contain only their declared native ABIs. Update install over 0.1.6 kept
+  `firstInstallTime`/app data; a logged-in session could not be tested because
+  the emulator has no authenticated account.
 
 ## Current increment: profile galleries, server music and event-driven reads
 

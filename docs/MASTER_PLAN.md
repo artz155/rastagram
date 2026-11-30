@@ -9,7 +9,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | Stage | Status | Evidence / next action |
 |---|---|---|
 | A00 audit | DONE | This file + updated `FEATURE_MATRIX.md` |
-| P00 profiling | PARTIAL | `docs/PERFORMANCE_REPORT.md`: 0.1.4 series cold p50 904 ms, warm p50 96 ms, PSS 38.3 MB; emulator only, physical Redmi Note 13 Pro+ unavailable |
+| P00 profiling | PARTIAL | `docs/PERFORMANCE_REPORT.md`: 0.1.4 series cold p50 904 ms, warm p50 96 ms, PSS 38.3 MB; 0.1.7 smoke 885 ms; authorized-session PSS with chats/media/plugins not measurable (no logged-in session), so 38.3 MB is not final |
 | SYNC-01 read sync | IMPLEMENTED | Rust read/channel/dialog updates + UniFFI read/message callbacks; Kotlin bounded `UpdateSignals` (256, DROP_OLDEST) + 3 burst/stream tests; adaptive reconcile (`SyncReconcilePolicy`) + 6 tests; no real two-client account |
 | PERF-01 cache first | TESTED | `ChatOpenSequencer` + 4 JVM tests (slow/offline/rapid switch/cancel); ChatViewModel uses it; no on-device slow-network harness |
 | PERF-02 Compose | PARTIAL | `RefreshCoalescer` (1 running + 1 trailing page read), chat fallback 2 s → 15 s, avatar `stat` cache, reply-preview map; profiler/Compose metrics still pending |
@@ -32,8 +32,8 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | PLUGIN-01 plugins | PARTIAL | Python/WASM, editable settings, hooks; remaining API isolated |
 | SECURITY-01 | PARTIAL | PIN throttle with persisted backoff + SAF byte caps + late-response generation tokens; 0 lint errors, unit tests; physical reboot/clock test pending |
 | BUILD-01 versioning | DONE | `android/version.properties`, `scripts/build-release.ps1` |
-| BUILD-02 APK | PARTIAL | universal/arm64/x86 triple built and named `<version> uni|arm|x86.apk`; `organize-releases.ps1` keeps one per version/ABI; R8, baseline profile; physical update test pending |
-| QA-01 regressions | PARTIAL | Rust/JVM/instrumentation/lint green; physical install/update matrix pending |
+| BUILD-02 APK | PARTIAL | 0.1.7 universal 95,104,549 B / arm 54,110,621 B / x86 56,469,872 B built and signed; names `<version> uni|arm|x86.apk`; update install preserved data (`firstInstallTime` unchanged); physical-device session test pending |
+| QA-01 regressions | PARTIAL | Rust 336, JVM core 81 / app 322 / chats 666, instrumentation 93/93, lint 0; physical install/update and authorized-session memory still pending |
 | QA-02 AyuGram comparison | BLOCKED | physical device and owner's build required |
 
 ## A00 subsystem audit
