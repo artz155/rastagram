@@ -165,6 +165,24 @@ APKs never share a name.
 
 ## Release signing
 
+## GitHub Releases
+
+Every published version is uploaded to the private repository
+`https://github.com/artz155/rastagram/releases`. The release tag is
+`v<version>`; the assets are `<version>-uni.apk`, `<version>-arm.apk`,
+`<version>-x86.apk` and (when present) `<version>-debug-update.apk`.
+
+```powershell
+.\scripts\publish-github-release.ps1
+```
+
+The publisher uses the existing `gh` login, creates/pushes the tag, generates a
+changelog since the previous version tag, creates or updates the release,
+deletes stale assets, uploads all APKs, downloads each uploaded asset and
+verifies its SHA-256, then prints the direct release URL. It never prints the
+token. Do not change `com.ayurust.app` or the signing key: that would make the
+APK a separate install and lose the Telegram session.
+
 ## Update-channel compatibility
 
 An update only replaces the existing app when **package name, signing key and a

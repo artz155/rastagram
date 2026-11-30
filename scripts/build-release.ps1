@@ -25,7 +25,8 @@ param(
     [ValidateSet("universal", "arm64-v8a", "x86_64")]
     [string]$Abi = "universal",
     [string]$ApplicationId = "",
-    [switch]$Force
+    [switch]$Force,
+    [switch]$NoPublish
 )
 
 $ErrorActionPreference = "Stop"
@@ -146,3 +147,38 @@ Write-Host "APK: $($item.FullName)"
 Write-Host "Size: $($item.Length) bytes"
 Write-Host "SHA-256: $hash"
 Write-Host "Signed with: $(if (Test-Path (Join-Path $android 'keystore.properties')) { 'release keystore' } else { 'local debug key (test only)' })"
+
+# Refresh release metadata and mirror approved artifacts to Google Drive.
+# Publishing is best-effort: it must never turn a successful build into a failure.
+$publishErrors = @()
+try {
+    & (Join-Path $PSScriptRoot "update-latest.ps1") -ReleaseRoot $OutputDir -ProjectRoot $root
+} catch {
+    $publishErrors += "LATEST.txt: $($_.Exception.Message)"
+}
+if (-not $NoPublish) {
+    try {
+        & (Join-Path $PSScriptRoot "sync-releases.ps1") -SourceDir $OutputDir -ProjectRoot $root -WaitForDriveSeconds 60
+    } catch {
+        $publishErrors += "Google Drive sync: $($_.Exception.Message)"
+    }
+}
+if ($publishErrors.Count -gt 0) {
+    Write-Warning "Release published locally, but post-build publish step had issues:"
+    $publishErrors | ForEach-Object { Write-Warning "  $_" }
+}
+
+if (-not $NoPublish) {
+    $releaseAssets = @(Get-ChildItem -LiteralPath $OutputDir -File -Filter "$($target.Name) *.apk" |
+        Where-Object { $_.Name -match "^$([regex]::Escape($target.Name)) (uni|arm|x86)\.apk$" })
+    if ($releaseAssets.Count -eq 3) {
+        $publisher = Join-Path $PSScriptRoot "publish-github-release.ps1"
+        try {
+            & $publisher -Version $target.Name -OutputDir $OutputDir
+        } catch {
+            Write-Warning "GitHub release upload failed: $($_.Exception.Message)"
+        }
+    } else {
+        Write-Host "GitHub release not published yet: $($releaseAssets.Count)/3 ABI APKs present"
+    }
+}

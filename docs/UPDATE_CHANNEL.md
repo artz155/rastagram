@@ -97,7 +97,12 @@ build with the new address. Use LAN HTTP only on a trusted home network.
 Install the first compatible APK manually and open it once. With a configured
 URL and notification permission, Android schedules periodic checks for newer
 versions. The home feed requires an unmetered network; Android may delay
-checks. The application does not automatically download or install APKs.
+checks. The application does not automatically download or install APKs. For phone
+testing, the GitHub Release assets are the primary channel:
+`https://github.com/artz155/rastagram/releases/latest` contains `*-uni.apk`,
+`*-arm.apk`, `*-x86.apk` and the optional debug-channel update. Install the APK
+over the previous release with the same package and signing key; do not
+uninstall it, or the AyuRust session is lost.
 Set a higher `-Payu.versionCode` for each subsequent build and keep the signer
 consistent. An equal or older version does not trigger a notification.
 
