@@ -2,10 +2,9 @@ package com.ayurust.app
 
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
@@ -34,7 +33,7 @@ class ChatScrollHarnessTest {
             ChatScrollHarnessActivity::class.java,
         ).putExtra("chat_count", 1_000)
         ActivityScenario.launch<ChatScrollHarnessActivity>(intent).use {
-            compose.onAllNodes(hasScrollAction()).onFirst()
+            compose.onNodeWithTag("chat-list-all")
                 .performScrollToNode(hasText("Dialog 1000", substring = true))
             compose.onNodeWithText("Dialog 1000", substring = true).assertIsDisplayed()
         }

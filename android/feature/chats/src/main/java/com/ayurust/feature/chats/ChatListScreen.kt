@@ -116,6 +116,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Shape
@@ -1031,7 +1032,8 @@ private fun ChatPage(
             )
             else -> LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize()
+                    .testTag("chat-list-${pageFolderId ?: "all"}"),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 if (query.isBlank() && pinned.isNotEmpty()) {
