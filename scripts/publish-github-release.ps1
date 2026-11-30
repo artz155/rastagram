@@ -145,8 +145,13 @@ $notesPath = Join-Path $staging "release-notes.md"
 [IO.File]::WriteAllText($notesPath, $notes, (New-Object System.Text.UTF8Encoding($false)))
 
 $releaseExists = $false
-& $gh release view $tag --repo $Repository *> $null
-if ($LASTEXITCODE -eq 0) { $releaseExists = $true }
+# `gh release view` exits non-zero for a brand-new tag; with EAP=Stop that
+# native stderr would terminate the publisher before it can create the release.
+$viewPreference = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $gh release view $tag --repo $Repository 2>$null | Out-Null
+$releaseExists = $LASTEXITCODE -eq 0
+$ErrorActionPreference = $viewPreference
 
 if ($releaseExists) {
     & $gh release edit $tag --repo $Repository --title "AyuRust $Version" --notes-file $notesPath --latest
