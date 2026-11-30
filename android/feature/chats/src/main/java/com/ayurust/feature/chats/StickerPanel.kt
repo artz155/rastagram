@@ -30,16 +30,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.ayurust.data.model.Sticker
+import com.ayurust.feature.chats.media.AnimatedEmojiItem
+import com.ayurust.feature.chats.media.AnimatedEmojiPicker
+import com.ayurust.feature.chats.media.AnimatedStickerImage
 import com.ayurust.ui.strings.LocalUiStrings
-import java.io.File
 
 /**
  * Recent-sticker picker above the composer. Static stickers use the downloaded
@@ -61,8 +66,14 @@ fun StickerPanel(
     onManageSets: () -> Unit = {},
     recents: List<RecentSticker> = emptyList(),
     onRemoveRecent: (Long) -> Unit = {},
+    recentEmojis: List<String> = emptyList(),
+    customEmojis: List<AnimatedEmojiItem> = emptyList(),
+    onEmojiPick: ((String) -> Unit)? = null,
+    onCustomEmojiPick: ((documentId: Long, fallbackEmoji: String) -> Unit)? = null,
 ) {
     val strings = LocalUiStrings.current
+    val emojiTabAvailable = onEmojiPick != null || onCustomEmojiPick != null
+    var emojiMode by remember { mutableStateOf(false) }
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -71,103 +82,157 @@ fun StickerPanel(
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onManageSets)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    Icons.Filled.Settings,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = strings.stickerSetsManage,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onManageSets)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.Settings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = strings.stickerSetsManage,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (emojiTabAvailable) {
+                    Text(
+                        text = if (emojiMode) "🙂" else "😀",
+                        fontSize = 20.sp,
+                        modifier = Modifier
+                            .clickable { emojiMode = !emojiMode }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clearAndSetSemantics { contentDescription = "Emoji" },
+                    )
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            if (recents.isNotEmpty()) {
-                Text(
-                    text = strings.stickerRecent,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+            if (emojiMode && emojiTabAvailable) {
+                AnimatedEmojiPicker(
+                    onPick = { item ->
+                        if (item.isCustom) {
+                            onCustomEmojiPick?.invoke(item.documentId ?: 0L, item.emoji)
+                        } else {
+                            onEmojiPick?.invoke(item.emoji)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    recent = recentEmojis,
+                    customEmojis = customEmojis,
                 )
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    items(recents, key = { it.id }) { entry ->
-                        RecentStickerTile(
-                            entry = entry,
-                            onSend = onSend,
-                            onRemove = onRemoveRecent,
-                        )
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            } else {
+                StickerGrid(
+                    stickers = stickers,
+                    thumbs = thumbs,
+                    loading = loading,
+                    error = error,
+                    recents = recents,
+                    onSend = onSend,
+                    onRemoveRecent = onRemoveRecent,
+                )
             }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                when {
-                    loading && stickers.isEmpty() -> Box(
-                        Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator(Modifier.height(22.dp), strokeWidth = 2.dp) }
+        }
+    }
+}
 
-                    error != null && stickers.isEmpty() -> Box(
-                        Modifier.fillMaxSize().padding(16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Could not load stickers: $error",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+@Composable
+private fun StickerGrid(
+    stickers: List<Sticker>,
+    thumbs: Map<Long, String>,
+    loading: Boolean,
+    error: String?,
+    recents: List<RecentSticker>,
+    onSend: (Sticker) -> Unit,
+    onRemoveRecent: (Long) -> Unit,
+) {
+    val strings = LocalUiStrings.current
+    Column(Modifier.fillMaxSize()) {
+        if (recents.isNotEmpty()) {
+            Text(
+                text = strings.stickerRecent,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+            )
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(recents, key = { it.id }) { entry ->
+                    RecentStickerTile(
+                        entry = entry,
+                        onSend = onSend,
+                        onRemove = onRemoveRecent,
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            when {
+                loading && stickers.isEmpty() -> Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator(Modifier.height(22.dp), strokeWidth = 2.dp) }
 
-                    stickers.isEmpty() -> Box(
-                        Modifier.fillMaxSize().padding(16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "No recent stickers yet. Send one from another client and it appears here.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                error != null && stickers.isEmpty() -> Box(
+                    Modifier.fillMaxSize().padding(16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Could not load stickers: $error",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
 
-                    else -> LazyVerticalGrid(
-                        columns = GridCells.Fixed(5),
-                        modifier = Modifier.fillMaxSize().padding(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        gridItems(stickers, key = { it.id }) { sticker ->
-                            Box(
-                                modifier = Modifier
-                                    .aspectRatio(1f)
-                                    .clickable { onSend(sticker) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                val path = thumbs[sticker.id]
-                                if (path != null) {
-                                    AsyncImage(
-                                        model = File(path),
-                                        contentDescription = sticker.emoji,
-                                        modifier = Modifier.fillMaxSize().padding(4.dp),
-                                    )
-                                } else {
-                                    Text(
-                                        text = sticker.emoji,
-                                        fontSize = 28.sp,
-                                    )
-                                }
+                stickers.isEmpty() -> Box(
+                    Modifier.fillMaxSize().padding(16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "No recent stickers yet. Send one from another client and it appears here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                else -> LazyVerticalGrid(
+                    columns = GridCells.Fixed(5),
+                    modifier = Modifier.fillMaxSize().padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    gridItems(stickers, key = { it.id }) { sticker ->
+                        Box(
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clickable { onSend(sticker) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val path = thumbs[sticker.id]
+                            if (path != null) {
+                                AnimatedStickerImage(
+                                    path = path,
+                                    contentDescription = sticker.emoji,
+                                    modifier = Modifier.fillMaxSize().padding(4.dp),
+                                )
+                            } else {
+                                Text(
+                                    text = sticker.emoji,
+                                    fontSize = 28.sp,
+                                )
                             }
                         }
                     }
@@ -200,8 +265,8 @@ private fun RecentStickerTile(
         contentAlignment = Alignment.Center,
     ) {
         if (entry.filePath.isNotBlank()) {
-            AsyncImage(
-                model = File(entry.filePath),
+            AnimatedStickerImage(
+                path = entry.filePath,
                 contentDescription = label,
                 modifier = Modifier.fillMaxSize().padding(6.dp),
             )

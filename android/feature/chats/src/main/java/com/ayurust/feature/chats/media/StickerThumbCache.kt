@@ -32,15 +32,39 @@ class StickerThumbCache(
         val paths = HashMap<Long, String>(files.size)
         files.forEach { file ->
             val id = stickerIdOf(file) ?: return@forEach
-            if (file.isFile && file.length() > 0L) paths[id] = file.absolutePath
+            if (!file.isFile || file.length() <= 0L) return@forEach
+            val existing = paths[id]
+            // A full Lottie/WebM file is the only source of animation; prefer
+            // it over the static preview when both exist for the same id.
+            if (existing == null || isAnimatedSource(file)) {
+                paths[id] = file.absolutePath
+            }
         }
         return paths
     }
 
     /** Cached path for [stickerId], or `null` when the preview is missing. */
     fun cachedPath(stickerId: Long): String? {
+        cachedFullMediaPath(stickerId)?.let { return it }
         val file = fileFor(stickerId)
         return if (file.isFile && file.length() > 0L) file.absolutePath else null
+    }
+
+    /**
+     * Full animated file next to the static preview, when a downloader stored
+     * one (`<id>.tgs`, `<id>.webm`, `<id>.json`).
+     *
+     * The current bridge only exposes `downloadStickerThumb`, so this normally
+     * answers `null`; the lookup keeps the animated path working as soon as a
+     * full-file download is added without changing this cache's contract.
+     */
+    fun cachedFullMediaPath(stickerId: Long): String? {
+        if (stickerId <= 0L) return null
+        for (extension in ANIMATED_EXTENSIONS) {
+            val file = File(directory, "$stickerId$extension")
+            if (file.isFile && file.length() > 0L) return file.absolutePath
+        }
+        return null
     }
 
     /**
@@ -90,14 +114,18 @@ class StickerThumbCache(
 
     private fun fileFor(stickerId: Long): File = File(directory, "$stickerId.webp")
 
-    private fun stickerIdOf(file: File): Long? =
-        file.name
-            .takeIf { it.endsWith(EXTENSION) }
-            ?.removeSuffix(EXTENSION)
-            ?.toLongOrNull()
+    private fun stickerIdOf(file: File): Long? {
+        val extension = KNOWN_EXTENSIONS.firstOrNull { file.name.endsWith(it) } ?: return null
+        return file.name.removeSuffix(extension).toLongOrNull()
+    }
+
+    private fun isAnimatedSource(file: File): Boolean =
+        ANIMATED_EXTENSIONS.any { file.name.endsWith(it) }
 
     private companion object {
         const val EXTENSION = ".webp"
+        val ANIMATED_EXTENSIONS = listOf(".tgs", ".webm", ".json")
+        val KNOWN_EXTENSIONS = listOf(EXTENSION) + ANIMATED_EXTENSIONS
         const val MAX_PARALLEL = com.ayurust.feature.chats.StickerPrefetchPolicy.MAX_PARALLEL
     }
 }

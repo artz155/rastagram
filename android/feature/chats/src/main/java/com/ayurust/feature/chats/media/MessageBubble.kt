@@ -1038,11 +1038,7 @@ private fun TextContent(
                             placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
                         ),
                     ) { _ ->
-                        AsyncImage(
-                            model = File(placement.path),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        CustomEmojiImage(placement.path)
                     }
                 }
         }

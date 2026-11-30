@@ -20,6 +20,7 @@ coil = "2.7.0"
 camerax = "1.4.1"
 media3 = "1.5.1"
 zxing = "3.5.3"
+lottie = "6.7.1"
 mlkitTranslate = "17.0.3"
 mlkitLanguageId = "17.0.6"
 
@@ -49,6 +50,7 @@ androidx-test-runner = { module = "androidx.test:runner", version.ref = "testRun
 androidx-test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
 androidx-espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "espresso" }
 coil-compose = { module = "io.coil-kt:coil-compose", version.ref = "coil" }
+lottie-compose = { module = "com.airbnb.android:lottie-compose", version.ref = "lottie" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkitTranslate" }
 mlkit-language-id = { module = "com.google.mlkit:language-id", version.ref = "mlkitLanguageId" }
