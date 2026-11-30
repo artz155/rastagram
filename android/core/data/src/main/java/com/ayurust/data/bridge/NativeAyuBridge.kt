@@ -42,9 +42,7 @@ import com.ayurust.data.model.WebPagePreview
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 import uniffi.ayu_ffi.AyuCore
@@ -104,19 +102,18 @@ class NativeAyuBridge private constructor(
     private val dispatcher: CoroutineDispatcher,
 ) : AyuBridge {
 
-    private val _readUpdates = MutableSharedFlow<Long>(extraBufferCapacity = 64)
-    override val readUpdates: SharedFlow<Long> = _readUpdates.asSharedFlow()
-    private val _messageUpdates = MutableSharedFlow<Long>(extraBufferCapacity = 64)
-    override val messageUpdates: SharedFlow<Long> = _messageUpdates.asSharedFlow()
+    private val updateSignals = UpdateSignals()
+    override val readUpdates: SharedFlow<Long> = updateSignals.readUpdates
+    override val messageUpdates: SharedFlow<Long> = updateSignals.messageUpdates
 
     private val readListener = object : UpdateListener {
         override fun onReadUpdate(chatId: Long) {
             // Called from the Rust update thread; tryEmit never blocks it.
-            _readUpdates.tryEmit(chatId)
+            updateSignals.onReadUpdate(chatId)
         }
 
         override fun onMessageUpdate(chatId: Long) {
-            _messageUpdates.tryEmit(chatId)
+            updateSignals.onMessageUpdate(chatId)
         }
     }
 
