@@ -48,14 +48,12 @@ Last updated: 2026-11-30
   5000), mid-sync failures, resume, restart, duplicates, concurrent sync guards
   and a 1000-row instrumentation scroll to the oldest chat. A real 1000-dialog
   account/device run is still required.
-* Local chat-list paging is now keyset-based (`last_message_ts`,
-  `last_message_id`, chat id, non-pinned tail), so a new dialog above the
-  viewport cannot shift the OFFSET cursor, duplicate a row or skip the oldest
-  chat. The legacy OFFSET path remains only as a fallback for older bridges.
-* 0.1.9 added the SYNC-03 cursor pagination; the release folder contains the
-  complete `0.1.9 uni/arm/x86` triple (versionCode 10) and older versions
-  one-per-version. Debug-channel update:
-  `Desktop\AyuRust-debug-update\0.1.9 debug-update.apk`.
+* 0.1.10 adds local keyset pagination on top of the server cursor
+  (`last_message_ts`, `last_message_id`, id, non-pinned tail), so a new chat
+  above the viewport cannot shift the offset or skip the oldest row. Release
+  folder has the complete `0.1.10 uni/arm/x86` triple (versionCode 11).
+  `0.1.9` remains as the previous complete triple. Debug-channel update:
+  `Desktop\AyuRust-debug-update\0.1.10 debug-update.apk`.
 * 0.1.8 is the update-compatible build: same `com.ayurust.app` package and
   cert, versionCode 9. A separate `Desktop\AyuRust-debug-update\0.1.8
   debug-update.apk` (`com.ayurust.app.debug`, same cert, code 9) updates an

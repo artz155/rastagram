@@ -35,7 +35,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | PLUGIN-01 plugins | PARTIAL | Python/WASM, editable settings, hooks; remaining API isolated |
 | SECURITY-01 | PARTIAL | PIN throttle with persisted backoff + SAF byte caps + late-response generation tokens; 0 lint errors, unit tests; physical reboot/clock test pending |
 | BUILD-01 versioning | DONE | `android/version.properties`, `scripts/build-release.ps1` |
-| BUILD-02 APK | PARTIAL | 0.1.9 universal 95,268,389 B / arm 54,208,925 B / x86 56,551,792 B, versionCode 10, signed; names `<version> uni|arm|x86.apk`; update install kept data; debug-package update in `Desktop\AyuRust-debug-update\0.1.9 debug-update.apk`; physical-device session test pending |
+| BUILD-02 APK | PARTIAL | 0.1.10 universal 95,284,773 B / arm 54,208,925 B / x86 56,568,176 B, versionCode 11, signed; names `<version> uni|arm|x86.apk`; 0.1.9 → 0.1.10 update kept `firstInstallTime`/data; debug-package update in `Desktop\AyuRust-debug-update\0.1.10 debug-update.apk`; physical-device session test pending |
 | QA-01 regressions | PARTIAL | Rust 348, JVM core 91 / app 322 / chats 666, instrumentation 94/94 (includes 1000-dialog scroll), lint 0; physical install/update and authorized-session memory still pending |
 | QA-02 AyuGram comparison | BLOCKED | physical device and owner's build required |
 
