@@ -90,6 +90,19 @@ Debug-цифры включают harness/Compose-инструментацию �
 - No new physical-device evidence. The next meaningful P00 result requires the
   owner's Redmi Note 13 Pro+ and a seeded account.
 
+## 2026-11-30 0.1.7 recheck
+
+- Release 0.1.7 universal, five COLD starts after granting POST_NOTIFICATIONS:
+  920, 1023, 952, 963, 947 ms, median 952 ms.
+- Warm starts: 154, 164, 51, 136, 75 ms, median 136 ms.
+- Update install: 0.1.7 over 0.1.6 (both signed with the same test key) kept
+  `firstInstallTime` 2026-11-30 08:14:34 and the app data directory; `versionCode`
+  changed 7 → 8. The emulator has no authenticated account, so this proves data
+  preservation, not a logged-in session.
+- PSS on this build is still measured on the login screen only. It must not be
+  quoted as the authorized-app budget: chats, media, plugins and animated sticker
+  decoders were not loaded. 38.3 MB remains a startup baseline, not a final PSS.
+
 ## Ограничения
 
 
