@@ -549,6 +549,17 @@ pub struct RemoteUserProfile {
     pub presence: RemotePresence,
 }
 
+/// One historical profile picture, downloaded into the app cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteProfilePhoto {
+    /// Telegram photo id, stable across pages and usable as a cache key.
+    pub id: i64,
+    /// Server date in unix seconds.
+    pub date: i64,
+    /// Absolute path of the downloaded JPEG thumbnail.
+    pub path: String,
+}
+
 /// One story item, flattened for the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteStory {
@@ -4761,6 +4772,84 @@ impl TelegramSession {
         })
     }
 
+    /// Historical profile pictures of a user, newest first.
+    ///
+    /// Telegram stores one row per photo. Only the largest downloadable
+    /// thumbnail (an ordinary JPEG) is fetched, so the gallery never buffers a
+    /// full-size original that the server no longer keeps. A failure on one
+    /// picture is skipped instead of failing the whole page, and an empty file
+    /// left by a failed transfer is removed.
+    ///
+    /// Groups and channels are out of scope for this slice: their history needs
+    /// a different request and is left for the follow-up.
+    pub fn user_photos(
+        &mut self,
+        user_id: i64,
+        offset: u32,
+        limit: u32,
+        destination_dir: &std::path::Path,
+    ) -> Result<Vec<RemoteProfilePhoto>, MtError> {
+        use grammers_client::tl;
+
+        let input = self.input_user(user_id)?;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::photos::GetUserPhotos {
+                        user_id: input,
+                        offset: offset.min(i32::MAX as u32) as i32,
+                        max_id: 0,
+                        limit: limit.clamp(1, 100) as i32,
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let photos = profile_photos_from_page(response);
+        std::fs::create_dir_all(destination_dir)
+            .map_err(|error| MtError::Session(error.to_string()))?;
+        let mut result = Vec::new();
+        for raw in photos {
+            let tl::enums::Photo::Photo(photo) = raw else {
+                continue;
+            };
+            let path = destination_dir.join(format!("{}.jpg", photo.id));
+            if !profile_photo_file_ready(&path)
+                && self.download_profile_photo(&photo, &path).is_err()
+            {
+                // The downloader can leave a truncated file behind; never hand
+                // an unreadable path to the image loader.
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            result.push(RemoteProfilePhoto {
+                id: photo.id,
+                date: photo.date as i64,
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
+        Ok(result)
+    }
+
+    fn download_profile_photo(
+        &mut self,
+        photo: &grammers_client::tl::types::Photo,
+        destination: &std::path::Path,
+    ) -> Result<(), MtError> {
+        let download = profile_photo_download(photo)
+            .ok_or_else(|| MtError::Config("profile photo has no downloadable size".into()))?;
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        self.runtime
+            .block_on(self.client.download_media(&download, destination))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        if file_size(destination)? == 0 {
+            return Err(MtError::Network("empty profile photo".into()));
+        }
+        Ok(())
+    }
+
     /// Recent stickers of the account, with cached send information.
     pub fn fetch_recent_stickers(&mut self) -> Result<Vec<RemoteSticker>, MtError> {
         use grammers_client::tl;
@@ -8367,6 +8456,130 @@ fn file_size(path: &std::path::Path) -> Result<u64, MtError> {
     std::fs::metadata(path)
         .map(|metadata| metadata.len())
         .map_err(|error| MtError::Session(error.to_string()))
+}
+
+/// `true` when a cached profile photo exists and has bytes.
+fn profile_photo_file_ready(path: &std::path::Path) -> bool {
+    path.metadata()
+        .map(|metadata| metadata.len() > 0)
+        .unwrap_or(false)
+}
+
+/// Pixel area of a raw profile-photo size, `0` when unavailable.
+fn profile_thumb_area(size: &grammers_client::tl::enums::PhotoSize) -> u64 {
+    use grammers_client::tl;
+    match size {
+        tl::enums::PhotoSize::Size(size) => {
+            (size.w.max(0) as u64) * (size.h.max(0) as u64)
+        }
+        tl::enums::PhotoSize::Progressive(size) => {
+            (size.w.max(0) as u64) * (size.h.max(0) as u64)
+        }
+        _ => 0,
+    }
+}
+
+/// Downloadable byte count of a raw profile-photo size, `0` when unavailable.
+fn profile_thumb_bytes(size: &grammers_client::tl::enums::PhotoSize) -> usize {
+    use grammers_client::tl;
+    match size {
+        tl::enums::PhotoSize::Size(size) => usize::try_from(size.size).unwrap_or(0),
+        tl::enums::PhotoSize::Progressive(size) => size
+            .sizes
+            .iter()
+            .filter_map(|value| usize::try_from(*value).ok())
+            .sum(),
+        _ => 0,
+    }
+}
+
+/// Largest downloadable thumbnail of a profile photo.
+///
+/// Telegram orders sizes from small to large, but a fresh account may still
+/// receive an empty or stripped entry; those cannot be fetched through
+/// `upload.getFile` and are ignored. Area wins over byte count so a larger
+/// dimension is not lost to a more aggressively compressed variant.
+fn pick_profile_photo_thumb(
+    photo: &grammers_client::tl::types::Photo,
+) -> Option<&grammers_client::tl::enums::PhotoSize> {
+    photo
+        .sizes
+        .iter()
+        .filter(|size| profile_thumb_area(size) > 0 && profile_thumb_bytes(size) > 0)
+        .max_by_key(|size| (profile_thumb_area(size), profile_thumb_bytes(size)))
+}
+
+/// Photos of one `photos.getUserPhotos` page, in server order.
+///
+/// `Photos::Photos` and `Photos::Slice` carry the same photo list; only the
+/// latter also reports a total count, which this read-only slice does not use.
+fn profile_photos_from_page(
+    page: grammers_client::tl::enums::photos::Photos,
+) -> Vec<grammers_client::tl::enums::Photo> {
+    use grammers_client::tl;
+    let photos = match page {
+        tl::enums::photos::Photos::Photos(page) => page.photos,
+        tl::enums::photos::Photos::Slice(page) => page.photos,
+    };
+    photos
+        .into_iter()
+        .filter(|photo| matches!(photo, tl::enums::Photo::Photo(_)))
+        .collect()
+}
+
+/// Raw `upload.getFile` request for the largest thumbnail of one photo.
+struct ProfilePhotoDownload {
+    id: i64,
+    access_hash: i64,
+    file_reference: Vec<u8>,
+    thumb_size: String,
+    size: usize,
+    dc_id: i32,
+}
+
+impl grammers_client::media::Downloadable for ProfilePhotoDownload {
+    fn to_raw_input_location(
+        &self,
+    ) -> Option<grammers_client::tl::enums::InputFileLocation> {
+        use grammers_client::tl;
+        Some(
+            tl::types::InputPhotoFileLocation {
+                id: self.id,
+                access_hash: self.access_hash,
+                file_reference: self.file_reference.clone(),
+                thumb_size: self.thumb_size.clone(),
+            }
+            .into(),
+        )
+    }
+
+    fn size(&self) -> Option<usize> {
+        Some(self.size)
+    }
+
+    fn dc_id(&self) -> Option<i32> {
+        Some(self.dc_id)
+    }
+}
+
+fn profile_photo_download(
+    photo: &grammers_client::tl::types::Photo,
+) -> Option<ProfilePhotoDownload> {
+    use grammers_client::tl;
+    let thumb = pick_profile_photo_thumb(photo)?;
+    let thumb_size = match thumb {
+        tl::enums::PhotoSize::Size(size) => size.r#type.clone(),
+        tl::enums::PhotoSize::Progressive(size) => size.r#type.clone(),
+        _ => return None,
+    };
+    Some(ProfilePhotoDownload {
+        id: photo.id,
+        access_hash: photo.access_hash,
+        file_reference: photo.file_reference.clone(),
+        thumb_size,
+        size: profile_thumb_bytes(thumb),
+        dc_id: photo.dc_id,
+    })
 }
 
 fn story_media(
@@ -12805,5 +13018,69 @@ mod tests {
             }),
             raw_update(&mark)
         );
+    }
+
+    fn profile_photo_with_sizes(sizes: Vec<tl::enums::PhotoSize>) -> tl::types::Photo {
+        tl::types::Photo {
+            has_stickers: false,
+            id: 77,
+            access_hash: 88,
+            file_reference: vec![1, 2, 3],
+            date: 1_700_000_000,
+            sizes,
+            video_sizes: None,
+            dc_id: 4,
+        }
+    }
+
+    fn ordinary_thumb(ty: &str, width: i32, height: i32, size: i32) -> tl::enums::PhotoSize {
+        tl::enums::PhotoSize::Size(tl::types::PhotoSize {
+            r#type: ty.to_string(),
+            w: width,
+            h: height,
+            size,
+        })
+    }
+
+    #[test]
+    fn profile_photo_uses_the_largest_downloadable_size() {
+        let photo = profile_photo_with_sizes(vec![
+            tl::enums::PhotoSize::Empty(tl::types::PhotoSizeEmpty {
+                r#type: "s".to_string(),
+            }),
+            ordinary_thumb("m", 100, 100, 900),
+            ordinary_thumb("x", 320, 160, 4_000),
+            // A larger canvas with no bytes cannot be downloaded.
+            ordinary_thumb("y", 640, 640, 0),
+            tl::enums::PhotoSize::PhotoStrippedSize(tl::types::PhotoStrippedSize {
+                r#type: "i".to_string(),
+                bytes: vec![1, 2, 3],
+            }),
+        ]);
+        let picked = pick_profile_photo_thumb(&photo).expect("downloadable size");
+        assert_eq!(51_200, profile_thumb_area(picked));
+        assert_eq!(4_000, profile_thumb_bytes(picked));
+        let download = profile_photo_download(&photo).expect("download request");
+        assert_eq!(77, download.id);
+        assert_eq!(88, download.access_hash);
+        assert_eq!(vec![1, 2, 3], download.file_reference);
+        assert_eq!("x", download.thumb_size);
+        assert_eq!(4_000, download.size);
+        assert_eq!(4, download.dc_id);
+    }
+
+    #[test]
+    fn profile_photos_page_keeps_photo_entries_only() {
+        let raw = profile_photo_with_sizes(vec![ordinary_thumb("m", 100, 100, 900)]);
+        let page = tl::enums::photos::Photos::Photos(tl::types::photos::Photos {
+            photos: vec![
+                tl::enums::Photo::Empty(tl::types::PhotoEmpty { id: 1 }),
+                tl::enums::Photo::Photo(raw),
+            ],
+            users: Vec::new(),
+        });
+        let photos = profile_photos_from_page(page);
+        assert_eq!(1, photos.len());
+        assert!(matches!(photos[0], tl::enums::Photo::Photo(_)));
     }
 }

@@ -1170,6 +1170,21 @@ class NativeAyuBridge private constructor(
             }
         }
 
+    override suspend fun telegramUserPhotos(
+        userId: Long,
+        offset: Int,
+        limit: Int,
+        destinationDir: String,
+    ): List<com.ayurust.data.model.ProfilePhoto> = call {
+        core.telegramUserPhotos(userId, offset.toUInt(), limit.toUInt(), destinationDir).map { photo ->
+            com.ayurust.data.model.ProfilePhoto(
+                id = photo.id,
+                date = photo.date,
+                path = photo.path,
+            )
+        }
+    }
+
     override suspend fun telegramSendReaction(        chatId: Long,
         messageId: Long,
         emoticon: String?,

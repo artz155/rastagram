@@ -17,6 +17,7 @@ import com.ayurust.data.model.MessagePage
 import com.ayurust.data.model.MessageSearchHit
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
+import com.ayurust.data.model.ProfilePhoto
 import com.ayurust.data.model.QrLoginCode
 import com.ayurust.data.model.TelegramAuthState
 import kotlinx.coroutines.flow.Flow
@@ -196,6 +197,17 @@ interface AyuBridge {
     suspend fun telegramSetMuteUntil(chatId: Long, untilUnixSeconds: Long?): Boolean
     suspend fun telegramSelfProfile(): com.ayurust.data.model.SelfProfile
     suspend fun telegramUserProfile(chatId: Long): com.ayurust.data.model.UserProfile
+    /**
+     * Historical profile pictures of [userId], downloaded into
+     * [destinationDir]. Bridges without Telegram data keep the default failure.
+     */
+    suspend fun telegramUserPhotos(
+        userId: Long,
+        offset: Int,
+        limit: Int,
+        destinationDir: String,
+    ): List<ProfilePhoto> =
+        throw UnsupportedOperationException("profile photos are not available")
     suspend fun telegramUpdateProfile(firstName: String, lastName: String, about: String)
     /**
      * Uploads a JPEG/PNG/WebP file as the account's profile photo. Bridges

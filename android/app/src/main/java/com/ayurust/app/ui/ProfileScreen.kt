@@ -296,6 +296,9 @@ fun ProfileScreen(
                 subtitle = strings.editProfileSubtitle,
                 onClick = beginEdit,
             )
+            currentProfile?.id?.takeIf { it > 0 }?.let { userId ->
+                ProfilePhotosRow(container = container, userId = userId)
+            }
             TelegramSettingsRow(
                 icon = Icons.Filled.Settings,
                 title = strings.settings,

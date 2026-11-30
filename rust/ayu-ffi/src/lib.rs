@@ -454,6 +454,15 @@ pub struct FfiUserProfile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiProfilePhoto {
+    pub id: i64,
+    /// Server date in unix seconds.
+    pub date: i64,
+    /// Absolute path of the cached JPEG thumbnail.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiMessageEdit {
     pub text: String,
     pub edited_at: i64,
@@ -3800,6 +3809,37 @@ impl AyuCore {
                 RemotePresence::Unknown => FfiPresence::Unknown,
             },
         })
+    }
+
+    /// Historical profile pictures of a user, newest first, downloaded into
+    /// `destination_dir`. Fails for groups and channels.
+    pub fn telegram_user_photos(
+        &self,
+        user_id: i64,
+        offset: u32,
+        limit: u32,
+        destination_dir: String,
+    ) -> AyuResult<Vec<FfiProfilePhoto>> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(
+            session
+                .user_photos(
+                    user_id,
+                    offset,
+                    limit,
+                    std::path::Path::new(&destination_dir),
+                )?
+                .into_iter()
+                .map(|photo| FfiProfilePhoto {
+                    id: photo.id,
+                    date: photo.date,
+                    path: photo.path,
+                })
+                .collect(),
+        )
     }
 
     /// Schedules a text message; the server delivers it at `send_at`.

@@ -626,6 +626,15 @@ data class UserProfile(
     val isContact: Boolean = false,
 )
 
+/** One historical profile picture downloaded into the app cache. */
+data class ProfilePhoto(
+    val id: Long,
+    /** Server date in unix seconds. */
+    val date: Long,
+    /** Absolute path of the cached JPEG thumbnail. */
+    val path: String,
+)
+
 /** Online / last seen state of another account. */
 sealed interface Presence {
     data object Online : Presence

@@ -1057,6 +1057,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_update_username(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_user_photos(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_user_profile(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_vote_poll(
@@ -1461,6 +1463,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_update_profile(`ptr`: Long,`firstName`: RustBuffer.ByValue,`lastName`: RustBuffer.ByValue,`about`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_update_username(`ptr`: Long,`username`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_user_photos(`ptr`: Long,`userId`: Long,`offset`: Int,`limit`: Int,`destinationDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_user_profile(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -2134,6 +2138,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_update_username() and 0xFFFF) != 29589) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_user_photos() and 0xFFFF) != 59235) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_user_profile() and 0xFFFF) != 37803) {
@@ -3567,6 +3574,12 @@ public interface AyuCoreInterface {
      * username that is now set (also `None` when cleared).
      */
     fun `telegramUpdateUsername`(`username`: kotlin.String?): kotlin.String?
+
+    /**
+     * Historical profile pictures of a user, newest first, downloaded into
+     * `destination_dir`. Fails for groups and channels.
+     */
+    fun `telegramUserPhotos`(`userId`: kotlin.Long, `offset`: kotlin.UInt, `limit`: kotlin.UInt, `destinationDir`: kotlin.String): List<FfiProfilePhoto>
 
     /**
      * Public profile (name, username, phone, bio, premium) of another user.
@@ -7004,6 +7017,28 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
 
     /**
+     * Historical profile pictures of a user, newest first, downloaded into
+     * `destination_dir`. Fails for groups and channels.
+     */
+    @Throws(AyuException::class)override fun `telegramUserPhotos`(`userId`: kotlin.Long, `offset`: kotlin.UInt, `limit`: kotlin.UInt, `destinationDir`: kotlin.String): List<FfiProfilePhoto> {
+            return FfiConverterSequenceTypeFfiProfilePhoto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_user_photos(
+        it,
+
+        FfiConverterLong.lower(`userId`),
+        FfiConverterUInt.lower(`offset`),
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`destinationDir`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
      * Public profile (name, username, phone, bio, premium) of another user.
      * Fails for groups and channels; callers keep the generic chat info there.
      */
@@ -9501,6 +9536,55 @@ public object FfiConverterTypeFfiPostInteractions: FfiConverterRustBuffer<FfiPos
             FfiConverterInt.write(value.`views`, buf)
             FfiConverterInt.write(value.`shares`, buf)
             FfiConverterInt.write(value.`reactions`, buf)
+    }
+}
+
+
+
+data class FfiProfilePhoto (
+    var `id`: kotlin.Long
+    ,
+    /**
+     * Server date in unix seconds.
+     */
+    var `date`: kotlin.Long
+    ,
+    /**
+     * Absolute path of the cached JPEG thumbnail.
+     */
+    var `path`: kotlin.String
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiProfilePhoto: FfiConverterRustBuffer<FfiProfilePhoto> {
+    override fun read(buf: ByteBuffer): FfiProfilePhoto {
+        return FfiProfilePhoto(
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiProfilePhoto) = (
+            FfiConverterLong.allocationSize(value.`id`) +
+            FfiConverterLong.allocationSize(value.`date`) +
+            FfiConverterString.allocationSize(value.`path`)
+    )
+
+    override fun write(value: FfiProfilePhoto, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`id`, buf)
+            FfiConverterLong.write(value.`date`, buf)
+            FfiConverterString.write(value.`path`, buf)
     }
 }
 
@@ -13164,6 +13248,34 @@ public object FfiConverterSequenceTypeFfiPostInteractions: FfiConverterRustBuffe
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiPostInteractions.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiProfilePhoto: FfiConverterRustBuffer<List<FfiProfilePhoto>> {
+    override fun read(buf: ByteBuffer): List<FfiProfilePhoto> {
+        val len = buf.getInt()
+        return List<FfiProfilePhoto>(len) {
+            FfiConverterTypeFfiProfilePhoto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiProfilePhoto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiProfilePhoto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiProfilePhoto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiProfilePhoto.write(it, buf)
         }
     }
 }

@@ -300,6 +300,10 @@ class UiStrings(private val values: Map<String, String>) {
     val bridgeReady: String get() = values.getValue("bridgeReady")
     val bridgeUnavailable: String get() = values.getValue("bridgeUnavailable")
     val profile: String get() = values.getValue("profile")
+    val profilePhotos: String get() = values.getValue("profilePhotos")
+    val profilePhotosEmpty: String get() = values.getValue("profilePhotosEmpty")
+    val profilePhotosLoadFailed: String get() = values.getValue("profilePhotosLoadFailed")
+    val profilePhotoCounter: String get() = values.getValue("profilePhotoCounter")
     val openProfile: String get() = values.getValue("openProfile")
     val premium: String get() = values.getValue("premium")
     val ayuRustCore: String get() = values.getValue("ayuRustCore")
@@ -2033,6 +2037,10 @@ val EnglishStrings = UiStrings(buildMap {
     put("chatStatsInvited", "Invited")
     put("chatStatsMessagesCount", "%d messages")
     put("chatStatsAvgChars", "~%d chars avg")
+    put("profilePhotos", "Profile photos")
+    put("profilePhotosEmpty", "No profile photos")
+    put("profilePhotosLoadFailed", "Could not load profile photos")
+    put("profilePhotoCounter", "%d / %d")
 })
 
 val RussianStrings = UiStrings(buildMap {
@@ -3099,6 +3107,10 @@ val RussianStrings = UiStrings(buildMap {
     put("chatStatsInvited", "Приглашено")
     put("chatStatsMessagesCount", "%d сообщ.")
     put("chatStatsAvgChars", "~%d симв. в среднем")
+    put("profilePhotos", "Фото профиля")
+    put("profilePhotosEmpty", "Нет фото профиля")
+    put("profilePhotosLoadFailed", "Не удалось загрузить фото профиля")
+    put("profilePhotoCounter", "%d / %d")
 })
 
 val LocalUiStrings = staticCompositionLocalOf { EnglishStrings }

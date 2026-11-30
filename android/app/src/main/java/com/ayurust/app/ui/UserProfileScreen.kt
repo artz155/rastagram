@@ -481,6 +481,7 @@ private fun ProfileContent(
             )
         }
         TelegramSettingsRow(title = profile.bio.ifBlank { NO_BIO_LABEL }, subtitle = strings.bio, divider = false)
+        ProfilePhotosRow(container = container, userId = profile.userId)
         TelegramSettingsRow(
             title = strings.reportSpam,
             icon = Icons.Filled.Report,

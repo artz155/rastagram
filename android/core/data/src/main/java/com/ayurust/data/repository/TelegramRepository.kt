@@ -5,6 +5,7 @@ import com.ayurust.data.model.ChatStats
 import com.ayurust.data.model.CustomEmojiFile
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.PrivacyValue
+import com.ayurust.data.model.ProfilePhoto
 import com.ayurust.data.model.QrLoginCode
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
@@ -308,6 +309,19 @@ class TelegramRepository(
     /** Name, username, phone, bio and premium flag of another user. */
     suspend fun userProfile(chatId: Long): Result<com.ayurust.data.model.UserProfile> = callResult {
         it.telegramUserProfile(chatId)
+    }
+
+    /**
+     * One page of historical profile pictures, newest first. Rust downloads the
+     * chosen thumbnails into [directory] and returns their absolute paths.
+     */
+    suspend fun userPhotos(
+        userId: Long,
+        offset: Int = 0,
+        limit: Int = 20,
+        directory: File,
+    ): Result<List<ProfilePhoto>> = callResult {
+        it.telegramUserPhotos(userId, offset, limit, directory.absolutePath)
     }
 
     suspend fun searchMedia(
