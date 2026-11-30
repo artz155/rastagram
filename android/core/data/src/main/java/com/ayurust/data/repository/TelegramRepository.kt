@@ -736,6 +736,11 @@ class TelegramRepository(
         it.telegramDownloadStickerThumb(stickerId, path)
     }
 
+    /** Downloads the full TGS/WebM sticker document; preview remains the fallback. */
+    suspend fun downloadStickerFile(stickerId: Long, path: String): Result<Long> = callResult {
+        it.telegramDownloadStickerFile(stickerId, path)
+    }
+
     suspend fun sendSticker(chatId: Long, stickerId: Long): Result<Message> = callResult {
         it.telegramSendSticker(chatId, stickerId)
     }

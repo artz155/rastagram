@@ -33,10 +33,17 @@ class StickerThumbCache(
         files.forEach { file ->
             val id = stickerIdOf(file) ?: return@forEach
             if (!file.isFile || file.length() <= 0L) return@forEach
+            val animated = isAnimatedSource(file)
+            // A WebM is only a renderable choice when the WebP fallback exists:
+            // Media3 cannot expose VP9 alpha, and the engine deliberately shows
+            // the thumb. Without one the grid keeps the emoji instead of a
+            // black rectangle.
+            if (animated && file.name.endsWith(".webm")) {
+                val thumb = fileFor(id)
+                if (!thumb.isFile || thumb.length() <= 0L) return@forEach
+            }
             val existing = paths[id]
-            // A full Lottie/WebM file is the only source of animation; prefer
-            // it over the static preview when both exist for the same id.
-            if (existing == null || isAnimatedSource(file)) {
+            if (existing == null || animated) {
                 paths[id] = file.absolutePath
             }
         }
@@ -45,18 +52,22 @@ class StickerThumbCache(
 
     /** Cached path for [stickerId], or `null` when the preview is missing. */
     fun cachedPath(stickerId: Long): String? {
-        cachedFullMediaPath(stickerId)?.let { return it }
-        val file = fileFor(stickerId)
-        return if (file.isFile && file.length() > 0L) file.absolutePath else null
+        val full = cachedFullMediaPath(stickerId)
+        if (full != null) {
+            // A WebM without its WebP fallback is not renderable: Media3 does
+            // not expose VP9 alpha and the engine shows the thumb instead.
+            if (full.endsWith(".webm") && cachedThumbPath(stickerId) == null) return null
+            return full
+        }
+        return cachedThumbPath(stickerId)
     }
 
     /**
      * Full animated file next to the static preview, when a downloader stored
      * one (`<id>.tgs`, `<id>.webm`, `<id>.json`).
      *
-     * The current bridge only exposes `downloadStickerThumb`, so this normally
-     * answers `null`; the lookup keeps the animated path working as soon as a
-     * full-file download is added without changing this cache's contract.
+     * [fullMediaTarget] is the write destination for the bridge download; this
+     * lookup is what makes an already cached full file win over the WebP thumb.
      */
     fun cachedFullMediaPath(stickerId: Long): String? {
         if (stickerId <= 0L) return null
@@ -67,49 +78,92 @@ class StickerThumbCache(
         return null
     }
 
+    /** `true` when [path] is a full animated file rather than a WebP thumbnail. */
+    fun isAnimatedMediaPath(path: String): Boolean =
+        ANIMATED_EXTENSIONS.any { path.endsWith(it) }
+
     /**
-     * Returns the cached preview path, downloading it first when needed.
+     * Destination of the full animated sticker document for [stickerId].
+     *
+     * Only TGS and WebM need a separate full file: static WebP stickers already
+     * use the same WebP bytes as their preview. `null` means "use the thumbnail
+     * path", so callers can fall back without knowing MIME details.
+     */
+    fun fullMediaTarget(stickerId: Long, mimeType: String): String? {
+        if (stickerId <= 0L) return null
+        val extension = when (mimeType.substringBefore(';').trim().lowercase()) {
+            "application/x-tgsticker" -> "tgs"
+            "video/webm" -> "webm"
+            else -> return null
+        }
+        directory.mkdirs()
+        return File(directory, "$stickerId.$extension").absolutePath
+    }
+
+    /**
+     * Returns the best cached media path: a full TGS/WebM file when present,
+     * otherwise the WebP preview. Downloads the preview when neither exists.
      * Failures answer `null`; the grid keeps the sticker emoji.
      */
     suspend fun ensure(stickerId: Long): String? {
         if (stickerId <= 0L) return null
         cachedPath(stickerId)?.let { return it }
+        return ensureThumb(stickerId)
+    }
+
+    /**
+     * Ensures the WebP preview specifically, even when a full animated file is
+     * already cached. This is the fallback for a WebM whose alpha the renderer
+     * cannot show and for a TGS that fails to parse.
+     */
+    suspend fun ensureThumb(stickerId: Long): String? {
+        if (stickerId <= 0L) return null
+        cachedThumbPath(stickerId)?.let { return it }
         return withContext(Dispatchers.IO) {
             permits.withPermit {
-                cachedPath(stickerId)?.let { return@withPermit it }
-                // Unique temporary name: a cancelled prefetch and a reopen can
-                // legitimately download the same id at once, and they must not
-                // write into one file.
-                val partial = File(
-                    directory,
-                    "$stickerId.${System.currentTimeMillis()}-${System.nanoTime()}.webp.tmp",
-                )
-                val size = try {
-                    directory.mkdirs()
-                    fetch(stickerId, partial.absolutePath).getOrNull()
-                } catch (cancelled: CancellationException) {
-                    partial.delete()
-                    throw cancelled
-                } catch (_: Throwable) {
-                    null
-                }
-                if (size == null || size <= 0L || !partial.isFile || partial.length() == 0L) {
-                    partial.delete()
-                    return@withPermit null
-                }
-                val target = fileFor(stickerId)
-                try {
-                    target.delete()
-                    if (!partial.renameTo(target)) {
-                        partial.copyTo(target, overwrite = true)
-                    }
-                } finally {
-                    // A failed rename/copy must not leave the temp file behind.
-                    partial.delete()
-                }
-                target.absolutePath
+                cachedThumbPath(stickerId)?.let { return@withPermit it }
+                downloadThumb(stickerId)
             }
         }
+    }
+
+    private fun cachedThumbPath(stickerId: Long): String? {
+        val file = fileFor(stickerId)
+        return if (file.isFile && file.length() > 0L) file.absolutePath else null
+    }
+
+    private suspend fun downloadThumb(stickerId: Long): String? {
+        // Unique temporary name: a cancelled prefetch and a reopen can
+        // legitimately download the same id at once, and they must not
+        // write into one file.
+        val partial = File(
+            directory,
+            "$stickerId.${System.currentTimeMillis()}-${System.nanoTime()}.webp.tmp",
+        )
+        val size = try {
+            directory.mkdirs()
+            fetch(stickerId, partial.absolutePath).getOrNull()
+        } catch (cancelled: CancellationException) {
+            partial.delete()
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        }
+        if (size == null || size <= 0L || !partial.isFile || partial.length() == 0L) {
+            partial.delete()
+            return null
+        }
+        val target = fileFor(stickerId)
+        try {
+            target.delete()
+            if (!partial.renameTo(target)) {
+                partial.copyTo(target, overwrite = true)
+            }
+        } finally {
+            // A failed rename/copy must not leave the temp file behind.
+            partial.delete()
+        }
+        return target.absolutePath
     }
 
     private fun fileFor(stickerId: Long): File = File(directory, "$stickerId.webp")

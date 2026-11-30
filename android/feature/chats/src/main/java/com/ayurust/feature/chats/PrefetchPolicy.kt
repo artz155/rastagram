@@ -104,25 +104,30 @@ data class StickerPrefetchPlan(
 }
 
 /**
- * Static stickers whose preview is not on disk yet, in server order.
+ * Stickers whose media is not on disk yet, in server order.
  *
- * Animated stickers are skipped because the grid renders their emoji and
- * Telegram has no static preview for them here. Duplicate ids are downloaded
- * once even when the server repeats a sticker, and the first [visibleSlots]
- * missing previews are separated so the visible grid fills first.
+ * Static stickers are skipped when any preview exists. Animated stickers are
+ * only skipped when their full TGS/WebM file exists: a legacy WebP thumbnail
+ * cannot animate, so it must not hide the full download. Duplicate ids are
+ * downloaded once even when the server repeats a sticker, and the first
+ * [visibleSlots] missing entries are separated so the visible grid fills first.
  */
 fun stickerPrefetchPlan(
     stickers: List<Sticker>,
     cachedIds: Set<Long>,
+    fullMediaIds: Set<Long> = emptySet(),
     visibleSlots: Int = StickerPrefetchPolicy.VISIBLE_SLOTS,
 ): StickerPrefetchPlan {
     require(visibleSlots >= 0) { "visibleSlots must not be negative" }
     val missing = ArrayList<Sticker>(stickers.size)
     val seen = HashSet<Long>(stickers.size)
     stickers.forEach { sticker ->
-        if (sticker.animated) return@forEach
         if (!seen.add(sticker.id)) return@forEach
-        if (sticker.id in cachedIds) return@forEach
+        if (sticker.animated) {
+            if (sticker.id in fullMediaIds) return@forEach
+        } else if (sticker.id in cachedIds) {
+            return@forEach
+        }
         missing += sticker
     }
     return StickerPrefetchPlan(

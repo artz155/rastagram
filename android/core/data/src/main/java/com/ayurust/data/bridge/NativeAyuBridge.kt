@@ -904,6 +904,13 @@ class NativeAyuBridge private constructor(
         core.telegramDownloadStickerThumb(stickerId, path).toLong()
     }
 
+    override suspend fun telegramDownloadStickerFile(
+        stickerId: Long,
+        path: String,
+    ): Long = call {
+        core.telegramDownloadStickerFile(stickerId, path).toLong()
+    }
+
     override suspend fun telegramSendSticker(chatId: Long, stickerId: Long): Message = call {
         core.telegramSendSticker(chatId, stickerId).toDomain()
     }

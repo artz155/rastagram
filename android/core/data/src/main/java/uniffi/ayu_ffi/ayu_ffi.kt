@@ -863,6 +863,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_saved_music(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_sticker_file(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_sticker_thumb(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_story_media(
@@ -1277,6 +1279,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_media(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_saved_music(`ptr`: Long,`documentId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_sticker_file(`ptr`: Long,`stickerId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_sticker_thumb(`ptr`: Long,`stickerId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
@@ -1858,6 +1862,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_saved_music() and 0xFFFF) != 15094) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_sticker_file() and 0xFFFF) != 47014) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_sticker_thumb() and 0xFFFF) != 17745) {
@@ -3060,6 +3067,11 @@ public interface AyuCoreInterface {
      * Downloads one track returned by [`Self::telegram_saved_music`].
      */
     fun `telegramDownloadSavedMusic`(`documentId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
+
+    /**
+     * Downloads the full sticker document (animated TGS/WebM or static image).
+     */
+    fun `telegramDownloadStickerFile`(`stickerId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
 
     fun `telegramDownloadStickerThumb`(`stickerId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
 
@@ -5121,6 +5133,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         it,
 
         FfiConverterLong.lower(`documentId`),
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Downloads the full sticker document (animated TGS/WebM or static image).
+     */
+    @Throws(AyuException::class)override fun `telegramDownloadStickerFile`(`stickerId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_download_sticker_file(
+        it,
+
+        FfiConverterLong.lower(`stickerId`),
         FfiConverterString.lower(`path`),_status)
 }
     }

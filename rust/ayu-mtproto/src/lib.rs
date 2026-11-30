@@ -703,6 +703,10 @@ pub const CONTACT_SEARCH_LIMIT: usize = 50;
 struct StickerEntry {
     input: grammers_client::tl::enums::InputDocument,
     thumbs: Vec<grammers_client::media::PhotoSize>,
+    /// Full document, kept for the `upload.getFile` download path.
+    document: grammers_client::tl::types::Document,
+    /// MIME type from the document, used to pick the full-file extension.
+    mime_type: String,
 }
 
 /// A document returned by `users.getSavedMusic`, kept so the profile can
@@ -4981,8 +4985,15 @@ impl TelegramSession {
                 },
             }
             .thumbs();
-            self.stickers
-                .insert(document.id, StickerEntry { input, thumbs });
+            self.stickers.insert(
+                document.id,
+                StickerEntry {
+                    input,
+                    thumbs,
+                    document: document.clone(),
+                    mime_type: document.mime_type.clone(),
+                },
+            );
             result.push(RemoteSticker {
                 id: document.id,
                 emoji,
@@ -4996,15 +5007,11 @@ impl TelegramSession {
     /// Downloads Telegram custom emoji documents into `directory`.
     ///
     /// Ids are deduplicated, non-positive values are dropped and the batch is
-    /// clamped to [`CUSTOM_EMOJI_LIMIT`]. Files already cached (non-empty
-    /// `<directory>/<id>.jpg` first, then older `<id>.<extension>`) are returned
-    /// without downloading; when every requested id is cached the method does
-    /// not touch the network at all. Missing documents are fetched with
-    /// `messages.getCustomEmojiDocuments`; the largest static thumbnail is saved
-    /// as `<id>.jpg` so animated emoji can be rendered by an image loader, and
-    /// the full document is downloaded only when no thumbnail exists. Both
-    /// downloads are best-effort: a document the server omits, or one whose
-    /// transfer fails, is skipped instead of failing the whole batch.
+    /// clamped to [`CUSTOM_EMOJI_LIMIT`]. Full files (`<id>.tgs`, `.webm`,
+    /// `.webp`, `.png`, `.gif`) are preferred and reused; an old JPEG thumbnail
+    /// is only a fallback when the full transfer fails. A document the server
+    /// omits, or one whose transfer fails, is skipped instead of failing the
+    /// whole batch.
     pub fn load_custom_emoji(
         &mut self,
         document_ids: &[i64],
@@ -5020,10 +5027,16 @@ impl TelegramSession {
         let mut missing = Vec::new();
         for id in &ids {
             match cached_custom_emoji(*id, directory) {
-                Some(file) => {
+                // Animated or full static files are final. A cached JPEG may
+                // only be the old thumbnail, so the document is fetched once to
+                // discover whether an animated full file is available.
+                Some(file)
+                    if cached_custom_emoji_is_final(&file)
+                        && !cached_custom_emoji_needs_thumb(&file, directory) =>
+                {
                     files.insert(*id, file);
                 }
-                None => missing.push(*id),
+                _ => missing.push(*id),
             }
         }
 
@@ -5054,8 +5067,36 @@ impl TelegramSession {
                         ttl_seconds: None,
                     },
                 };
-                // Animated emoji (`tgs`/`webm`) cannot be rendered by an image
-                // loader, so the static JPEG thumbnail wins when one exists.
+                // The full document is the only source of animation and the
+                // higher-quality source for static WebP/PNG/GIF emoji. Prefer
+                // it whenever it is cached or downloadable; the JPEG thumb is
+                // the fallback when the full transfer fails.
+                let full_mime = document.mime_type.clone();
+                let full_file = custom_emoji_file(document.id, &full_mime, directory);
+                if custom_emoji_file_ready(&full_file)
+                    || self
+                        .download_custom_emoji_media(&media, std::path::Path::new(&full_file.path))
+                {
+                    // Keep a JPEG thumbnail next to animated full files: it is
+                    // the fallback when Lottie fails and the only renderable
+                    // form of a WebM whose alpha Media3 cannot expose.
+                    if matches!(full_mime.as_str(), "application/x-tgsticker" | "video/webm") {
+                        if let Some(thumb) = pick_custom_emoji_thumb(&media.thumbs()) {
+                            let thumb_file =
+                                custom_emoji_file(document.id, CUSTOM_EMOJI_THUMB_MIME, directory);
+                            if !custom_emoji_file_ready(&thumb_file) {
+                                let _ = self.download_custom_emoji_media(
+                                    &thumb,
+                                    std::path::Path::new(&thumb_file.path),
+                                );
+                            }
+                        }
+                    }
+                    files.insert(document.id, full_file);
+                    continue;
+                }
+                // Full download failed (or produced an empty file): keep the
+                // static JPEG thumbnail so the emoji still renders.
                 if let Some(thumb) = pick_custom_emoji_thumb(&media.thumbs()) {
                     let file = custom_emoji_file(document.id, CUSTOM_EMOJI_THUMB_MIME, directory);
                     if custom_emoji_file_ready(&file)
@@ -5063,16 +5104,7 @@ impl TelegramSession {
                             .download_custom_emoji_media(&thumb, std::path::Path::new(&file.path))
                     {
                         files.insert(document.id, file);
-                        continue;
                     }
-                }
-                // No usable thumbnail (or its download failed): fall back to the
-                // full document, the only option for static emoji.
-                let file = custom_emoji_file(document.id, &document.mime_type, directory);
-                if custom_emoji_file_ready(&file)
-                    || self.download_custom_emoji_media(&media, std::path::Path::new(&file.path))
-                {
-                    files.insert(document.id, file);
                 }
             }
         }
@@ -5134,6 +5166,107 @@ impl TelegramSession {
             .block_on(self.client.download_media(&thumb, destination))
             .map_err(|error| MtError::Network(error.to_string()))?;
         file_size(destination)
+    }
+
+    /// Downloads the full sticker document (TGS, WebM or static WebP/PNG).
+    ///
+    /// The fast path builds `InputDocumentFileLocation` from the cached
+    /// `InputDocument` and reads it in `upload.getFile` chunks. Telegram may
+    /// answer `FILE_MIGRATE` or require a file-DC auth key; when the direct
+    /// chunked path fails, the method removes the partial file and retries via
+    /// grammers' [`Client::download_media`], which handles DC migration and CDN
+    /// redirects. Any failure leaves no partial file behind.
+    pub fn download_sticker_file(
+        &mut self,
+        sticker_id: i64,
+        destination: &std::path::Path,
+    ) -> Result<u64, MtError> {
+        use std::io::Write;
+
+        let (input, dc_id, size, document, mime_type) = {
+            let entry = self
+                .stickers
+                .get(&sticker_id)
+                .ok_or_else(|| MtError::Config("sticker is not loaded".into()))?;
+            (
+                entry.input.clone(),
+                entry.document.dc_id,
+                entry.document.size,
+                entry.document.clone(),
+                entry.mime_type.clone(),
+            )
+        };
+        validate_sticker_file_destination(&mime_type, destination)?;
+        if matches!(&input, tl::enums::InputDocument::Empty) {
+            return Err(MtError::Config("sticker document is empty".into()));
+        }
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+
+        let location = sticker_file_location(&input)?;
+        let limit: i32 = 512 * 1024;
+        let direct = (|| -> Result<u64, MtError> {
+            let mut file = std::fs::File::create(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+            let mut offset: i64 = 0;
+            loop {
+                let request = tl::functions::upload::GetFile {
+                    precise: true,
+                    cdn_supported: false,
+                    location: location.clone(),
+                    offset,
+                    limit,
+                };
+                let response = self
+                    .runtime
+                    .block_on(self.client.invoke_in_dc(dc_id, &request))
+                    .map_err(|error| MtError::Network(error.to_string()))?;
+                match response {
+                    tl::enums::upload::File::File(chunk) => {
+                        if chunk.bytes.is_empty() {
+                            break;
+                        }
+                        file.write_all(&chunk.bytes)
+                            .map_err(|error| MtError::Session(error.to_string()))?;
+                        offset += chunk.bytes.len() as i64;
+                        // A short chunk is the last one; `size` is authoritative
+                        // when Telegram reported it.
+                        if chunk.bytes.len() < limit as usize || (size > 0 && offset >= size) {
+                            break;
+                        }
+                    }
+                    tl::enums::upload::File::CdnRedirect(_) => {
+                        return Err(MtError::Network(
+                            "sticker download redirected to CDN".into(),
+                        ));
+                    }
+                }
+            }
+            file.flush()
+                .map_err(|error| MtError::Session(error.to_string()))?;
+            drop(file);
+            file_size(destination)
+        })();
+
+        match direct {
+            Ok(bytes) => Ok(bytes),
+            Err(_) => {
+                let _ = std::fs::remove_file(destination);
+                let media = document_media(document);
+                let fallback = self
+                    .runtime
+                    .block_on(self.client.download_media(&media, destination));
+                if let Err(error) = fallback {
+                    let _ = std::fs::remove_file(destination);
+                    return Err(MtError::Network(error.to_string()));
+                }
+                file_size(destination).inspect_err(|_| {
+                    let _ = std::fs::remove_file(destination);
+                })
+            }
+        }
     }
 
     /// Sends a sticker that was previously loaded by [`Self::fetch_recent_stickers`].
@@ -8659,12 +8792,41 @@ fn custom_emoji_file_ready(file: &CustomEmojiFile) -> bool {
 
 /// Extensions understood by the custom emoji cache, in lookup order.
 ///
-/// `jpg` comes first: new versions cache a static JPEG thumbnail so animated
-/// emoji can be rendered by an image loader.
-const CUSTOM_EMOJI_EXTENSIONS: [&str; 7] = ["jpg", "tgs", "webm", "webp", "png", "gif", "bin"];
+/// Full animated files come first: an old JPEG thumbnail must not hide a
+/// downloaded `.tgs`/`.webm` that the UI can actually animate. `jpg` is the
+/// fallback, and a cached JPEG is considered ambiguous until the document
+/// metadata confirms that no animated full file exists.
+const CUSTOM_EMOJI_EXTENSIONS: [&str; 7] = ["tgs", "webm", "webp", "png", "gif", "jpg", "bin"];
 
 /// Custom emoji thumbnails are always saved as JPEG.
 const CUSTOM_EMOJI_THUMB_MIME: &str = "image/jpeg";
+
+/// `true` when a cached file is a full representation rather than the old JPEG
+/// thumbnail. The thumbnail is still a valid fallback, it just cannot tell us
+/// whether the document has a `.tgs`/`.webm` variant.
+fn cached_custom_emoji_is_final(file: &CustomEmojiFile) -> bool {
+    let extension = std::path::Path::new(&file.path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    matches!(extension, "tgs" | "webm" | "webp" | "png" | "gif")
+}
+
+/// `true` when an animated full file still lacks the JPEG fallback thumbnail.
+fn cached_custom_emoji_needs_thumb(file: &CustomEmojiFile, directory: &std::path::Path) -> bool {
+    let extension = std::path::Path::new(&file.path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    if !matches!(extension, "tgs" | "webm") {
+        return false;
+    }
+    let thumb = directory.join(format!("{}.jpg", file.document_id));
+    !thumb
+        .metadata()
+        .map(|metadata| metadata.len() > 0)
+        .unwrap_or(false)
+}
 
 /// File extension for a custom emoji MIME type.
 ///
@@ -8723,6 +8885,78 @@ fn custom_emoji_file(
         path: path.to_string_lossy().into_owned(),
         mime_type: mime_type.to_string(),
     }
+}
+
+/// Wraps one raw document so grammers can download or preview it.
+fn document_media(
+    document: grammers_client::tl::types::Document,
+) -> grammers_client::media::Document {
+    use grammers_client::tl;
+    grammers_client::media::Document {
+        raw: tl::types::MessageMediaDocument {
+            nopremium: false,
+            spoiler: false,
+            video: false,
+            round: false,
+            voice: false,
+            document: Some(tl::enums::Document::Document(document)),
+            alt_documents: None,
+            video_cover: None,
+            video_timestamp: None,
+            ttl_seconds: None,
+        },
+    }
+}
+
+/// Extension the full sticker document should be stored under.
+fn sticker_file_extension(mime_type: &str) -> &'static str {
+    match mime_type {
+        "application/x-tgsticker" => "tgs",
+        "video/webm" => "webm",
+        "image/webp" => "webp",
+        "image/png" => "png",
+        _ => "bin",
+    }
+}
+
+/// Rejects a destination whose extension disagrees with the document MIME.
+fn validate_sticker_file_destination(
+    mime_type: &str,
+    destination: &std::path::Path,
+) -> Result<(), MtError> {
+    let Some(actual) = destination
+        .extension()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(());
+    };
+    let expected = sticker_file_extension(mime_type);
+    if actual.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(MtError::Config(format!(
+            "sticker file extension must be .{expected}"
+        )))
+    }
+}
+
+/// Builds the `InputDocumentFileLocation` used by `upload.getFile`.
+fn sticker_file_location(
+    input: &grammers_client::tl::enums::InputDocument,
+) -> Result<grammers_client::tl::enums::InputFileLocation, MtError> {
+    use grammers_client::tl;
+    let tl::enums::InputDocument::Document(document) = input else {
+        return Err(MtError::Config("sticker document is empty".into()));
+    };
+    Ok(tl::enums::InputFileLocation::InputDocumentFileLocation(
+        tl::types::InputDocumentFileLocation {
+            id: document.id,
+            access_hash: document.access_hash,
+            file_reference: document.file_reference.clone(),
+            thumb_size: String::new(),
+        },
+    ))
 }
 
 /// File already downloaded for `document_id`, when it is non-empty.
@@ -12931,8 +13165,150 @@ mod tests {
         assert_eq!("bin", custom_emoji_extension("application/octet-stream"));
         assert_eq!("bin", custom_emoji_extension(""));
         assert_eq!("image/jpeg", custom_emoji_mime_type("jpg"));
-        // Cached thumbnails win over files produced by the previous version.
-        assert_eq!("jpg", CUSTOM_EMOJI_EXTENSIONS[0]);
+        // Full animated files win over the legacy JPEG thumbnail.
+        assert_eq!("tgs", CUSTOM_EMOJI_EXTENSIONS[0]);
+        assert_eq!("webm", CUSTOM_EMOJI_EXTENSIONS[1]);
+        assert!(
+            CUSTOM_EMOJI_EXTENSIONS
+                .iter()
+                .position(|extension| *extension == "jpg")
+                .unwrap()
+                > 1
+        );
+    }
+
+    fn temp_custom_emoji_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("ayu-emoji-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("temp dir");
+        directory
+    }
+
+    #[test]
+    fn cached_custom_emoji_prefers_a_full_animated_file() {
+        let directory = temp_custom_emoji_dir("prefer-full");
+        std::fs::write(directory.join("42.jpg"), [1, 2, 3]).expect("thumb");
+        std::fs::write(directory.join("42.tgs"), [0x1f, 0x8b, 0x08]).expect("tgs");
+
+        let cached = cached_custom_emoji(42, &directory).expect("cached");
+        assert_eq!(
+            directory.join("42.tgs").to_string_lossy().to_string(),
+            cached.path,
+            "the animated full file must hide the JPEG thumbnail"
+        );
+        assert_eq!("application/x-tgsticker", cached.mime_type);
+        assert!(cached_custom_emoji_is_final(&cached));
+
+        std::fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[test]
+    fn cached_custom_emoji_falls_back_to_the_thumbnail() {
+        let directory = temp_custom_emoji_dir("thumb-fallback");
+        std::fs::write(directory.join("7.jpg"), [1, 2, 3]).expect("thumb");
+
+        let cached = cached_custom_emoji(7, &directory).expect("cached");
+        assert_eq!(
+            directory.join("7.jpg").to_string_lossy().to_string(),
+            cached.path
+        );
+        assert_eq!("image/jpeg", cached.mime_type);
+        assert!(
+            !cached_custom_emoji_is_final(&cached),
+            "a JPEG may be only the legacy thumbnail and must be re-checked"
+        );
+        assert!(!cached_custom_emoji_needs_thumb(&cached, &directory));
+
+        std::fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[test]
+    fn an_animated_full_file_without_a_thumb_is_revisited_once() {
+        let directory = temp_custom_emoji_dir("full-no-thumb");
+        std::fs::write(directory.join("8.webm"), [1, 2, 3]).expect("webm");
+
+        let cached = cached_custom_emoji(8, &directory).expect("cached");
+        assert!(cached_custom_emoji_is_final(&cached));
+        assert!(
+            cached_custom_emoji_needs_thumb(&cached, &directory),
+            "the WebM fallback thumbnail is still missing"
+        );
+
+        std::fs::write(directory.join("8.jpg"), [1, 2, 3]).expect("thumb");
+        assert!(!cached_custom_emoji_needs_thumb(&cached, &directory));
+
+        std::fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[test]
+    fn cached_custom_emoji_accepts_full_static_files_without_network() {
+        let directory = temp_custom_emoji_dir("static-full");
+        std::fs::write(directory.join("9.webp"), [1, 2, 3]).expect("webp");
+        std::fs::write(directory.join("9.png"), [1, 2, 3]).expect("png");
+        std::fs::write(directory.join("9.gif"), [1, 2, 3]).expect("gif");
+
+        let cached = cached_custom_emoji(9, &directory).expect("cached");
+        assert!(cached_custom_emoji_is_final(&cached));
+        assert!(cached.path.ends_with(".webp"));
+
+        std::fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[test]
+    fn only_empty_cache_files_are_misses() {
+        let directory = temp_custom_emoji_dir("empty");
+        std::fs::write(directory.join("5.tgs"), b"").expect("empty");
+        assert!(cached_custom_emoji(5, &directory).is_none());
+
+        std::fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[test]
+    fn sticker_file_extension_follows_the_document_mime() {
+        assert_eq!("tgs", sticker_file_extension("application/x-tgsticker"));
+        assert_eq!("webm", sticker_file_extension("video/webm"));
+        assert_eq!("webp", sticker_file_extension("image/webp"));
+        assert_eq!("png", sticker_file_extension("image/png"));
+        assert_eq!("bin", sticker_file_extension("application/octet-stream"));
+    }
+
+    #[test]
+    fn sticker_file_destination_must_match_the_mime_extension() {
+        let tgs = std::path::Path::new("7.TGS");
+        assert!(validate_sticker_file_destination("application/x-tgsticker", tgs).is_ok());
+        assert!(validate_sticker_file_destination("video/webm", tgs).is_err());
+        assert!(
+            validate_sticker_file_destination("application/x-tgsticker", std::path::Path::new("7"))
+                .is_ok(),
+            "an extensionless destination is still valid"
+        );
+    }
+
+    #[test]
+    fn sticker_file_location_uses_the_cached_input_document() {
+        let input = tl::enums::InputDocument::Document(tl::types::InputDocument {
+            id: 77,
+            access_hash: 88,
+            file_reference: vec![1, 2, 3],
+        });
+        match sticker_file_location(&input).expect("location") {
+            tl::enums::InputFileLocation::InputDocumentFileLocation(location) => {
+                assert_eq!(77, location.id);
+                assert_eq!(88, location.access_hash);
+                assert_eq!(vec![1, 2, 3], location.file_reference);
+                assert!(location.thumb_size.is_empty());
+            }
+            other => panic!("unexpected location: {other:?}"),
+        }
+
+        assert!(matches!(
+            sticker_file_location(&tl::enums::InputDocument::Empty),
+            Err(MtError::Config(message)) if message.contains("empty")
+        ));
     }
 
     /// Builds `PhotoSize` wrappers the same way grammers does for a document.

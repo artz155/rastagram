@@ -2960,6 +2960,15 @@ impl AyuCore {
         Ok(session.download_sticker_thumb(sticker_id, std::path::Path::new(&path))?)
     }
 
+    /// Downloads the full sticker document (animated TGS/WebM or static image).
+    pub fn telegram_download_sticker_file(&self, sticker_id: i64, path: String) -> AyuResult<u64> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.download_sticker_file(sticker_id, std::path::Path::new(&path))?)
+    }
+
     pub fn telegram_send_sticker(&self, chat_id: i64, sticker_id: i64) -> AyuResult<FfiMessage> {
         let sent = {
             let mut guard = self.lock_telegram();

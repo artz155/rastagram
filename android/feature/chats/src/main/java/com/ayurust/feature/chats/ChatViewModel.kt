@@ -2184,12 +2184,13 @@ class ChatViewModel(
     }
 
     /**
-     * Ensures the images of custom emoji visible in [messages] are on disk.
+     * Ensures the files of custom emoji visible in [messages] are on disk.
      *
      * Telegram sends only the document id inside the text, so the native core
-     * fetches the documents and downloads their tiny image files. Missing files
-     * fall back to the original emoji character, and a failed request is not
-     * retried for the lifetime of this chat view model.
+     * fetches the documents and downloads the full TGS/WebM/WebP/PNG/GIF file,
+     * with a JPEG thumbnail as fallback. Missing files fall back to the original
+     * emoji character, and a failed request is not retried for the lifetime of
+     * this chat view model.
      */
     private fun loadCustomEmoji(messages: List<Message>) {
         val cached = _state.value.customEmojiPaths
@@ -2215,9 +2216,10 @@ class ChatViewModel(
             val files = telegram.loadCustomEmoji(ids, customEmojiDir).getOrNull().orEmpty()
             val additions = files
                 .filter { file ->
-                    // Coil can only decode still images; animated .tgs/.webm
-                    // emoji keep the plain character until a static thumb exists.
-                    file.mimeType.startsWith("image/") && File(file.path).isFile
+                    val supportedMime = file.mimeType.startsWith("image/") ||
+                        file.mimeType == "application/x-tgsticker" ||
+                        file.mimeType == "video/webm"
+                    supportedMime && file.path.isNotBlank() && File(file.path).isFile
                 }
                 .associate { it.documentId to it.path }
             if (additions.isEmpty()) return@launch
@@ -2289,7 +2291,11 @@ class ChatViewModel(
         stickerPrefetchJob = viewModelScope.launch {
             // The cache scan is disk I/O; keep it off the frame that opens the panel.
             val plan = withContext(Dispatchers.IO) {
-                stickerPrefetchPlan(stickers, stickerCache.cachedPaths().keys)
+                val cached = stickerCache.cachedPaths()
+                val fullMediaIds = cached
+                    .filterValues { path -> stickerCache.isAnimatedMediaPath(path) }
+                    .keys
+                stickerPrefetchPlan(stickers, cached.keys, fullMediaIds)
             }
             if (plan.isEmpty) return@launch
             downloadStickerThumbs(plan.visible)
@@ -2305,13 +2311,46 @@ class ChatViewModel(
         prefetchWithLimit(
             items = batch,
             maxParallel = StickerPrefetchPolicy.MAX_PARALLEL,
-            worker = { sticker -> stickerCache.ensure(sticker.id) },
+            worker = { sticker -> ensureStickerMedia(sticker) },
             onResult = { sticker, path ->
                 _state.update { current ->
                     current.copy(stickerThumbs = current.stickerThumbs + (sticker.id to path))
                 }
             },
         )
+    }
+
+    /**
+     * Downloads the full TGS/WebM sticker first, because a WebP preview cannot
+     * animate. A static WebP sticker keeps using the existing preview cache. On
+     * any full-file failure the preview is fetched as a fallback, so the grid
+     * never ends up with a missing tile.
+     */
+    private suspend fun ensureStickerMedia(sticker: Sticker): String? {
+        val target = stickerCache.fullMediaTarget(sticker.id, sticker.mimeType)
+        if (target != null) {
+            val file = File(target)
+            val webm = sticker.mimeType.substringBefore(';').trim().equals("video/webm", true)
+            if (file.isFile && file.length() > 0L) {
+                // Media3 cannot expose VP9 alpha, so a WebM sticker is rendered
+                // from its WebP preview; without one the emoji is better than a
+                // black rectangle.
+                if (webm) return stickerCache.ensureThumb(sticker.id)
+                return file.absolutePath
+            }
+            val downloaded = telegram.downloadStickerFile(sticker.id, target)
+            if (downloaded.isSuccess && file.isFile && file.length() > 0L) {
+                // Keep a static preview next to the full file: WebM alpha is
+                // not exposed by Media3, and a broken TGS must still render.
+                val thumb = stickerCache.ensureThumb(sticker.id)
+                if (webm) return thumb
+                return file.absolutePath
+            }
+            // A failed bridge call must not leave a partial file that later
+            // looks like a cached animation.
+            file.delete()
+        }
+        return stickerCache.ensure(sticker.id)
     }
 
     private fun cancelStickerPrefetch() {

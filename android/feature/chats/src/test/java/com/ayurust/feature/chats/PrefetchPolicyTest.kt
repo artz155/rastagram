@@ -75,7 +75,7 @@ class PrefetchPolicyTest {
     }
 
     @Test
-    fun `sticker plan skips cached animated and repeated ids`() {
+    fun `sticker plan skips cached static files and repeated ids`() {
         val plan = stickerPrefetchPlan(
             stickers = listOf(
                 sticker(1),
@@ -88,8 +88,30 @@ class PrefetchPolicyTest {
             visibleSlots = 10,
         )
 
-        assertEquals(listOf(1L, 4L), plan.visible.map { it.id })
+        assertEquals(listOf(1L, 2L, 4L), plan.visible.map { it.id })
         assertTrue(plan.deferred.isEmpty())
+    }
+
+    @Test
+    fun `a WebP thumb does not hide a missing animated full file`() {
+        val plan = stickerPrefetchPlan(
+            stickers = listOf(sticker(2, animated = true)),
+            cachedIds = setOf(2),
+            fullMediaIds = emptySet(),
+        )
+
+        assertEquals(listOf(2L), plan.visible.map { it.id })
+    }
+
+    @Test
+    fun `a cached animated full file is skipped`() {
+        val plan = stickerPrefetchPlan(
+            stickers = listOf(sticker(2, animated = true)),
+            cachedIds = setOf(2),
+            fullMediaIds = setOf(2),
+        )
+
+        assertTrue(plan.isEmpty)
     }
 
     @Test

@@ -384,6 +384,15 @@ interface AyuBridge {
         throw UnsupportedOperationException("story replies are not available")
     suspend fun telegramRecentStickers(): List<com.ayurust.data.model.Sticker>
     suspend fun telegramDownloadStickerThumb(stickerId: Long, path: String): Long
+
+    /**
+     * Downloads the full sticker document (TGS/WebM or static image) into
+     * [path]. Bridges without full-file support throw, and the caller falls
+     * back to [telegramDownloadStickerThumb].
+     */
+    suspend fun telegramDownloadStickerFile(stickerId: Long, path: String): Long =
+        throw UnsupportedOperationException("full sticker download is not available")
+
     suspend fun telegramSendSticker(chatId: Long, stickerId: Long): Message
 
     /** Installed regular sticker sets in display order. */

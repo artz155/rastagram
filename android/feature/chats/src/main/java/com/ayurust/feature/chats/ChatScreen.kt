@@ -1140,6 +1140,11 @@ fun ChatScreen(
                         onManageSets = { stickerSetsOpen = true },
                         recents = state.recentStickers,
                         onRemoveRecent = onRemoveStickerRecent,
+                        recentEmojis = state.recentEmojis,
+                        onEmojiPick = { emoji ->
+                            onDraftChange(state.draft + emoji)
+                            onEmojiUsed(emoji)
+                        },
                     )
                 }
                 if (state.canPost) {

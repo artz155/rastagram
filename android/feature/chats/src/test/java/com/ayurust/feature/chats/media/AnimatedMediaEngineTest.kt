@@ -7,6 +7,7 @@ import com.ayurust.ui.media.AnimatedMediaPolicy
 import com.ayurust.ui.media.AnimatedMediaRenderMode
 import com.ayurust.ui.media.AnimatedMediaRequest
 import com.ayurust.ui.media.AnimatedMediaScheduler
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -325,5 +326,51 @@ class AnimatedMediaEngineTest {
         assertEquals(tgs.absolutePath, cache.cachedFullMediaPath(9L))
         assertEquals(tgs.absolutePath, cache.cachedPath(9L))
         assertEquals(tgs.absolutePath, cache.cachedPaths()[9L])
+    }
+
+    @Test
+    fun `full media target maps only animated mime types`() {
+        val cache = StickerThumbCache(folder.root) { _, _ -> Result.success(0L) }
+
+        assertEquals(
+            File(folder.root, "stickers/5.tgs").absolutePath,
+            cache.fullMediaTarget(5L, "application/x-tgsticker"),
+        )
+        assertEquals(
+            File(folder.root, "stickers/5.webm").absolutePath,
+            cache.fullMediaTarget(5L, "video/webm; codecs=vp9"),
+        )
+        assertNull(cache.fullMediaTarget(5L, "image/webp"))
+        assertNull(cache.fullMediaTarget(0L, "application/x-tgsticker"))
+    }
+
+    @Test
+    fun `the thumb is still fetched when a full animated file exists`() = runTest {
+        val dir = File(folder.root, "stickers").apply { mkdirs() }
+        File(dir, "9.tgs").writeBytes(byteArrayOf(0x1F, 0x8B.toByte(), 0x08, 1))
+        var requests = 0
+        val cache = StickerThumbCache(folder.root) { _, path ->
+            requests += 1
+            File(path).writeBytes(byteArrayOf(9, 8, 7))
+            Result.success(3L)
+        }
+
+        val thumb = cache.ensureThumb(9L)
+
+        assertEquals(1, requests)
+        assertEquals(File(dir, "9.webp").absolutePath, thumb)
+    }
+
+    @Test
+    fun `a WebM without a thumb is not reported as renderable`() {
+        val dir = File(folder.root, "stickers").apply { mkdirs() }
+        File(dir, "9.webm").writeBytes(byteArrayOf(1, 2, 3))
+        val cache = StickerThumbCache(folder.root) { _, _ -> Result.success(0L) }
+
+        assertNull(cache.cachedPaths()[9L])
+        assertNull(cache.cachedPath(9L))
+
+        File(dir, "9.webp").writeBytes(byteArrayOf(4, 5, 6))
+        assertEquals(File(dir, "9.webm").absolutePath, cache.cachedPaths()[9L])
     }
 }
