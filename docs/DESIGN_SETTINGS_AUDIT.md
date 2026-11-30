@@ -337,6 +337,17 @@ JVM-правилу видимости, без живого аккаунта. Л�
 Логи: `Temp\opencode\text-bubble-corners\text-bubble-corners-fix.log`,
 `e01-runtime.log` и `e01-pixel-final.log`.
 
+## Тридцать седьмой этап: визуальный язык AyuGram
+
+Главные экраны приведены к референсу: акцентные иконки в верхней панели,
+единый контейнер вкладок папок, компактная красная квадратная кнопка нового
+сообщения, строки чатов без разделителей, спокойные подписи секций. Панель
+ввода очищена: «без звука», камера и видеозаметка перенесены во вложения,
+поле стало шире. Плитки иконок настроек — мягкие акцентные квадраты; шапка
+drawer без розового блока; профиль показывает «в сети» и обычные строки
+информации. Проверено скриншотами debug-харнессов на эмуляторе (светлая и
+тёмная тема), 95/95 инструментальных тестов остаются зелёными.
+
 ## Источники
 
 - AyuGram4A: [DrawerLayoutAdapter](https://github.com/AyuGram/AyuGram4A/blob/7013145/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java), [обработка пунктов в LaunchActivity](https://github.com/AyuGram/AyuGram4A/blob/7013145/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java#L637-L653), [AyuGramPreferencesActivity](https://github.com/AyuGram/AyuGram4A/blob/7013145/TMessagesProj/src/main/java/com/radolyn/ayugram/ui/preferences/AyuGramPreferencesActivity.java).

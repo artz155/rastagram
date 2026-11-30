@@ -196,7 +196,11 @@ fun UserProfileScreen(
                 title = { Text(strings.profile) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = strings.back,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 },
             )

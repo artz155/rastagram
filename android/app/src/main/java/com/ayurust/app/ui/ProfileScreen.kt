@@ -172,6 +172,7 @@ fun ProfileScreen(
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = strings.back,
+                                tint = MaterialTheme.colorScheme.primary,
                             )
                         }
                     },
@@ -187,10 +188,8 @@ fun ProfileScreen(
         ) {
             TelegramProfileHeader(
                 title = displayName,
-                username = currentProfile?.username?.trim()?.trimStart('@')
-                    ?.takeIf { it.isNotEmpty() }?.let { "@$it" },
-                subtitle = currentProfile?.phone?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: strings.ayuRustCore,
+                username = null,
+                subtitle = strings.online,
                 badge = {
                     if (currentProfile?.premium == true) {
                         Surface(
@@ -622,7 +621,7 @@ private fun ProfileActionPill(
 @Composable
 internal fun ProfileInfo(phone: String, bio: String, username: String) {
     val strings = LocalUiStrings.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
         if (phone.isNotEmpty()) {
             ProfileInfoRow(value = phone, label = strings.phoneNumber)
         }
@@ -637,7 +636,7 @@ internal fun ProfileInfo(phone: String, bio: String, username: String) {
 
 @Composable
 private fun ProfileInfoRow(value: String, label: String) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(value, style = MaterialTheme.typography.bodyLarge)
         Text(
             label,
@@ -660,6 +659,9 @@ internal fun ProfileMusicCard(
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable(onClick = onOpen),
         shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        ),
     ) {
         Row(
             modifier = Modifier.padding(12.dp),

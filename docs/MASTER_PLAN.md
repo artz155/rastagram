@@ -23,7 +23,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | EMOJI-01 custom emoji | PARTIAL | static fallback + full TGS/WebM download/render; emoji picker with categories/search wired into draft; custom-emoji entity insertion pending |
 | STICKER-01 sticker speed | PARTIAL | lazy panel/cache/preview; animated engine with pooled decoders; full sticker download via `upload.getFile` with grammers fallback |
 | UI-00 design system | PARTIAL | black/red theme, PixelIcon, floating bar; not all screens use it |
-| UI-01 home | PARTIAL | chat list implemented; visual parity pass pending |
+| UI-01 home | IMPLEMENTED | chat list, segmented folders, seamless rows, red square FAB, drawer, composer match the AyuGram reference; emulator screenshots; physical-device pass pending |
 | PROFILE-01 profiles | PARTIAL | user/group/channel info, shared media; birthday/gifts/pinned stories missing |
 | PROFILE-02 avatar history | PARTIAL | users-only `photos.getUserPhotos` gallery, paging + cache; video avatars implemented; channels/groups history unsupported by layer 233 API |
 | MUSIC-01 Telegram music | IMPLEMENTED | read-only list + save/remove/reorder (`account.saveMusic`), privacy key, file_reference refresh; JVM/Rust tests; device pass pending |

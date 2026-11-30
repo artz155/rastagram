@@ -441,11 +441,14 @@ fun ChatListScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         floatingActionButton = {
             if (!hideNewMessageFab) {
-                androidx.compose.material3.ExtendedFloatingActionButton(
+                androidx.compose.material3.FloatingActionButton(
                     onClick = { newChatOpen = true },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = strings.newMessage) },
-                    text = { Text(strings.newMessage) },
-                )
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = strings.newMessage)
+                }
             }
         },
         topBar = {
@@ -1183,6 +1186,13 @@ private fun ChatListDrawer(
     val strings = LocalUiStrings.current
     val name = profileName?.trim()?.takeIf { it.isNotEmpty() } ?: "AyuRust"
     val profileAction = onProfile
+    val drawerItemColors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
+        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        selectedIconColor = MaterialTheme.colorScheme.primary,
+        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+        unselectedIconColor = MaterialTheme.colorScheme.primary,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurface,
+    )
     var deleteCandidate by remember { mutableStateOf<DrawerAccount?>(null) }
     ModalDrawerSheet {
         Column(
@@ -1193,7 +1203,7 @@ private fun ChatListDrawer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .background(MaterialTheme.colorScheme.surface)
                     .statusBarsPadding()
                     .then(
                         if (profileAction != null) {
@@ -1221,36 +1231,36 @@ private fun ChatListDrawer(
                                 contentDescription = null,
                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(52.dp)
+                                    .size(64.dp)
                                     .clip(androidx.compose.foundation.shape.CircleShape),
                             )
                         } else {
                             InitialsAvatar(
                                 title = name,
                                 color = 0xFF3390EC.toInt(),
-                                size = 52.dp,
+                                size = 64.dp,
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         Text(
                             text = name,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = strings.drawerSubtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (profileAction != null) {
                         Icon(
                             Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
@@ -1298,6 +1308,7 @@ private fun ChatListDrawer(
                 label = { Text(strings.contacts) },
                 icon = { Icon(Icons.Filled.People, contentDescription = null) },
                 selected = false,
+                colors = drawerItemColors,
                 onClick = { onClose(); onContacts() },
             )
             if (archiveShortcutVisible) {
@@ -1312,6 +1323,7 @@ private fun ChatListDrawer(
                         )
                     },
                     selected = false,
+                colors = drawerItemColors,
                     onClick = { onClose(); onToggleArchived() },
                 )
             }
@@ -1319,24 +1331,28 @@ private fun ChatListDrawer(
                 label = { Text(strings.newGroup) },
                 icon = { Icon(Icons.Filled.GroupAdd, contentDescription = null) },
                 selected = false,
+                colors = drawerItemColors,
                 onClick = { onClose(); onNewGroup() },
             )
             NavigationDrawerItem(
                 label = { Text(strings.newChannel) },
                 icon = { Icon(Icons.Filled.Campaign, contentDescription = null) },
                 selected = false,
+                colors = drawerItemColors,
                 onClick = { onClose(); onNewChannel() },
             )
             NavigationDrawerItem(
                 label = { Text(strings.settings) },
                 icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                 selected = false,
+                colors = drawerItemColors,
                 onClick = { onClose(); onSettings() },
             )
             NavigationDrawerItem(
                 label = { Text(strings.plugins) },
                 icon = { Icon(Icons.Filled.Extension, contentDescription = null) },
                 selected = false,
+                colors = drawerItemColors,
                 onClick = { onClose(); onPlugins() },
             )
             if (ghostShortcutVisible) {
@@ -1357,6 +1373,7 @@ private fun ChatListDrawer(
                     },
                     icon = { Icon(Icons.Filled.NotificationsOff, contentDescription = null) },
                     selected = false,
+                colors = drawerItemColors,
                     onClick = { onClose(); onGhost() },
                 )
             }
@@ -1612,6 +1629,7 @@ private fun ChatListAppBar(
                                 Icon(
                                     imageVector = Icons.Filled.Menu,
                                     contentDescription = strings.openMenu,
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
                             if (centerTitle) {
@@ -1630,20 +1648,16 @@ private fun ChatListAppBar(
                                     Icon(
                                         imageVector = Icons.Filled.Search,
                                         contentDescription = strings.searchChats,
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
-                            }
-                            IconButton(onClick = onEnterSelection) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = strings.selectAll,
-                                )
                             }
                             Box {
                                 IconButton(onClick = { menuOpen = true }) {
                                     Icon(
                                         imageVector = Icons.Filled.MoreVert,
                                         contentDescription = strings.moreOptions,
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
                                 DropdownMenu(
@@ -1682,6 +1696,19 @@ private fun ChatListAppBar(
                                             },
                                         )
                                     }
+                                    DropdownMenuItem(
+                                        text = { Text(strings.selectChats) },
+                                        onClick = {
+                                            menuOpen = false
+                                            onEnterSelection()
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                    )
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -1888,13 +1915,6 @@ private fun ChatListItem(
             blockArchiveUnarchiveSwipe = blockArchiveUnarchiveSwipe,
             swipeRightAction = swipeRightAction,
             swipeLeftAction = swipeLeftAction,
-        )
-        HorizontalDivider(
-            modifier = Modifier.padding(
-                start = (if (compactRows) CompactChatAvatarSize else ChatAvatarSize) + 24.dp,
-            ),
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant,
         )
     }
 }

@@ -2,6 +2,26 @@
 
 Last updated: 2026-11-30
 
+## Current increment: AyuGram visual language pass
+
+* The main surfaces now follow the reference AyuGram look: the accent marks the
+  drawer, search, overflow and back icons; the folder strip is one segmented
+  container instead of loose pills; the new-message action is a compact red
+  square; and chat rows sit on a seamless surface without per-row dividers.
+* The composer was decluttered to match AyuGram: silent sending and the camera
+  moved into the attachment menu (video notes stay there too), leaving attach,
+  a wider input, emoji, schedule and send/mic on the main row.
+* Settings icon tiles are soft accent-tinted squares with coloured glyphs
+  instead of saturated red/green blocks. Section captions in the chat list lost
+  the grey band and became quiet labels above the rows.
+* The drawer header no longer uses a pink account block: it is a flat surface
+  with a larger avatar, name and subtitle, and menu rows use accent icons on a
+  transparent background. Selection moved from a permanent top-bar icon into
+  the overflow menu.
+* The own profile shows the online state under the name, keeps the reference's
+  plain information rows, and tints the music card with the accent instead of a
+  neutral surface.
+
 ## Current increment: chat composer, scroll, avatars and sticker fallback
 
 * The composer now clears locally on send, so a slow state round-trip cannot

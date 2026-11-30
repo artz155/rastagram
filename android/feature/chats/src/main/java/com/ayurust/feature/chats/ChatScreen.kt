@@ -595,7 +595,11 @@ fun ChatScreen(
                                 if (selecting) {
                                     Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
                                 } else {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
                                 }
                             }
                         },
@@ -636,12 +640,20 @@ fun ChatScreen(
                                 }
                             } else {
                                 IconButton(onClick = onOpenSearch) {
-                                    Icon(Icons.Filled.Search, contentDescription = "Search in chat")
+                                    Icon(
+                                        Icons.Filled.Search,
+                                        contentDescription = "Search in chat",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
                                 }
                                 var menuOpen by remember { mutableStateOf(false) }
                                 Box {
                                     IconButton(onClick = { menuOpen = true }) {
-                                        Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                                        Icon(
+                                            Icons.Filled.MoreVert,
+                                            contentDescription = "More",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
                                     }
                                     DropdownMenu(
                                         expanded = menuOpen,
@@ -2285,15 +2297,6 @@ private fun Composer(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    ComposerIcon(
-                        icon = if (silentSend) {
-                            Icons.Filled.NotificationsOff
-                        } else {
-                            Icons.Filled.Notifications
-                        },
-                        description = "Send without sound",
-                        onClick = onToggleSilentSend,
-                    )
                     Box {
                         ComposerIcon(Icons.Filled.AttachFile, "Attach", { attachMenu = true })
                         DropdownMenu(
@@ -2333,6 +2336,13 @@ private fun Composer(
                                             android.widget.Toast.LENGTH_SHORT,
                                         ).show()
                                     }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Video note") },
+                                onClick = {
+                                    attachMenu = false
+                                    onRecordVideoNote()
                                 },
                             )
                             DropdownMenuItem(
@@ -2404,6 +2414,27 @@ private fun Composer(
                                 onClick = {
                                     attachMenu = false
                                     emojiDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        if (silentSend) {
+                                            Icons.Filled.NotificationsOff
+                                        } else {
+                                            Icons.Filled.Notifications
+                                        },
+                                        contentDescription = null,
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        strings.sendSilently + if (silentSend) " · ✓" else "",
+                                    )
+                                },
+                                onClick = {
+                                    attachMenu = false
+                                    onToggleSilentSend()
                                 },
                             )
                         }
@@ -2487,9 +2518,7 @@ private fun Composer(
                             )
                         }
                     }
-                    ComposerIcon(Icons.Filled.PhotoCamera, "Record video note", onRecordVideoNote)
-                    val submitDraft = {
-                        val body = composerValue.text.trim()
+                    val submitDraft = {                        val body = composerValue.text.trim()
                         if (body.isNotEmpty()) {
                             if (!sending) {
                                 // Clear the field immediately; the state draft is

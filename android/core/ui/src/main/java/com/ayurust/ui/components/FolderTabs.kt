@@ -95,9 +95,21 @@ fun FolderTabs(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .then(
+                    if (underlineSelected) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .background(
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                RoundedCornerShape(50),
+                            )
+                            .padding(3.dp)
+                    },
+                )
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showAllChatsTab) {
@@ -145,7 +157,7 @@ private fun FolderChip(
     val container = if (selected) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.surfaceVariant
+        androidx.compose.ui.graphics.Color.Transparent
     }
     val contentColor = when {
         underlined && selected -> MaterialTheme.colorScheme.primary

@@ -90,12 +90,6 @@ internal fun TelegramSettingsRow(
         TelegramTileTone.Coral -> colors.tertiary
         TelegramTileTone.Red -> colors.errorContainer
     }
-    val tileContent = when (tone) {
-        TelegramTileTone.Blue -> colors.onPrimary
-        TelegramTileTone.Green -> colors.onSecondary
-        TelegramTileTone.Coral -> colors.onTertiary
-        TelegramTileTone.Red -> colors.error
-    }
     val titleColor = if (tone == TelegramTileTone.Red) colors.error else colors.onSurface
     val click = when {
         onToggle != null -> Modifier.toggleable(
@@ -118,10 +112,10 @@ internal fun TelegramSettingsRow(
             if (icon != null) {
                 Box(
                     modifier = Modifier.padding(end = 26.dp).size(30.dp)
-                        .background(tileColor, RoundedCornerShape(8.dp)),
+                        .background(tileColor.copy(alpha = 0.14f), RoundedCornerShape(9.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(icon, contentDescription = null, tint = tileContent, modifier = Modifier.size(18.dp))
+                    Icon(icon, contentDescription = null, tint = tileColor, modifier = Modifier.size(18.dp))
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
