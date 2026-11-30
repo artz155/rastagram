@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,12 +33,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -48,8 +51,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import android.widget.VideoView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.ayurust.app.AppContainer
@@ -197,18 +202,32 @@ private fun ProfilePhotosDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             itemsIndexed(photos, key = { _, photo -> photo.id }) { index, photo ->
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data(File(photo.path))
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = strings.profilePhotos,
-                                    contentScale = ContentScale.Crop,
+                                Box(
                                     modifier = Modifier
                                         .size(120.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable { viewerIndex = index },
-                                )
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(File(photo.path))
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = strings.profilePhotos,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    if (photo.videoPath != null) {
+                                        Icon(
+                                            Icons.Filled.PlayCircle,
+                                            contentDescription = strings.profileVideoAvatar,
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(36.dp),
+                                        )
+                                    }
+                                }
                             }
                             if (!endReached) {
                                 item {
@@ -288,15 +307,27 @@ private fun ProfilePhotoViewer(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
                 ) { page ->
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(File(photos[page].path))
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = strings.profilePhotos,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    val photo = photos[page]
+                    val videoPath = photo.videoPath
+                    val active = pagerState.currentPage == page
+                    if (videoPath != null) {
+                        AnimatedAvatarVideo(
+                            path = videoPath,
+                            description = strings.profileVideoAvatar,
+                            active = active,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(File(photo.path))
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = strings.profilePhotos,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -329,4 +360,46 @@ private fun ProfilePhotoViewer(
             }
         }
     }
+}
+
+/**
+ * Looping animated avatar. `VideoView` is only created for the visible page and
+ * stops on dispose, so leaving the viewer never keeps a decoder alive.
+ */
+@Composable
+private fun AnimatedAvatarVideo(
+    path: String,
+    description: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val activeNow = rememberUpdatedState(active)
+    val video = remember(path) {
+        VideoView(context).apply {
+            contentDescription = description
+            setVideoPath(path)
+            setOnPreparedListener { prepared ->
+                prepared.isLooping = true
+                prepared.setVolume(0f, 0f)
+                if (activeNow.value) start()
+            }
+            setOnErrorListener { _, _, _ -> true }
+        }
+    }
+    DisposableEffect(video) {
+        onDispose { video.stopPlayback() }
+    }
+    // Adjacent pager pages stay composed; only the visible avatar may play.
+    LaunchedEffect(active, video) {
+        if (active) {
+            if (!video.isPlaying) video.start()
+        } else if (video.isPlaying) {
+            video.pause()
+        }
+    }
+    AndroidView(
+        factory = { video },
+        modifier = modifier,
+    )
 }

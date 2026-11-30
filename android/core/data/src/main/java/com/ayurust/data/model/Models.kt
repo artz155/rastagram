@@ -633,6 +633,8 @@ data class ProfilePhoto(
     val date: Long,
     /** Absolute path of the cached JPEG thumbnail. */
     val path: String,
+    /** Absolute path of the animated avatar video, when Telegram exposes one. */
+    val videoPath: String? = null,
 )
 
 /** Online / last seen state of another account. */
@@ -653,8 +655,10 @@ data class CommonChat(
 )
 
 /**
- * One track of a Telegram profile's saved music, read-only. [title] and
- * [performer] are empty when the uploader did not tag the file.
+ * One track of a Telegram profile's saved music. [title] and [performer] are
+ * empty when the uploader did not tag the file. [accessHash] and
+ * [fileReference] come from the listing and are required to save, remove or
+ * reorder the track.
  */
 data class MusicTrack(
     val documentId: Long,
@@ -663,6 +667,23 @@ data class MusicTrack(
     val durationSecs: Int,
     val mimeType: String,
     val size: Long,
+    val accessHash: Long = 0L,
+    val fileReference: ByteArray = ByteArray(0),
+) {
+    /**
+     * Portable mutation reference; [afterId] names the saved track this one
+     * should follow, `null` moves it to the top of the profile list.
+     */
+    fun reference(afterId: Long? = null): SavedMusicRef =
+        SavedMusicRef(documentId, accessHash, fileReference.copyOf(), afterId)
+}
+
+/** A saved-music document plus its optional position after another track. */
+data class SavedMusicRef(
+    val documentId: Long,
+    val accessHash: Long,
+    val fileReference: ByteArray,
+    val afterId: Long? = null,
 )
 
 /** One page of a profile's saved music; [count] is the total on the profile. */

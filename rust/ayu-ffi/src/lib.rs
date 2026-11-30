@@ -324,6 +324,10 @@ impl From<ayu_mtproto::CustomEmojiFile> for FfiCustomEmojiFile {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiMusicTrack {
     pub document_id: i64,
+    /// Needed to build the `InputDocument` for save/remove/reorder calls.
+    pub access_hash: i64,
+    /// Opaque media reference; refreshed by Rust when it expires.
+    pub file_reference: Vec<u8>,
     /// Empty when the uploader did not tag the file.
     pub title: String,
     /// Empty when the uploader did not tag the file.
@@ -338,6 +342,8 @@ impl From<ayu_mtproto::RemoteMusicTrack> for FfiMusicTrack {
     fn from(value: ayu_mtproto::RemoteMusicTrack) -> Self {
         Self {
             document_id: value.document_id,
+            access_hash: value.access_hash,
+            file_reference: value.file_reference,
             title: value.title,
             performer: value.performer,
             duration_secs: value.duration_secs.max(0) as u32,
@@ -345,6 +351,18 @@ impl From<ayu_mtproto::RemoteMusicTrack> for FfiMusicTrack {
             size: value.size,
         }
     }
+}
+
+/// Portable reference to one saved-music document.
+///
+/// [after_id] is the document the entry should follow when reordering; `None`
+/// moves it to the top of the profile list. It is ignored when removing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSavedMusicRef {
+    pub document_id: i64,
+    pub access_hash: i64,
+    pub file_reference: Vec<u8>,
+    pub after_id: Option<i64>,
 }
 
 /// One page of a profile's saved music.
@@ -495,6 +513,8 @@ pub struct FfiProfilePhoto {
     pub date: i64,
     /// Absolute path of the cached JPEG thumbnail.
     pub path: String,
+    /// Absolute path of the animated avatar video, when Telegram exposes one.
+    pub video_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -2430,8 +2450,8 @@ impl AyuCore {
         Ok(session.download_media(chat_id, message_id, std::path::Path::new(&path))?)
     }
 
-    /// Read-only saved music of a profile. `user_id = 0` asks about the
-    /// signed-in account. Saving, removing and reordering are not exposed.
+    /// Read-only page of a profile's saved music. `user_id = 0` asks about the
+    /// signed-in account. Mutations go through [`Self::telegram_save_music`].
     pub fn telegram_saved_music(
         &self,
         user_id: i64,
@@ -2449,6 +2469,23 @@ impl AyuCore {
             count: page.count.max(0) as u32,
             tracks: page.tracks.into_iter().map(FfiMusicTrack::from).collect(),
         })
+    }
+
+    /// Adds, removes or reorders a song on the signed-in account's profile
+    /// (`account.saveMusic`). A stale file reference is refreshed inside Rust
+    /// and retried once.
+    pub fn telegram_save_music(&self, reference: FfiSavedMusicRef, unsave: bool) -> AyuResult<()> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.save_music(
+            reference.document_id,
+            reference.access_hash,
+            &reference.file_reference,
+            unsave,
+            reference.after_id,
+        )?)
     }
 
     /// Downloads one track returned by [`Self::telegram_saved_music`].
@@ -3902,6 +3939,7 @@ impl AyuCore {
                 id: photo.id,
                 date: photo.date,
                 path: photo.path,
+                video_path: photo.video_path,
             })
             .collect())
     }
@@ -7263,5 +7301,36 @@ mod tests {
             .expect_err("invalid proxy must be rejected");
         assert!(matches!(error, AyuError::InvalidArgument(_)));
         assert!(!session.exists());
+    }
+
+    #[test]
+    fn saved_music_track_mapping_keeps_the_document_reference() {
+        let track = FfiMusicTrack::from(ayu_mtproto::RemoteMusicTrack {
+            document_id: 77,
+            access_hash: 424_242,
+            file_reference: vec![1, 2, 3],
+            title: "Night Drive".into(),
+            performer: "Ayu".into(),
+            duration_secs: 215,
+            mime_type: "audio/mpeg".into(),
+            size: 4_096,
+        });
+        assert_eq!(77, track.document_id);
+        assert_eq!(424_242, track.access_hash);
+        assert_eq!(vec![1, 2, 3], track.file_reference);
+        assert_eq!(215, track.duration_secs);
+    }
+
+    #[test]
+    fn saved_music_ref_carries_the_after_slot() {
+        let reference = FfiSavedMusicRef {
+            document_id: 5,
+            access_hash: -6,
+            file_reference: vec![7],
+            after_id: Some(4),
+        };
+        assert_eq!(Some(4), reference.after_id);
+        assert_eq!(-6, reference.access_hash);
+        assert_eq!(vec![7], reference.file_reference);
     }
 }

@@ -7,6 +7,7 @@ import com.ayurust.data.model.Message
 import com.ayurust.data.model.PrivacyValue
 import com.ayurust.data.model.ProfilePhoto
 import com.ayurust.data.model.QrLoginCode
+import com.ayurust.data.model.SavedMusicRef
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
 import kotlinx.coroutines.CancellationException
@@ -344,6 +345,14 @@ class TelegramRepository(
     suspend fun downloadSavedMusic(documentId: Long, path: String): Result<Long> = callResult {
         it.telegramDownloadSavedMusic(documentId, path)
     }
+
+    /**
+     * Adds ([unsave] = false) or removes ([unsave] = true) one song on the
+     * signed-in account's profile. For a reorder [SavedMusicRef.afterId] names
+     * the track it should follow (`null` moves it to the top).
+     */
+    suspend fun saveMusic(reference: SavedMusicRef, unsave: Boolean = false): Result<Unit> =
+        callResult { it.telegramSaveMusic(reference, unsave) }
 
     suspend fun searchMedia(
         chatId: Long,

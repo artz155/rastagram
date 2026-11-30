@@ -194,6 +194,15 @@ interface AyuBridge {
     /** Downloads one track returned by [telegramSavedMusic]. */
     suspend fun telegramDownloadSavedMusic(documentId: Long, path: String): Long =
         throw UnsupportedOperationException("saved music is not available")
+    /**
+     * Adds, removes or reorders a song on the signed-in account's profile.
+     * Bridges without Telegram data throw so the UI can roll back its
+     * optimistic update.
+     */
+    suspend fun telegramSaveMusic(
+        reference: com.ayurust.data.model.SavedMusicRef,
+        unsave: Boolean,
+    ): Unit = throw UnsupportedOperationException("saved music is not available")
     suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean
     suspend fun telegramSendVoice(chatId: Long, path: String, durationSecs: Int): Message
     suspend fun telegramEditMessage(chatId: Long, messageId: Long, text: String): Message

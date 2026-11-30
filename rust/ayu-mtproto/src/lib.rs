@@ -454,6 +454,7 @@ fn privacy_key(name: &str) -> Result<grammers_client::tl::enums::InputPrivacyKey
         "phone" => tl::enums::InputPrivacyKey::PhoneNumber,
         "voice" => tl::enums::InputPrivacyKey::VoiceMessages,
         "birthday" => tl::enums::InputPrivacyKey::Birthday,
+        "saved_music" => tl::enums::InputPrivacyKey::SavedMusic,
         other => return Err(MtError::Config(format!("unknown privacy key {other:?}"))),
     })
 }
@@ -558,6 +559,8 @@ pub struct RemoteProfilePhoto {
     pub date: i64,
     /// Absolute path of the downloaded JPEG thumbnail.
     pub path: String,
+    /// Absolute path of the animated avatar video, when the photo has one.
+    pub video_path: Option<String>,
 }
 
 /// One story item, flattened for the UI.
@@ -710,6 +713,10 @@ type SavedMusicDocument = grammers_client::tl::types::Document;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteMusicTrack {
     pub document_id: i64,
+    /// Needed to build an `InputDocument` for `account.saveMusic`.
+    pub access_hash: i64,
+    /// Opaque file reference from the listing; refreshed on expiry.
+    pub file_reference: Vec<u8>,
     /// Empty when the uploader did not tag the file.
     pub title: String,
     /// Empty when the uploader did not tag the file.
@@ -4810,8 +4817,15 @@ impl TelegramSession {
     /// picture is skipped instead of failing the whole page, and an empty file
     /// left by a failed transfer is removed.
     ///
-    /// Groups and channels are out of scope for this slice: their history needs
-    /// a different request and is left for the follow-up.
+    /// Animated avatars expose `Photo.video_sizes`; the largest `VideoSize`
+    /// rendition is downloaded next to the still image and returned as
+    /// `video_path`. Other video-size variants (emoji/sticker markup) are not
+    /// downloadable videos and are skipped.
+    ///
+    /// Groups and channels have no avatar-history method in layer 233: the
+    /// schema only has `photos.getUserPhotos` (an `InputUser` argument) and
+    /// `channels.getFullChannel` returns just the current photo. The gallery is
+    /// therefore user-only rather than pretending a channel history exists.
     pub fn user_photos(
         &mut self,
         user_id: i64,
@@ -4852,9 +4866,45 @@ impl TelegramSession {
                 id: photo.id,
                 date: photo.date as i64,
                 path: path.to_string_lossy().into_owned(),
+                video_path: self.cached_profile_video(&photo, destination_dir),
             });
         }
         Ok(result)
+    }
+
+    /// Animated avatars are stored next to the still thumbnail as
+    /// `<photo id>.mp4`. A failed transfer is best effort: the still image is
+    /// still useful, so no error is raised and no partial file is kept.
+    fn cached_profile_video(
+        &mut self,
+        photo: &grammers_client::tl::types::Photo,
+        destination_dir: &std::path::Path,
+    ) -> Option<String> {
+        let download = profile_video_download(photo)?;
+        let path = destination_dir.join(format!("{}.mp4", photo.id));
+        if !profile_photo_file_ready(&path) {
+            let _ = self.download_profile_video(&download, &path);
+        }
+        profile_photo_file_ready(&path).then(|| path.to_string_lossy().into_owned())
+    }
+
+    fn download_profile_video(
+        &mut self,
+        download: &ProfilePhotoDownload,
+        destination: &std::path::Path,
+    ) -> Result<(), MtError> {
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        self.runtime
+            .block_on(self.client.download_media(download, destination))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        if file_size(destination)? == 0 {
+            let _ = std::fs::remove_file(destination);
+            return Err(MtError::Network("empty profile video".into()));
+        }
+        Ok(())
     }
 
     fn download_profile_photo(
@@ -6082,8 +6132,8 @@ impl TelegramSession {
     /// `users.getSavedMusic` for a profile's music playlist.
     ///
     /// `user_id == 0` asks about the signed-in account (`InputUser::UserSelf`);
-    /// any other id must already be a cached user peer. The list is read-only:
-    /// saving, removing or reordering tracks is not implemented.
+    /// any other id must already be a cached user peer. Only the signed-in
+    /// account can mutate its list, through [`Self::save_music`].
     ///
     /// Privacy is the server's call: a profile that hides its music or never
     /// saved any answers with an empty list, which is returned as-is. A
@@ -6126,6 +6176,124 @@ impl TelegramSession {
         })
     }
 
+    /// Adds, removes or reorders a song on the signed-in account's profile
+    /// (`account.saveMusic`).
+    ///
+    /// `after_id` names another saved song that is already pinned; the moved
+    /// document is placed right after it. `None` moves the song to the top of
+    /// the list, which is also what adding it again does. Removing ignores
+    /// `after_id`.
+    ///
+    /// A file reference can go stale between the listing and this call. On
+    /// `FILE_REFERENCE_EXPIRED`/`FILE_REFERENCE_INVALID` the document (and
+    /// `after_id`) are refreshed with `users.getSavedMusicByID` and the request
+    /// is retried exactly once, so a persistent error still reaches the UI.
+    pub fn save_music(
+        &mut self,
+        document_id: i64,
+        access_hash: i64,
+        file_reference: &[u8],
+        unsave: bool,
+        after_id: Option<i64>,
+    ) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        let input = tl::enums::InputDocument::Document(tl::types::InputDocument {
+            id: document_id,
+            access_hash,
+            file_reference: file_reference.to_vec(),
+        });
+        let after = self.saved_music_after(after_id)?;
+        match self.invoke_save_music(input, unsave, after) {
+            Ok(()) => Ok(()),
+            Err(error) if is_file_reference_error(&error) => {
+                self.refresh_saved_music_document(document_id)?;
+                if let Some(after_id) = after_id {
+                    self.refresh_saved_music_document(after_id)?;
+                }
+                let input = self.saved_music_input_from_cache(document_id)?;
+                let after = self.saved_music_after(after_id)?;
+                self.invoke_save_music(input, unsave, after)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn invoke_save_music(
+        &mut self,
+        id: grammers_client::tl::enums::InputDocument,
+        unsave: bool,
+        after_id: Option<grammers_client::tl::enums::InputDocument>,
+    ) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        self.runtime
+            .block_on(self.client.invoke(&tl::functions::account::SaveMusic {
+                unsave,
+                id,
+                after_id,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        Ok(())
+    }
+
+    /// `InputDocument` for a cached saved-music entry, used after a refresh.
+    fn saved_music_input_from_cache(
+        &self,
+        document_id: i64,
+    ) -> Result<grammers_client::tl::enums::InputDocument, MtError> {
+        let document = self
+            .saved_music_documents
+            .get(&document_id)
+            .ok_or_else(|| MtError::Config("saved music track is not loaded".into()))?;
+        Ok(saved_music_input_document(document))
+    }
+
+    fn saved_music_after(
+        &self,
+        after_id: Option<i64>,
+    ) -> Result<Option<grammers_client::tl::enums::InputDocument>, MtError> {
+        match after_id {
+            None => Ok(None),
+            Some(id) => self.saved_music_input_from_cache(id).map(Some),
+        }
+    }
+
+    /// Refreshes the cached `Document` and its `file_reference` through
+    /// `users.getSavedMusicByID`. Telegram accepts an empty reference here, so
+    /// the stale cached copy is still a valid request key.
+    fn refresh_saved_music_document(&mut self, document_id: i64) -> Result<(), MtError> {
+        use grammers_client::tl;
+
+        let cached = self
+            .saved_music_documents
+            .get(&document_id)
+            .cloned()
+            .ok_or_else(|| MtError::Config("saved music track is not loaded".into()))?;
+        let response = self
+            .runtime
+            .block_on(
+                self.client
+                    .invoke(&tl::functions::users::GetSavedMusicById {
+                        id: tl::enums::InputUser::UserSelf,
+                        documents: vec![saved_music_input_document(&cached)],
+                    }),
+            )
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let page = saved_music_page(response);
+        let refreshed = page.documents.iter().any(|doc| doc.id == document_id);
+        for document in page.documents {
+            self.saved_music_documents.insert(document.id, document);
+        }
+        if refreshed {
+            Ok(())
+        } else {
+            Err(MtError::Config(
+                "saved music track is no longer on the profile".into(),
+            ))
+        }
+    }
+
     /// Downloads one document from a page previously returned by
     /// [`Self::saved_music`] into `destination`.
     pub fn download_saved_music(
@@ -6138,6 +6306,26 @@ impl TelegramSession {
             .get(&document_id)
             .cloned()
             .ok_or_else(|| MtError::Config("saved music track is not loaded".into()))?;
+        match self.download_saved_music_document(&document, destination) {
+            Ok(size) => Ok(size),
+            Err(error) if is_file_reference_error(&error) => {
+                self.refresh_saved_music_document(document_id)?;
+                let refreshed = self
+                    .saved_music_documents
+                    .get(&document_id)
+                    .cloned()
+                    .ok_or_else(|| MtError::Config("saved music track is not loaded".into()))?;
+                self.download_saved_music_document(&refreshed, destination)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn download_saved_music_document(
+        &mut self,
+        document: &grammers_client::tl::types::Document,
+        destination: &std::path::Path,
+    ) -> Result<u64, MtError> {
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent).map_err(|error| MtError::Session(error.to_string()))?;
         }
@@ -6145,7 +6333,7 @@ impl TelegramSession {
             std::fs::remove_file(destination)
                 .map_err(|error| MtError::Session(error.to_string()))?;
         }
-        let media = saved_music_media(document);
+        let media = saved_music_media(document.clone());
         self.runtime
             .block_on(self.client.download_media(&media, destination))
             .map_err(|error| MtError::Network(error.to_string()))?;
@@ -8610,12 +8798,39 @@ fn saved_music_track(document: &grammers_client::tl::types::Document) -> Option<
         })?;
     Some(RemoteMusicTrack {
         document_id: document.id,
+        access_hash: document.access_hash,
+        file_reference: document.file_reference.clone(),
         title: audio.title.clone().unwrap_or_default(),
         performer: audio.performer.clone().unwrap_or_default(),
         duration_secs: audio.duration.max(0),
         mime_type: document.mime_type.clone(),
         size: document.size,
     })
+}
+
+/// Builds the `InputDocument` needed by `account.saveMusic` and
+/// `users.getSavedMusicByID` from a loaded document.
+fn saved_music_input_document(
+    document: &grammers_client::tl::types::Document,
+) -> grammers_client::tl::enums::InputDocument {
+    use grammers_client::tl;
+
+    tl::enums::InputDocument::Document(tl::types::InputDocument {
+        id: document.id,
+        access_hash: document.access_hash,
+        file_reference: document.file_reference.clone(),
+    })
+}
+
+/// `true` when the server rejected a stale media reference and a refresh plus
+/// one retry is the correct reaction.
+fn is_file_reference_error(error: &MtError) -> bool {
+    matches!(
+        error,
+        MtError::Network(message)
+            if message.contains("FILE_REFERENCE_EXPIRED")
+                || message.contains("FILE_REFERENCE_INVALID")
+    )
 }
 
 /// Wraps a raw saved-music document in the media type `download_media` takes.
@@ -8762,6 +8977,41 @@ fn profile_photo_download(
         size: profile_thumb_bytes(thumb),
         dc_id: photo.dc_id,
     })
+}
+
+/// Raw `upload.getFile` request for one animated-avatar rendition. Telegram
+/// addresses video sizes like thumbnails, with the video size's `type` as
+/// `thumb_size`.
+fn profile_video_download(
+    photo: &grammers_client::tl::types::Photo,
+) -> Option<ProfilePhotoDownload> {
+    let size = pick_profile_video_size(photo)?;
+    Some(ProfilePhotoDownload {
+        id: photo.id,
+        access_hash: photo.access_hash,
+        file_reference: photo.file_reference.clone(),
+        thumb_size: size.r#type.clone(),
+        size: size.size.max(0) as usize,
+        dc_id: photo.dc_id,
+    })
+}
+
+/// Largest video rendition by pixel area. `video_sizes` also carries emoji and
+/// sticker markups; those are not downloadable videos and are skipped.
+fn pick_profile_video_size(
+    photo: &grammers_client::tl::types::Photo,
+) -> Option<&grammers_client::tl::types::VideoSize> {
+    use grammers_client::tl;
+
+    photo
+        .video_sizes
+        .as_ref()?
+        .iter()
+        .filter_map(|size| match size {
+            tl::enums::VideoSize::Size(size) => Some(size),
+            _ => None,
+        })
+        .max_by_key(|size| (size.w.max(0) as u64) * (size.h.max(0) as u64))
 }
 
 fn story_media(
@@ -13294,6 +13544,8 @@ mod tests {
         assert_eq!(
             Some(RemoteMusicTrack {
                 document_id: 77,
+                access_hash: 11,
+                file_reference: vec![1, 2],
                 title: "Night Drive".to_string(),
                 performer: "Ayu".to_string(),
                 duration_secs: 215,
@@ -13395,5 +13647,98 @@ mod tests {
         assert_eq!(3, page.count);
         assert!(page.tracks.is_empty());
         assert!(page.documents.is_empty());
+    }
+
+    #[test]
+    fn saved_music_input_document_keeps_id_hash_and_reference() {
+        use grammers_client::tl;
+
+        let document = tl::types::Document {
+            id: 101,
+            access_hash: 202,
+            file_reference: vec![9, 8, 7],
+            date: 0,
+            mime_type: "audio/mpeg".to_string(),
+            size: 1,
+            thumbs: None,
+            video_thumbs: None,
+            dc_id: 2,
+            attributes: Vec::new(),
+        };
+        let tl::enums::InputDocument::Document(input) = saved_music_input_document(&document)
+        else {
+            panic!("expected a concrete input document");
+        };
+        assert_eq!(101, input.id);
+        assert_eq!(202, input.access_hash);
+        assert_eq!(vec![9, 8, 7], input.file_reference);
+    }
+
+    #[test]
+    fn only_file_reference_errors_trigger_the_retry() {
+        assert!(is_file_reference_error(&MtError::Network(
+            "request error: rpc error 400: FILE_REFERENCE_EXPIRED".into()
+        )));
+        assert!(is_file_reference_error(&MtError::Network(
+            "request error: rpc error 400: FILE_REFERENCE_INVALID".into()
+        )));
+        assert!(!is_file_reference_error(&MtError::Network(
+            "request error: rpc error 400: DOCUMENT_INVALID".into()
+        )));
+        assert!(!is_file_reference_error(&MtError::Config(
+            "FILE_REFERENCE_EXPIRED".into()
+        )));
+    }
+
+    #[test]
+    fn saved_music_privacy_key_is_supported() {
+        use grammers_client::tl;
+
+        assert!(matches!(
+            privacy_key("saved_music").expect("saved music key maps"),
+            tl::enums::InputPrivacyKey::SavedMusic
+        ));
+        assert!(privacy_key("nonexistent").is_err());
+    }
+
+    #[test]
+    fn video_avatar_uses_the_largest_rendition() {
+        use grammers_client::tl;
+
+        let photo = tl::types::Photo {
+            has_stickers: false,
+            id: 7,
+            access_hash: 8,
+            file_reference: vec![1],
+            date: 0,
+            sizes: Vec::new(),
+            video_sizes: Some(vec![
+                tl::enums::VideoSize::Size(tl::types::VideoSize {
+                    r#type: "v".into(),
+                    w: 240,
+                    h: 240,
+                    size: 1_000,
+                    video_start_ts: None,
+                }),
+                tl::enums::VideoSize::Size(tl::types::VideoSize {
+                    r#type: "v".into(),
+                    w: 480,
+                    h: 480,
+                    size: 4_000,
+                    video_start_ts: None,
+                }),
+            ]),
+            dc_id: 4,
+        };
+        let download = profile_video_download(&photo).expect("video is downloadable");
+        assert_eq!(4_000, download.size as i32);
+        assert_eq!("v", download.thumb_size);
+        assert_eq!(4, download.dc_id);
+
+        let still = tl::types::Photo {
+            video_sizes: None,
+            ..photo
+        };
+        assert!(profile_video_download(&still).is_none());
     }
 }

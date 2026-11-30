@@ -957,6 +957,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_save_folder(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_save_music(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_saved_music(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_schedule_message(
@@ -1370,6 +1372,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_save_folder(`ptr`: Long,`id`: Long,`title`: RustBuffer.ByValue,`emoticon`: RustBuffer.ByValue,`includeIds`: RustBuffer.ByValue,`excludeIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_save_music(`ptr`: Long,`reference`: RustBuffer.ByValue,`unsave`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_saved_music(`ptr`: Long,`userId`: Long,`offset`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_schedule_message(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`sendAt`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -1997,7 +2001,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_save_folder() and 0xFFFF) != 35744) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_saved_music() and 0xFFFF) != 6935) {
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_save_music() and 0xFFFF) != 29716) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_saved_music() and 0xFFFF) != 28811) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_schedule_message() and 0xFFFF) != 4477) {
@@ -3326,8 +3333,15 @@ public interface AyuCoreInterface {
     fun `telegramSaveFolder`(`id`: kotlin.Long, `title`: kotlin.String, `emoticon`: kotlin.String?, `includeIds`: List<kotlin.Long>, `excludeIds`: List<kotlin.Long>): kotlin.Long
 
     /**
-     * Read-only saved music of a profile. `user_id = 0` asks about the
-     * signed-in account. Saving, removing and reordering are not exposed.
+     * Adds, removes or reorders a song on the signed-in account's profile
+     * (`account.saveMusic`). A stale file reference is refreshed inside Rust
+     * and retried once.
+     */
+    fun `telegramSaveMusic`(`reference`: FfiSavedMusicRef, `unsave`: kotlin.Boolean)
+
+    /**
+     * Read-only page of a profile's saved music. `user_id = 0` asks about the
+     * signed-in account. Mutations go through [`Self::telegram_save_music`].
      */
     fun `telegramSavedMusic`(`userId`: kotlin.Long, `offset`: kotlin.Int, `limit`: kotlin.Int): FfiSavedMusic
 
@@ -6032,8 +6046,28 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
 
     /**
-     * Read-only saved music of a profile. `user_id = 0` asks about the
-     * signed-in account. Saving, removing and reordering are not exposed.
+     * Adds, removes or reorders a song on the signed-in account's profile
+     * (`account.saveMusic`). A stale file reference is refreshed inside Rust
+     * and retried once.
+     */
+    @Throws(AyuException::class)override fun `telegramSaveMusic`(`reference`: FfiSavedMusicRef, `unsave`: kotlin.Boolean)
+        =
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_save_music(
+        it,
+
+        FfiConverterTypeFfiSavedMusicRef.lower(`reference`),
+        FfiConverterBoolean.lower(`unsave`),_status)
+}
+    }
+
+
+
+
+    /**
+     * Read-only page of a profile's saved music. `user_id = 0` asks about the
+     * signed-in account. Mutations go through [`Self::telegram_save_music`].
      */
     @Throws(AyuException::class)override fun `telegramSavedMusic`(`userId`: kotlin.Long, `offset`: kotlin.Int, `limit`: kotlin.Int): FfiSavedMusic {
             return FfiConverterTypeFfiSavedMusic.lift(
@@ -9130,6 +9164,16 @@ data class FfiMusicTrack (
     var `documentId`: kotlin.Long
     ,
     /**
+     * Needed to build the `InputDocument` for save/remove/reorder calls.
+     */
+    var `accessHash`: kotlin.Long
+    ,
+    /**
+     * Opaque media reference; refreshed by Rust when it expires.
+     */
+    var `fileReference`: kotlin.ByteArray
+    ,
+    /**
      * Empty when the uploader did not tag the file.
      */
     var `title`: kotlin.String
@@ -9164,6 +9208,8 @@ public object FfiConverterTypeFfiMusicTrack: FfiConverterRustBuffer<FfiMusicTrac
     override fun read(buf: ByteBuffer): FfiMusicTrack {
         return FfiMusicTrack(
             FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterByteArray.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterUInt.read(buf),
@@ -9174,6 +9220,8 @@ public object FfiConverterTypeFfiMusicTrack: FfiConverterRustBuffer<FfiMusicTrac
 
     override fun allocationSize(value: FfiMusicTrack) = (
             FfiConverterLong.allocationSize(value.`documentId`) +
+            FfiConverterLong.allocationSize(value.`accessHash`) +
+            FfiConverterByteArray.allocationSize(value.`fileReference`) +
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`performer`) +
             FfiConverterUInt.allocationSize(value.`durationSecs`) +
@@ -9183,6 +9231,8 @@ public object FfiConverterTypeFfiMusicTrack: FfiConverterRustBuffer<FfiMusicTrac
 
     override fun write(value: FfiMusicTrack, buf: ByteBuffer) {
             FfiConverterLong.write(value.`documentId`, buf)
+            FfiConverterLong.write(value.`accessHash`, buf)
+            FfiConverterByteArray.write(value.`fileReference`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`performer`, buf)
             FfiConverterUInt.write(value.`durationSecs`, buf)
@@ -9699,6 +9749,11 @@ data class FfiProfilePhoto (
      * Absolute path of the cached JPEG thumbnail.
      */
     var `path`: kotlin.String
+    ,
+    /**
+     * Absolute path of the animated avatar video, when Telegram exposes one.
+     */
+    var `videoPath`: kotlin.String?
 
 ){
 
@@ -9718,19 +9773,22 @@ public object FfiConverterTypeFfiProfilePhoto: FfiConverterRustBuffer<FfiProfile
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
     override fun allocationSize(value: FfiProfilePhoto) = (
             FfiConverterLong.allocationSize(value.`id`) +
             FfiConverterLong.allocationSize(value.`date`) +
-            FfiConverterString.allocationSize(value.`path`)
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterOptionalString.allocationSize(value.`videoPath`)
     )
 
     override fun write(value: FfiProfilePhoto, buf: ByteBuffer) {
             FfiConverterLong.write(value.`id`, buf)
             FfiConverterLong.write(value.`date`, buf)
             FfiConverterString.write(value.`path`, buf)
+            FfiConverterOptionalString.write(value.`videoPath`, buf)
     }
 }
 
@@ -9963,6 +10021,60 @@ public object FfiConverterTypeFfiSavedMusic: FfiConverterRustBuffer<FfiSavedMusi
     override fun write(value: FfiSavedMusic, buf: ByteBuffer) {
             FfiConverterUInt.write(value.`count`, buf)
             FfiConverterSequenceTypeFfiMusicTrack.write(value.`tracks`, buf)
+    }
+}
+
+
+
+/**
+ * Portable reference to one saved-music document.
+ *
+ * [after_id] is the document the entry should follow when reordering; `None`
+ * moves it to the top of the profile list. It is ignored when removing.
+ */
+data class FfiSavedMusicRef (
+    var `documentId`: kotlin.Long
+    ,
+    var `accessHash`: kotlin.Long
+    ,
+    var `fileReference`: kotlin.ByteArray
+    ,
+    var `afterId`: kotlin.Long?
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSavedMusicRef: FfiConverterRustBuffer<FfiSavedMusicRef> {
+    override fun read(buf: ByteBuffer): FfiSavedMusicRef {
+        return FfiSavedMusicRef(
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterOptionalLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiSavedMusicRef) = (
+            FfiConverterLong.allocationSize(value.`documentId`) +
+            FfiConverterLong.allocationSize(value.`accessHash`) +
+            FfiConverterByteArray.allocationSize(value.`fileReference`) +
+            FfiConverterOptionalLong.allocationSize(value.`afterId`)
+    )
+
+    override fun write(value: FfiSavedMusicRef, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`documentId`, buf)
+            FfiConverterLong.write(value.`accessHash`, buf)
+            FfiConverterByteArray.write(value.`fileReference`, buf)
+            FfiConverterOptionalLong.write(value.`afterId`, buf)
     }
 }
 

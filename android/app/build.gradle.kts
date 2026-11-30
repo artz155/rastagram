@@ -256,6 +256,9 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.coil.compose)
+    // System media session (notification, lockscreen, media buttons). The
+    // version follows the catalog entry shared with the recorder module.
+    implementation("androidx.media3:media3-session:${libs.versions.media3.get()}")
 
     val compose = platform(libs.androidx.compose.bom)
     implementation(compose)

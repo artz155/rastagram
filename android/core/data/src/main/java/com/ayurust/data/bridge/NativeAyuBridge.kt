@@ -1048,10 +1048,27 @@ class NativeAyuBridge private constructor(
                         durationSecs = track.durationSecs.toInt(),
                         mimeType = track.mimeType,
                         size = track.size,
+                        accessHash = track.accessHash,
+                        fileReference = track.fileReference,
                     )
                 },
             )
         }
+    }
+
+    override suspend fun telegramSaveMusic(
+        reference: com.ayurust.data.model.SavedMusicRef,
+        unsave: Boolean,
+    ) = call {
+        core.telegramSaveMusic(
+            uniffi.ayu_ffi.FfiSavedMusicRef(
+                documentId = reference.documentId,
+                accessHash = reference.accessHash,
+                fileReference = reference.fileReference,
+                afterId = reference.afterId,
+            ),
+            unsave,
+        )
     }
 
     override suspend fun telegramDownloadSavedMusic(documentId: Long, path: String): Long = call {
@@ -1215,6 +1232,7 @@ class NativeAyuBridge private constructor(
                 id = photo.id,
                 date = photo.date,
                 path = photo.path,
+                videoPath = photo.videoPath,
             )
         }
     }

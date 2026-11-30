@@ -118,6 +118,7 @@ class MusicPlayerController(context: Context) {
         stopTicker()
         runCatching { player?.release() }
         player = null
+        MusicPlaybackService.stop(appContext)
         scope.cancel()
         _state.value = MusicPlayerState()
     }
@@ -126,6 +127,9 @@ class MusicPlayerController(context: Context) {
         stopTicker()
         runCatching { player?.release() }
         player = null
+        // Playback is now visible to the system controls even before the file
+        // is prepared; the session adapter reads the same state flow.
+        MusicPlaybackService.start(appContext)
         _state.value = MusicPlayerState(
             track = track,
             queue = queue,
