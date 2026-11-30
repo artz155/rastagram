@@ -100,6 +100,11 @@ Last updated: 2026-11-30
   5000), mid-sync failures, resume, restart, duplicates, concurrent sync guards
   and a 1000-row instrumentation scroll to the oldest chat. A real 1000-dialog
   account/device run is still required.
+* 0.1.13 is the AyuGram visual-language pass (red top-bar accents, segmented
+  folder strip, seamless rows, red square FAB, decluttered composer, flat
+  drawer header, soft settings tiles). Rust 349 / JVM core 91 / app 322 /
+  670 chats, instrumentation **95/95**, lint 0, release smoke 802 ms. Published:
+  `https://github.com/artz155/rastagram/releases/tag/v0.1.13` (versionCode 14).
 * 0.1.12 adds installed-set tabs to the sticker panel; verification: Rust 349,
   JVM core 91 / app 322 / chats 670, instrumentation **95/95**, lint 0, release
   smoke 733 ms. Published:
