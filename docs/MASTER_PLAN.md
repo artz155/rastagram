@@ -9,7 +9,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | Stage | Status | Evidence / next action |
 |---|---|---|
 | A00 audit | DONE | This file + updated `FEATURE_MATRIX.md` |
-| P00 profiling | PARTIAL | `docs/PERFORMANCE_REPORT.md`: 2026-11-30 automated series cold p50 931 ms (range 898-1046), warm p50 146 ms, PSS 36.7 MB; emulator only, physical Redmi Note 13 Pro+ unavailable |
+| P00 profiling | PARTIAL | `docs/PERFORMANCE_REPORT.md`: 0.1.4 series cold p50 904 ms, warm p50 96 ms, PSS 38.3 MB; emulator only, physical Redmi Note 13 Pro+ unavailable |
 | SYNC-01 read sync | IMPLEMENTED | Rust read/channel/dialog updates + UniFFI callback + Kotlin SharedFlow; Rust callback unit test; dialog list refresh is still batch-level; no real two-client test account |
 | PERF-01 cache first | TESTED | `ChatOpenSequencer` + 4 JVM tests (slow/offline/rapid switch/cancel); ChatViewModel uses it; no on-device slow-network harness |
 | PERF-02 Compose | PARTIAL | existing startup/scroll work; new profile/music paths not profiled |
@@ -22,7 +22,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | UI-00 design system | PARTIAL | black/red theme, PixelIcon, floating bar; not all screens use it |
 | UI-01 home | PARTIAL | chat list implemented; visual parity pass pending |
 | PROFILE-01 profiles | PARTIAL | user/group/channel info, shared media; birthday/gifts/pinned stories missing |
-| PROFILE-02 avatar history | MISSING | `photos.getUserPhotos` not wired |
+| PROFILE-02 avatar history | PARTIAL | users-only `photos.getUserPhotos` gallery, paging + cache; channels/groups/video/removal missing |
 | MUSIC-01 Telegram music | PARTIAL | read-only `users.getSavedMusic` + playback landed; save/remove/reorder and privacy handling pending |
 | MUSIC-02 unified player | PARTIAL | local queue/MediaPlayer; MediaSession/service missing |
 | UI-02 conversations | PARTIAL | functional bubbles; empty-frame/receipt repaint issues remain |
@@ -45,8 +45,8 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | Multi-account | IMPLEMENTED | `app/account/*`, slot-isolated sessions/KV | account tests, security boundary tests | live switch on device |
 | Plugins | PARTIAL | `ayu_host.py`, `PluginRepository`, WASM runtime | Python settings/archive/lifecycle tests | non-send hooks, CPython isolation |
 | Media cache/downloads | PARTIAL | `AvatarStore`, `StickerThumbCache`, `DownloadRegistry`, `storage` quota | download list tests, harness | retry/cancel/file_reference refresh |
-| Music | PARTIAL | `app/music/*`, profile card | 7 JVM music tests | Telegram `saved_music`, MediaSession |
-| Profiles | PARTIAL | profile/info/shared media screens | UI tests | avatar history, gifts, birthday, pinned stories |
+| Music | PARTIAL | local player + read-only Telegram saved music | 7 JVM music tests, profile section test | save/remove/reorder, privacy, MediaSession |
+| Profiles | PARTIAL | profile/info/shared media + user avatar-history gallery | UI tests | group/channel history, gifts, birthday, pinned stories |
 | Calls | BLOCKED | pure call/group state machines only | 36 unit tests | signaling + WebRTC engine |
 | Design | PARTIAL | theme, icon set, floating navigation | design harness | full screen-by-screen parity |
 | Security | PARTIAL | PIN, sessions, plugin ZIP, intents | audit report + tests | PIN throttle, SAF streaming, late-response races |

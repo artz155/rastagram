@@ -3889,22 +3889,20 @@ impl AyuCore {
         let session = guard
             .as_mut()
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-        Ok(
-            session
-                .user_photos(
-                    user_id,
-                    offset,
-                    limit,
-                    std::path::Path::new(&destination_dir),
-                )?
-                .into_iter()
-                .map(|photo| FfiProfilePhoto {
-                    id: photo.id,
-                    date: photo.date,
-                    path: photo.path,
-                })
-                .collect(),
-        )
+        Ok(session
+            .user_photos(
+                user_id,
+                offset,
+                limit,
+                std::path::Path::new(&destination_dir),
+            )?
+            .into_iter()
+            .map(|photo| FfiProfilePhoto {
+                id: photo.id,
+                date: photo.date,
+                path: photo.path,
+            })
+            .collect())
     }
 
     /// Schedules a text message; the server delivers it at `send_at`.

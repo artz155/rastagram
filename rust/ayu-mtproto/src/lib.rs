@@ -4824,15 +4824,12 @@ impl TelegramSession {
         let input = self.input_user(user_id)?;
         let response = self
             .runtime
-            .block_on(
-                self.client
-                    .invoke(&tl::functions::photos::GetUserPhotos {
-                        user_id: input,
-                        offset: offset.min(i32::MAX as u32) as i32,
-                        max_id: 0,
-                        limit: limit.clamp(1, 100) as i32,
-                    }),
-            )
+            .block_on(self.client.invoke(&tl::functions::photos::GetUserPhotos {
+                user_id: input,
+                offset: offset.min(i32::MAX as u32) as i32,
+                max_id: 0,
+                limit: limit.clamp(1, 100) as i32,
+            }))
             .map_err(|error| MtError::Network(error.to_string()))?;
         let photos = profile_photos_from_page(response);
         std::fs::create_dir_all(destination_dir)
@@ -8660,12 +8657,8 @@ fn profile_photo_file_ready(path: &std::path::Path) -> bool {
 fn profile_thumb_area(size: &grammers_client::tl::enums::PhotoSize) -> u64 {
     use grammers_client::tl;
     match size {
-        tl::enums::PhotoSize::Size(size) => {
-            (size.w.max(0) as u64) * (size.h.max(0) as u64)
-        }
-        tl::enums::PhotoSize::Progressive(size) => {
-            (size.w.max(0) as u64) * (size.h.max(0) as u64)
-        }
+        tl::enums::PhotoSize::Size(size) => (size.w.max(0) as u64) * (size.h.max(0) as u64),
+        tl::enums::PhotoSize::Progressive(size) => (size.w.max(0) as u64) * (size.h.max(0) as u64),
         _ => 0,
     }
 }
@@ -8729,9 +8722,7 @@ struct ProfilePhotoDownload {
 }
 
 impl grammers_client::media::Downloadable for ProfilePhotoDownload {
-    fn to_raw_input_location(
-        &self,
-    ) -> Option<grammers_client::tl::enums::InputFileLocation> {
+    fn to_raw_input_location(&self) -> Option<grammers_client::tl::enums::InputFileLocation> {
         use grammers_client::tl;
         Some(
             tl::types::InputPhotoFileLocation {

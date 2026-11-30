@@ -478,12 +478,16 @@ class ChatViewModel(
             pruneStickerRecents()
         }
         viewModelScope.launch {
-            // The server list is refreshed lazily when the panel opens, but the
+            // The server list is refreshed lazily when the manager opens, but the
             // last known stickers paint immediately and keep the panel useful
             // while offline.
             val cached = StickerListCache.decode(repository.setting(StickerListCache.KEY))
             if (cached.isNotEmpty()) {
                 _state.update { it.copy(stickers = cached) }
+            }
+            val cachedSets = StickerSetsCache.decode(repository.setting(StickerSetsCache.KEY))
+            if (cachedSets.isNotEmpty()) {
+                _state.update { it.copy(stickerSets = it.stickerSets.copy(sets = cachedSets)) }
             }
         }
         viewModelScope.launch {
@@ -2405,6 +2409,7 @@ class ChatViewModel(
         stickerSetsJob = viewModelScope.launch {
             try {
                 val sets = telegram.stickerSets().getOrThrow()
+                runCatching { repository.saveSetting(StickerSetsCache.KEY, StickerSetsCache.encode(sets)) }
                 _state.update { current ->
                     current.copy(
                         stickerSets = current.stickerSets.copy(

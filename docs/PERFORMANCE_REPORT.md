@@ -77,15 +77,16 @@ Debug-цифры включают harness/Compose-инструментацию �
 
 ## 2026-11-30 recheck
 
-- Release + v19 cache, after installing over the previous build: five valid COLD
-  starts (923/1176 single runs before the script fix) — automated series
-  1046, 915, 898, 931, 1012 ms, median 931 ms.
-- Warm starts: 238, 104, 82, 152, 146 ms, median 146 ms.
-- PSS 36,658 kB; RSS 133,772 kB.
+- Release 0.1.4 (event callback + cache-first + profile galleries), five valid
+  COLD starts: 929, 901, 904, 912, 889 ms, median 904 ms.
+- Warm starts: 94, 96, 134, 74, 104 ms, median 96 ms.
+- PSS 38,292 kB; RSS 131,048 kB.
 - Idle 30 s: 0 alarms, 0 wake-lock lines, 0 running job lines for the package.
 - The jank section is invalid on the login screen (0 frames recorded); run it on
   a seeded chat harness instead. `measure-performance.ps1` now force-stops the
-  package and rejects a non-COLD launch state instead of reporting 0 ms.
+  package and rejects a non-COLD launch state instead of reporting 0 ms; grant
+  POST_NOTIFICATIONS once before a release-install series or the permission
+  dialog becomes the launched activity.
 - No new physical-device evidence. The next meaningful P00 result requires the
   owner's Redmi Note 13 Pro+ and a seeded account.
 
