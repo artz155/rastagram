@@ -81,3 +81,10 @@ documentation, style-only or single-file Kotlin edits.
 an incremental target directory and the measured Rust builds are smaller than
 APK builds; adding sccache is only justified after several parallel worktrees
 compile the same crates. Re-evaluate then.
+## Parallel workflow (2026-11-30)
+
+Two independent DeepSeek workers ran in separate Git worktrees
+(`agent/avatar-history` and `agent/music-profile`, max three sessions).
+Each owned a disjoint feature slice; the orchestrator cherry-picked the commits
+and resolved the shared bridge/model conflicts locally. No push was performed.
+The emulator was kept single-instance; APK builds were not run in the workers.

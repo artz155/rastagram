@@ -10,7 +10,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 |---|---|---|
 | A00 audit | DONE | This file + updated `FEATURE_MATRIX.md` |
 | P00 profiling | PARTIAL | `docs/PERFORMANCE_REPORT.md`: 0.1.4 series cold p50 904 ms, warm p50 96 ms, PSS 38.3 MB; emulator only, physical Redmi Note 13 Pro+ unavailable |
-| SYNC-01 read sync | IMPLEMENTED | Rust read/channel/dialog updates + UniFFI callback + Kotlin SharedFlow; Rust callback unit test; dialog list refresh is still batch-level; no real two-client test account |
+| SYNC-01 read sync | IMPLEMENTED | Rust read/channel/dialog updates + UniFFI read/message callbacks; Kotlin SharedFlow and targeted dialog-row refresh; Rust callback test; no real two-client account |
 | PERF-01 cache first | TESTED | `ChatOpenSequencer` + 4 JVM tests (slow/offline/rapid switch/cancel); ChatViewModel uses it; no on-device slow-network harness |
 | PERF-02 Compose | PARTIAL | existing startup/scroll work; new profile/music paths not profiled |
 | PERF-03 Rust/SQLite/FFI | PARTIAL | v19 indexes, prepared statements, keyset paging; 100k-message bench missing |
