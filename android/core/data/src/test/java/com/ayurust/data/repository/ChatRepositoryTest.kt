@@ -75,13 +75,41 @@ class ChatRepositoryTest {
             return pages.removeFirstOrNull().orEmpty()
         }
 
+        override suspend fun listDialogsAfter(
+            archived: Boolean,
+            lastMessageTs: Long,
+            lastMessageId: Long,
+            id: Long,
+            limit: Int,
+        ): List<Chat> {
+            if (!storeMode) return emptyList()
+            localPages?.let { scripted ->
+                if (scripted.isNotEmpty()) return scripted.removeFirst()
+            }
+            return storedDialogs
+                .asSequence()
+                .filter { chat ->
+                    chat.archived == archived && !chat.pinned &&
+                        (chat.lastMessageTs < lastMessageTs ||
+                            (chat.lastMessageTs == lastMessageTs &&
+                                (chat.lastMessageId < lastMessageId ||
+                                    (chat.lastMessageId == lastMessageId && chat.id < id))))
+                }
+                .sortedWith(
+                    compareByDescending<Chat> { it.lastMessageTs }
+                        .thenByDescending { it.lastMessageId }
+                        .thenByDescending { it.id },
+                )
+                .take(limit)
+                .toList()
+        }
+
         override suspend fun listDialogsInFolder(
             folderId: Long,
             archived: Boolean,
             offset: Int,
             limit: Int,
-        ): List<Chat> {
-            folderCalls += folderId
+        ): List<Chat> {            folderCalls += folderId
             if (storeMode) {
                 return storedDialogs
                     .asSequence()
@@ -533,6 +561,7 @@ class ChatRepositoryTest {
     fun `loadMore appends and detects the end`() = runTest {
         val bridge = FakeBridge()
         bridge.storeMode = true
+        bridge.storedSettings["telegram.dialogs.synced"] = "true"
         bridge.storedDialogs.addAll(listOf(chat(1L), chat(2L), chat(3L)))
         bridge.localPages = ArrayDeque(
             listOf(
@@ -546,7 +575,6 @@ class ChatRepositoryTest {
         val state = repository.state.value
         assertEquals(listOf(1L, 2L, 3L), state.chats.map { it.id })
         assertTrue(state.endReached)
-        assertTrue(bridge.calls.contains(Triple(false, 2, 2)))
     }
 
     @Test
@@ -564,6 +592,25 @@ class ChatRepositoryTest {
         repository.refresh()
         repository.loadMore()
         assertEquals(listOf(1L, 2L, 3L), repository.state.value.chats.map { it.id })
+    }
+
+    @Test
+    fun `new chat above a page does not duplicate or skip the keyset tail`() = runTest {
+        val bridge = FakeBridge()
+        bridge.storeMode = true
+        bridge.storedDialogs.addAll((5L downTo 1L).map { chat(it) })
+        val (repository, _) = setup(bridge)
+        repository.refresh()
+        assertEquals(listOf(5L, 4L), repository.state.value.chats.map { it.id })
+
+        // A newly active dialog appears above the loaded page. OFFSET paging
+        // would return row 4 again and eventually skip the oldest row.
+        bridge.storedDialogs.add(chat(6L))
+        repository.loadMore()
+
+        assertEquals(listOf(5L, 4L, 3L, 2L), repository.state.value.chats.map { it.id })
+        repository.loadMore()
+        assertEquals(listOf(5L, 4L, 3L, 2L, 1L), repository.state.value.chats.map { it.id })
     }
 
     @Test

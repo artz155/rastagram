@@ -73,6 +73,8 @@ class ChatRepository(
         scope ?: CoroutineScope(SupervisorJob() + dispatcher)
     private var offset = 0
     private var loadedArchived = false
+    /** Last non-pinned row in the loaded window, used by keyset `loadMore`. */
+    private var dialogCursor: Chat? = null
     /** Last local (SQLite) page came back short; server sync may still add rows. */
     private var localEndReached = false
     private var syncCompleted = false
@@ -117,6 +119,7 @@ class ChatRepository(
             val drafts = draftsFor(bridge, page)
             offset = page.size
             loadedArchived = archived
+            dialogCursor = page.lastOrNull { chat -> !chat.pinned }
             localEndReached = page.size < pageSize
             _state.update {
                 it.copy(
@@ -285,10 +288,31 @@ class ChatRepository(
         if (loadedArchived != current.archived) return@withLock
         _state.update { it.copy(loadingMore = true) }
         try {
-            val page = withContext(dispatcher) {
-                bridge.listDialogs(current.archived, offset, pageSize)
+            val cursor = dialogCursor
+            val page = if (cursor != null) {
+                val keyset = withContext(dispatcher) {
+                    bridge.listDialogsAfter(
+                        archived = current.archived,
+                        lastMessageTs = cursor.lastMessageTs,
+                        lastMessageId = cursor.lastMessageId,
+                        id = cursor.id,
+                        limit = pageSize,
+                    )
+                }
+                // Fakes and older bridges do not implement the keyset method;
+                // fall back once to the legacy OFFSET path.
+                keyset.ifEmpty {
+                    withContext(dispatcher) {
+                        bridge.listDialogs(current.archived, offset, pageSize)
+                    }
+                }
+            } else {
+                withContext(dispatcher) {
+                    bridge.listDialogs(current.archived, offset, pageSize)
+                }
             }
             offset += page.size
+            page.lastOrNull { chat -> !chat.pinned }?.let { dialogCursor = it }
             val drafts = draftsFor(bridge, page)
             val shortPage = page.size < pageSize
             localEndReached = shortPage
@@ -376,6 +400,7 @@ class ChatRepository(
             if (_state.value.archived == archived) return@withLock false
             offset = 0
             loadedArchived = archived
+            dialogCursor = null
             _state.update {
                 it.copy(
                     archived = archived,
@@ -566,6 +591,7 @@ class ChatRepository(
         val tail = _state.value.chats.filter { it.id !in freshIds }
         val merged = if (tail.isEmpty()) rows else rows + tail
         offset = merged.size
+        dialogCursor = merged.lastOrNull { chat -> !chat.pinned }
         loadedArchived = archived
         // One extra query distinguishes "the local cache has exactly `target`
         // rows" from "there are more rows below"; only the latter can keep the

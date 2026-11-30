@@ -1790,6 +1790,29 @@ impl AyuCore {
             .collect())
     }
 
+    /// Keyset page of non-pinned dialogs below the supplied stable position.
+    pub fn list_dialogs_after(
+        &self,
+        archived: bool,
+        last_message_ts: i64,
+        last_message_id: i64,
+        id: i64,
+        limit: u32,
+    ) -> AyuResult<Vec<FfiChat>> {
+        let state = self.lock();
+        let cursor = ayu_storage::store::DialogCursor {
+            last_message_ts,
+            last_message_id,
+            id,
+        };
+        Ok(state
+            .store
+            .list_dialogs_after(archived, cursor, limit)?
+            .into_iter()
+            .map(FfiChat::from)
+            .collect())
+    }
+
     /// Local dialog search over the whole SQLite cache, not just the loaded
     /// chat-list page. Used by the chat list while the server sync is running.
     pub fn search_dialogs(

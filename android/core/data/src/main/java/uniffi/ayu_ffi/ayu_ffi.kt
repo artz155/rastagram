@@ -737,6 +737,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs_after(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs_in_folder(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_load_messages(
@@ -1163,6 +1165,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_lifecycle_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_list_dialogs(`ptr`: Long,`archived`: Byte,`offset`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_list_dialogs_after(`ptr`: Long,`archived`: Byte,`lastMessageTs`: Long,`lastMessageId`: Long,`id`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_list_dialogs_in_folder(`ptr`: Long,`folderId`: Long,`archived`: Byte,`offset`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -1693,6 +1697,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs() and 0xFFFF) != 60866) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs_after() and 0xFFFF) != 835) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_list_dialogs_in_folder() and 0xFFFF) != 46301) {
@@ -2834,6 +2841,11 @@ public interface AyuCoreInterface {
     fun `lifecycleState`(): FfiLifecycleState
 
     fun `listDialogs`(`archived`: kotlin.Boolean, `offset`: kotlin.UInt, `limit`: kotlin.UInt): List<FfiChat>
+
+    /**
+     * Keyset page of non-pinned dialogs below the supplied stable position.
+     */
+    fun `listDialogsAfter`(`archived`: kotlin.Boolean, `lastMessageTs`: kotlin.Long, `lastMessageId`: kotlin.Long, `id`: kotlin.Long, `limit`: kotlin.UInt): List<FfiChat>
 
     /**
      * Same paging as [`AyuCore::list_dialogs`], restricted to one folder.
@@ -4101,6 +4113,28 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
         FfiConverterBoolean.lower(`archived`),
         FfiConverterUInt.lower(`offset`),
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Keyset page of non-pinned dialogs below the supplied stable position.
+     */
+    @Throws(AyuException::class)override fun `listDialogsAfter`(`archived`: kotlin.Boolean, `lastMessageTs`: kotlin.Long, `lastMessageId`: kotlin.Long, `id`: kotlin.Long, `limit`: kotlin.UInt): List<FfiChat> {
+            return FfiConverterSequenceTypeFfiChat.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_list_dialogs_after(
+        it,
+
+        FfiConverterBoolean.lower(`archived`),
+        FfiConverterLong.lower(`lastMessageTs`),
+        FfiConverterLong.lower(`lastMessageId`),
+        FfiConverterLong.lower(`id`),
         FfiConverterUInt.lower(`limit`),_status)
 }
     }

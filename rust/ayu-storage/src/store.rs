@@ -59,6 +59,28 @@ pub struct DialogSyncRow {
     pub message: Option<Message>,
 }
 
+/// Stable position in the chat list for keyset paging.
+///
+/// Pinned chats are always the first few rows and are loaded by offset; this
+/// cursor only describes the non-pinned tail, where new chats can be inserted
+/// above a page while the user is scrolling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DialogCursor {
+    pub last_message_ts: i64,
+    pub last_message_id: i64,
+    pub id: i64,
+}
+
+impl From<&ChatSummary> for DialogCursor {
+    fn from(chat: &ChatSummary) -> Self {
+        Self {
+            last_message_ts: chat.last_message_ts,
+            last_message_id: chat.last_message_id,
+            id: chat.id,
+        }
+    }
+}
+
 impl Store {
     pub fn open(path: &Path) -> StorageResult<Self> {
         if let Some(parent) = path.parent() {
@@ -195,8 +217,48 @@ impl Store {
         Ok(result)
     }
 
-    pub fn count_dialogs(&self) -> StorageResult<i64> {
-        Ok(self
+    /// Keyset page of non-pinned dialogs after [cursor].
+    ///
+    /// Pinned dialogs are always ahead of this cursor. A new chat inserted at
+    /// the top of the list while the user scrolls therefore cannot shift the
+    /// page or produce a duplicate, unlike `LIMIT/OFFSET`.
+    pub fn list_dialogs_after(
+        &self,
+        archived: bool,
+        cursor: DialogCursor,
+        limit: u32,
+    ) -> StorageResult<Vec<ChatSummary>> {
+        let limit = limit.clamp(1, 200) as i64;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids
+             FROM chats
+             WHERE archived = ?1 AND pinned = 0 AND (
+                   last_message_ts < ?2
+                   OR (last_message_ts = ?2 AND last_message_id < ?3)
+                   OR (last_message_ts = ?2 AND last_message_id = ?3 AND id < ?4)
+             )
+             ORDER BY last_message_ts DESC, last_message_id DESC, id DESC
+             LIMIT ?5",
+        )?;
+        let rows = stmt.query_map(
+            params![
+                archived as i64,
+                cursor.last_message_ts,
+                cursor.last_message_id,
+                cursor.id,
+                limit
+            ],
+            map_chat,
+        )?;
+        let mut result = Vec::with_capacity(limit as usize);
+        for row in rows {
+            result.push(row??);
+        }
+        Ok(result)
+    }
+
+    pub fn count_dialogs(&self) -> StorageResult<i64> {        Ok(self
             .conn
             .query_row("SELECT COUNT(*) FROM chats", [], |row| row.get(0))?)
     }
@@ -1715,6 +1777,23 @@ mod tests {
         assert_eq!(page.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2, 3]);
         let next = store.list_dialogs(false, 2, 2).unwrap();
         assert_eq!(next.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn keyset_dialog_paging_ignores_a_new_chat_inserted_at_the_top() {
+        let mut store = Store::open_in_memory().unwrap();
+        for id in 1..=5 {
+            store.upsert_chat(&chat(id, "chat"), 100).unwrap();
+        }
+        let first = store.list_dialogs(false, 0, 2).unwrap();
+        assert_eq!(first.iter().map(|chat| chat.id).collect::<Vec<_>>(), vec![5, 4]);
+        let cursor = DialogCursor::from(first.last().unwrap());
+
+        // A newly active dialog appears above the page. OFFSET paging would
+        // repeat 4 here; keyset paging continues strictly below it.
+        store.upsert_chat(&chat(6, "new"), 200).unwrap();
+        let next = store.list_dialogs_after(false, cursor, 10).unwrap();
+        assert_eq!(next.iter().map(|chat| chat.id).collect::<Vec<_>>(), vec![3, 2, 1]);
     }
 
     #[test]

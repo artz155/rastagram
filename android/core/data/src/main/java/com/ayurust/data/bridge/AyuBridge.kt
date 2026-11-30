@@ -41,6 +41,18 @@ interface AyuBridge {
     val messageUpdates: Flow<Long> get() = emptyFlow()
 
     suspend fun listDialogs(archived: Boolean = false, offset: Int = 0, limit: Int = 50): List<Chat>
+    /**
+     * Keyset page below the stable (lastMessageTs, lastMessageId, id) position.
+     * Bridges that only implement OFFSET paging return an empty list; the
+     * repository falls back to its legacy offset path for those fakes.
+     */
+    suspend fun listDialogsAfter(
+        archived: Boolean,
+        lastMessageTs: Long,
+        lastMessageId: Long,
+        id: Long,
+        limit: Int = 50,
+    ): List<Chat> = emptyList()
     suspend fun listDialogsInFolder(
         folderId: Long,
         archived: Boolean = false,

@@ -133,6 +133,17 @@ class NativeAyuBridge private constructor(
         core.listDialogs(archived, offset.toUInt(), limit.toUInt()).map(FfiChat::toDomain)
     }
 
+    override suspend fun listDialogsAfter(
+        archived: Boolean,
+        lastMessageTs: Long,
+        lastMessageId: Long,
+        id: Long,
+        limit: Int,
+    ): List<Chat> = call {
+        core.listDialogsAfter(archived, lastMessageTs, lastMessageId, id, limit.toUInt())
+            .map(FfiChat::toDomain)
+    }
+
     override suspend fun listDialogsInFolder(
         folderId: Long,
         archived: Boolean,
