@@ -1,5 +1,6 @@
 package com.ayurust.app.music
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import androidx.media3.session.MediaSession
@@ -15,6 +16,7 @@ import com.ayurust.app.AyuApplication
  * [MusicSessionPlayer], so local files and profile music never spawn a second
  * player.
  */
+@SuppressLint("UnsafeOptInUsageError")
 class MusicPlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null

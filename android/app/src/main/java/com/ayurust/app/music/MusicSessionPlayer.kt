@@ -1,5 +1,6 @@
 package com.ayurust.app.music
 
+import android.annotation.SuppressLint
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
  * That keeps the lockscreen, notification and profile music rows in sync
  * without a second queue.
  */
+@SuppressLint("UnsafeOptInUsageError")
 class MusicSessionPlayer(
     private val controller: MusicPlayerController,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {

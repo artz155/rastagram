@@ -48,6 +48,14 @@ class ChatListAppearanceHarnessTest {
     val compose = createAndroidComposeRule<ChatListAppearanceHarnessActivity>()
 
     @Test
+    fun reopeningTheChatListKeepsItInteractive() {
+        repeat(10) {
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("News").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun hidingStoriesAndCountersRemovesOnlyThoseVisuals() {
         compose.onNodeWithContentDescription("Add story", useUnmergedTree = true)
             .assertIsDisplayed()

@@ -10,21 +10,21 @@ Only evidence in the repository or measurements on the emulator is accepted.
 |---|---|---|
 | A00 audit | DONE | This file + updated `FEATURE_MATRIX.md` |
 | P00 profiling | PARTIAL | `docs/PERFORMANCE_REPORT.md`: 0.1.4 series cold p50 904 ms, warm p50 96 ms, PSS 38.3 MB; emulator only, physical Redmi Note 13 Pro+ unavailable |
-| SYNC-01 read sync | IMPLEMENTED | Rust read/channel/dialog updates + UniFFI read/message callbacks; Kotlin SharedFlow and targeted dialog-row refresh; Rust callback test; no real two-client account |
+| SYNC-01 read sync | IMPLEMENTED | Rust read/channel/dialog updates + UniFFI read/message callbacks; Kotlin bounded `UpdateSignals` (256, DROP_OLDEST) + 3 burst/stream tests; adaptive reconcile (`SyncReconcilePolicy`) + 6 tests; no real two-client account |
 | PERF-01 cache first | TESTED | `ChatOpenSequencer` + 4 JVM tests (slow/offline/rapid switch/cancel); ChatViewModel uses it; no on-device slow-network harness |
-| PERF-02 Compose | PARTIAL | existing startup/scroll work; new profile/music paths not profiled |
+| PERF-02 Compose | PARTIAL | `RefreshCoalescer` (1 running + 1 trailing page read), chat fallback 2 s → 15 s, avatar `stat` cache, reply-preview map; profiler/Compose metrics still pending |
 | PERF-03 Rust/SQLite/FFI | PARTIAL | v19 indexes, prepared statements, keyset paging; 100k-message bench missing |
-| PERF-04 background | PARTIAL | foreground poll + update service; Doze/battery device run missing |
+| PERF-04 background | PARTIAL | foreground poll + update service; reconcile 60 s quiet / max 180 s under events; Doze/battery device run missing |
 | MEDIA-01 cache/downloads | PARTIAL | quota + registry; retry/cancel/file_reference coverage incomplete |
-| ANIM-01 animated engine | MISSING | static stickers/custom emoji only |
-| EMOJI-01 custom emoji | PARTIAL | static inline thumbs; TGS/WebM and picker missing |
-| STICKER-01 sticker speed | PARTIAL | lazy panel/cache/preview; recent metadata persisted; animated formats use fallback |
+| ANIM-01 animated engine | PARTIAL | shared format/scheduler/engine for TGS (Lottie) and opaque WebM (ExoPlayer pool 3), RAM 24 MB, visible-only decoding; full animated file download in progress; WebM alpha unsupported |
+| EMOJI-01 custom emoji | PARTIAL | static inline thumbs + animated engine + emoji picker component; full TGS download and custom-entity draft insertion pending |
+| STICKER-01 sticker speed | PARTIAL | lazy panel/cache/preview; animated engine with pooled decoders; full sticker download in progress |
 | UI-00 design system | PARTIAL | black/red theme, PixelIcon, floating bar; not all screens use it |
 | UI-01 home | PARTIAL | chat list implemented; visual parity pass pending |
 | PROFILE-01 profiles | PARTIAL | user/group/channel info, shared media; birthday/gifts/pinned stories missing |
-| PROFILE-02 avatar history | PARTIAL | users-only `photos.getUserPhotos` gallery, paging + cache; channels/groups/video/removal missing |
-| MUSIC-01 Telegram music | PARTIAL | read-only `users.getSavedMusic` + playback landed; save/remove/reorder and privacy handling pending |
-| MUSIC-02 unified player | PARTIAL | local queue/MediaPlayer; MediaSession/service missing |
+| PROFILE-02 avatar history | PARTIAL | users-only `photos.getUserPhotos` gallery, paging + cache; video avatars implemented; channels/groups history unsupported by layer 233 API |
+| MUSIC-01 Telegram music | IMPLEMENTED | read-only list + save/remove/reorder (`account.saveMusic`), privacy key, file_reference refresh; JVM/Rust tests; device pass pending |
+| MUSIC-02 unified player | IMPLEMENTED | MediaSessionService + `SimpleBasePlayer` over the existing controller, notification/lockscreen/seek; compile+logic only, device pass pending |
 | UI-02 conversations | PARTIAL | functional bubbles; empty-frame/receipt repaint issues remain |
 | UI-03 animations/120 Hz | PARTIAL | refresh mode + AyuMotion; real 120 FPS not proven |
 | MEDIA-02 media/stories | PARTIAL | photo/video/stories done; cancellation/recovery gaps |
@@ -32,7 +32,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | PLUGIN-01 plugins | PARTIAL | Python/WASM, editable settings, hooks; remaining API isolated |
 | SECURITY-01 | PARTIAL | 28.11 audit fixes landed; PIN throttle and SAF limits remain |
 | BUILD-01 versioning | DONE | `android/version.properties`, `scripts/build-release.ps1` |
-| BUILD-02 APK | PARTIAL | arm64 split, R8, baseline profile; physical update test pending |
+| BUILD-02 APK | PARTIAL | universal/arm64/x86 triple built and named `<version> uni|arm|x86.apk`; `organize-releases.ps1` keeps one per version/ABI; R8, baseline profile; physical update test pending |
 | QA-01 regressions | PARTIAL | Rust/JVM/instrumentation/lint green; physical install/update matrix pending |
 | QA-02 AyuGram comparison | BLOCKED | physical device and owner's build required |
 
