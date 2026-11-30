@@ -178,7 +178,7 @@ same package instead of asking the user to log in again:
 
 ```powershell
 .\scripts\build-release.ps1 -Bump none -Force -ApplicationId com.ayurust.app.debug `
-  -OutputDir "$env:USERPROFILE\Desktop\релизы приложух\debug-updates"
+  -OutputDir "$env:USERPROFILE\Desktop\AyuRust-debug-update"
 ```
 
 It is signed with the same local key, keeps the debug package's data directory
