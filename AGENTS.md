@@ -41,4 +41,4 @@ local diagnostics and must not be used for a release the owner is meant to test.
 
 ### Current release
 
-`v0.1.13` - `https://github.com/artz155/rastagram/releases/tag/v0.1.13`
+`v0.1.14` - `https://github.com/artz155/rastagram/releases/tag/v0.1.14`
