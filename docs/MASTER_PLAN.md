@@ -23,7 +23,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | UI-01 home | PARTIAL | chat list implemented; visual parity pass pending |
 | PROFILE-01 profiles | PARTIAL | user/group/channel info, shared media; birthday/gifts/pinned stories missing |
 | PROFILE-02 avatar history | MISSING | `photos.getUserPhotos` not wired |
-| MUSIC-01 Telegram music | MISSING | layer 233 exposes `users.getSavedMusic`/`account.saveMusic`; no Rust/FFI/UI yet; local player is not a substitute |
+| MUSIC-01 Telegram music | PARTIAL | read-only `users.getSavedMusic` + playback landed; save/remove/reorder and privacy handling pending |
 | MUSIC-02 unified player | PARTIAL | local queue/MediaPlayer; MediaSession/service missing |
 | UI-02 conversations | PARTIAL | functional bubbles; empty-frame/receipt repaint issues remain |
 | UI-03 animations/120 Hz | PARTIAL | refresh mode + AyuMotion; real 120 FPS not proven |

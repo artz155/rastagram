@@ -702,6 +702,32 @@ struct StickerEntry {
     thumbs: Vec<grammers_client::media::PhotoSize>,
 }
 
+/// A document returned by `users.getSavedMusic`, kept so the profile can
+/// download it later without a second listing.
+type SavedMusicDocument = grammers_client::tl::types::Document;
+
+/// One track from a Telegram profile's saved-music list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteMusicTrack {
+    pub document_id: i64,
+    /// Empty when the uploader did not tag the file.
+    pub title: String,
+    /// Empty when the uploader did not tag the file.
+    pub performer: String,
+    pub duration_secs: i32,
+    pub mime_type: String,
+    /// Size in bytes reported by Telegram.
+    pub size: i64,
+}
+
+/// One page of a profile's saved music.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteSavedMusic {
+    /// Total number of tracks on the profile, not just this page.
+    pub count: i32,
+    pub tracks: Vec<RemoteMusicTrack>,
+}
+
 /// One saved contact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteContact {
@@ -997,6 +1023,9 @@ pub struct TelegramSession {
     contact_inputs: BTreeMap<i64, grammers_client::tl::enums::InputUser>,
     /// Recent stickers with everything needed to send and preview them.
     stickers: BTreeMap<i64, StickerEntry>,
+    /// Documents returned by `users.getSavedMusic`, keyed by document id, so
+    /// the profile's play button can download without re-listing.
+    saved_music_documents: BTreeMap<i64, SavedMusicDocument>,
     me: Option<String>,
     updates: Arc<Mutex<VecDeque<RemoteUpdate>>>,
     updates_start: Arc<Notify>,
@@ -1104,6 +1133,7 @@ impl TelegramSession {
             peer_names,
             contact_inputs: BTreeMap::new(),
             stickers: BTreeMap::new(),
+            saved_music_documents: BTreeMap::new(),
             me: None,
             updates,
             updates_start: start,
@@ -6052,6 +6082,79 @@ impl TelegramSession {
         file_size(destination)
     }
 
+    /// `users.getSavedMusic` for a profile's music playlist.
+    ///
+    /// `user_id == 0` asks about the signed-in account (`InputUser::UserSelf`);
+    /// any other id must already be a cached user peer. The list is read-only:
+    /// saving, removing or reordering tracks is not implemented.
+    ///
+    /// Privacy is the server's call: a profile that hides its music or never
+    /// saved any answers with an empty list, which is returned as-is. A
+    /// `savedMusicNotModified` answer (which `hash = 0` should never produce)
+    /// is treated as an empty page rather than an error.
+    pub fn saved_music(
+        &mut self,
+        user_id: i64,
+        offset: i32,
+        limit: i32,
+    ) -> Result<RemoteSavedMusic, MtError> {
+        use grammers_client::tl;
+
+        if offset < 0 {
+            return Err(MtError::InvalidArgument(
+                "saved music offset must not be negative".into(),
+            ));
+        }
+        let id = if user_id == 0 {
+            tl::enums::InputUser::UserSelf
+        } else {
+            self.input_user(user_id)?
+        };
+        let response = self
+            .runtime
+            .block_on(self.client.invoke(&tl::functions::users::GetSavedMusic {
+                id,
+                offset,
+                limit: limit.clamp(1, 100),
+                hash: 0,
+            }))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        let page = saved_music_page(response);
+        for document in page.documents {
+            self.saved_music_documents.insert(document.id, document);
+        }
+        Ok(RemoteSavedMusic {
+            count: page.count,
+            tracks: page.tracks,
+        })
+    }
+
+    /// Downloads one document from a page previously returned by
+    /// [`Self::saved_music`] into `destination`.
+    pub fn download_saved_music(
+        &mut self,
+        document_id: i64,
+        destination: &std::path::Path,
+    ) -> Result<u64, MtError> {
+        let document = self
+            .saved_music_documents
+            .get(&document_id)
+            .cloned()
+            .ok_or_else(|| MtError::Config("saved music track is not loaded".into()))?;
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        if destination.exists() {
+            std::fs::remove_file(destination)
+                .map_err(|error| MtError::Session(error.to_string()))?;
+        }
+        let media = saved_music_media(document);
+        self.runtime
+            .block_on(self.client.download_media(&media, destination))
+            .map_err(|error| MtError::Network(error.to_string()))?;
+        file_size(destination)
+    }
+
     /// Downloads the chat's profile photo (the big variant) to `destination`.
     /// Returns `false` when the peer has no photo, so the UI keeps its initials
     /// avatar instead of creating an empty file.
@@ -8450,6 +8553,94 @@ fn cached_custom_emoji(document_id: i64, directory: &std::path::Path) -> Option<
                 mime_type: custom_emoji_mime_type(extension).to_string(),
             })
     })
+}
+
+/// One page of `users.getSavedMusic` after mapping, with the raw documents
+/// kept so they can be downloaded later.
+struct SavedMusicPage {
+    count: i32,
+    tracks: Vec<RemoteMusicTrack>,
+    documents: Vec<grammers_client::tl::types::Document>,
+}
+
+/// Splits a `users.SavedMusic` answer into the display list and the raw
+/// documents. `savedMusicNotModified` carries only a count, so it yields an
+/// empty page: with `hash = 0` the caller never has a previous page to reuse.
+fn saved_music_page(response: grammers_client::tl::enums::users::SavedMusic) -> SavedMusicPage {
+    use grammers_client::tl;
+
+    match response {
+        tl::enums::users::SavedMusic::Music(music) => {
+            let mut tracks = Vec::with_capacity(music.documents.len());
+            let mut documents = Vec::with_capacity(music.documents.len());
+            for document in music.documents {
+                let tl::enums::Document::Document(document) = document else {
+                    continue;
+                };
+                // Documents without an audio attribute are not playable music
+                // (covers, PDFs); dropping them keeps the UI honest.
+                let Some(track) = saved_music_track(&document) else {
+                    continue;
+                };
+                tracks.push(track);
+                documents.push(document);
+            }
+            SavedMusicPage {
+                count: music.count,
+                tracks,
+                documents,
+            }
+        }
+        tl::enums::users::SavedMusic::NotModified(not_modified) => SavedMusicPage {
+            count: not_modified.count,
+            tracks: Vec::new(),
+            documents: Vec::new(),
+        },
+    }
+}
+
+/// Maps one document to a track using its `documentAttributeAudio`. Returns
+/// `None` for documents without that attribute.
+fn saved_music_track(document: &grammers_client::tl::types::Document) -> Option<RemoteMusicTrack> {
+    use grammers_client::tl;
+
+    let audio = document
+        .attributes
+        .iter()
+        .find_map(|attribute| match attribute {
+            tl::enums::DocumentAttribute::Audio(audio) => Some(audio),
+            _ => None,
+        })?;
+    Some(RemoteMusicTrack {
+        document_id: document.id,
+        title: audio.title.clone().unwrap_or_default(),
+        performer: audio.performer.clone().unwrap_or_default(),
+        duration_secs: audio.duration.max(0),
+        mime_type: document.mime_type.clone(),
+        size: document.size,
+    })
+}
+
+/// Wraps a raw saved-music document in the media type `download_media` takes.
+fn saved_music_media(
+    document: grammers_client::tl::types::Document,
+) -> grammers_client::media::Document {
+    use grammers_client::tl;
+
+    grammers_client::media::Document {
+        raw: tl::types::MessageMediaDocument {
+            nopremium: false,
+            spoiler: false,
+            video: false,
+            round: false,
+            voice: false,
+            document: Some(tl::enums::Document::Document(document)),
+            alt_documents: None,
+            video_cover: None,
+            video_timestamp: None,
+            ttl_seconds: None,
+        },
+    }
 }
 
 fn file_size(path: &std::path::Path) -> Result<u64, MtError> {
@@ -13082,5 +13273,136 @@ mod tests {
         let photos = profile_photos_from_page(page);
         assert_eq!(1, photos.len());
         assert!(matches!(photos[0], tl::enums::Photo::Photo(_)));
+    }
+
+    #[test]
+    fn saved_music_track_maps_audio_attributes() {
+        use grammers_client::tl;
+
+        let document = tl::types::Document {
+            id: 77,
+            access_hash: 11,
+            file_reference: vec![1, 2],
+            date: 1_700_000_000,
+            mime_type: "audio/mpeg".to_string(),
+            size: 4_096,
+            thumbs: None,
+            video_thumbs: None,
+            dc_id: 2,
+            attributes: vec![tl::enums::DocumentAttribute::Audio(
+                tl::types::DocumentAttributeAudio {
+                    voice: false,
+                    duration: 215,
+                    title: Some("Night Drive".to_string()),
+                    performer: Some("Ayu".to_string()),
+                    waveform: None,
+                },
+            )],
+        };
+
+        assert_eq!(
+            Some(RemoteMusicTrack {
+                document_id: 77,
+                title: "Night Drive".to_string(),
+                performer: "Ayu".to_string(),
+                duration_secs: 215,
+                mime_type: "audio/mpeg".to_string(),
+                size: 4_096,
+            }),
+            saved_music_track(&document)
+        );
+    }
+
+    #[test]
+    fn saved_music_track_skips_documents_without_audio() {
+        use grammers_client::tl;
+
+        let document = tl::types::Document {
+            id: 78,
+            access_hash: 12,
+            file_reference: Vec::new(),
+            date: 1_700_000_000,
+            mime_type: "image/jpeg".to_string(),
+            size: 64,
+            thumbs: None,
+            video_thumbs: None,
+            dc_id: 2,
+            attributes: Vec::new(),
+        };
+
+        assert_eq!(None, saved_music_track(&document));
+
+        // An audio attribute without tags still maps: the UI falls back to a
+        // generic label instead of hiding a playable file.
+        let untagged = tl::types::Document {
+            mime_type: "audio/ogg".to_string(),
+            attributes: vec![tl::enums::DocumentAttribute::Audio(
+                tl::types::DocumentAttributeAudio {
+                    voice: false,
+                    duration: -1,
+                    title: None,
+                    performer: None,
+                    waveform: None,
+                },
+            )],
+            ..document
+        };
+        let track = saved_music_track(&untagged).expect("untagged audio maps");
+        assert_eq!("", track.title);
+        assert_eq!("", track.performer);
+        assert_eq!(0, track.duration_secs);
+    }
+
+    #[test]
+    fn saved_music_page_drops_empty_documents_and_keeps_count() {
+        use grammers_client::tl;
+
+        let response = tl::enums::users::SavedMusic::Music(tl::types::users::SavedMusic {
+            count: 5,
+            documents: vec![
+                tl::enums::Document::Empty(tl::types::DocumentEmpty { id: 1 }),
+                tl::enums::Document::Document(tl::types::Document {
+                    id: 2,
+                    access_hash: 0,
+                    file_reference: Vec::new(),
+                    date: 0,
+                    mime_type: "audio/mp4".to_string(),
+                    size: 10,
+                    thumbs: None,
+                    video_thumbs: None,
+                    dc_id: 2,
+                    attributes: vec![tl::enums::DocumentAttribute::Audio(
+                        tl::types::DocumentAttributeAudio {
+                            voice: false,
+                            duration: 60,
+                            title: None,
+                            performer: None,
+                            waveform: None,
+                        },
+                    )],
+                }),
+            ],
+        });
+
+        let page = saved_music_page(response);
+        assert_eq!(5, page.count);
+        assert_eq!(1, page.tracks.len());
+        assert_eq!(1, page.documents.len());
+        assert_eq!(2, page.tracks[0].document_id);
+    }
+
+    #[test]
+    fn saved_music_not_modified_is_an_empty_page() {
+        use grammers_client::tl;
+
+        // `hash = 0` should never produce this, but the answer must not be an
+        // error: the caller shows the count and an empty list.
+        let page = saved_music_page(tl::enums::users::SavedMusic::NotModified(
+            tl::types::users::SavedMusicNotModified { count: 3 },
+        ));
+
+        assert_eq!(3, page.count);
+        assert!(page.tracks.is_empty());
+        assert!(page.documents.is_empty());
     }
 }

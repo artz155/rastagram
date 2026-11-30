@@ -180,6 +180,18 @@ interface AyuBridge {
     ): Message = telegramSendText(chatId, text, replyTo, silent)
     suspend fun telegramDeleteMessage(chatId: Long, messageId: Long)
     suspend fun telegramDownloadMedia(chatId: Long, messageId: Long, path: String): Long
+    /**
+     * Read-only saved music of a profile. `userId = 0` asks about the
+     * signed-in account. Bridges without Telegram data return an empty page.
+     */
+    suspend fun telegramSavedMusic(
+        userId: Long,
+        offset: Int = 0,
+        limit: Int = 50,
+    ): com.ayurust.data.model.SavedMusic = com.ayurust.data.model.SavedMusic(count = 0)
+    /** Downloads one track returned by [telegramSavedMusic]. */
+    suspend fun telegramDownloadSavedMusic(documentId: Long, path: String): Long =
+        throw UnsupportedOperationException("saved music is not available")
     suspend fun telegramDownloadAvatar(chatId: Long, path: String): Boolean
     suspend fun telegramSendVoice(chatId: Long, path: String, durationSecs: Int): Message
     suspend fun telegramEditMessage(chatId: Long, messageId: Long, text: String): Message

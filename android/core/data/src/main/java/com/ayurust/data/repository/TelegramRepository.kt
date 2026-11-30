@@ -324,6 +324,23 @@ class TelegramRepository(
         it.telegramUserPhotos(userId, offset, limit, directory.absolutePath)
     }
 
+    /**
+     * Read-only music saved on a profile. [userId] 0 means the signed-in
+     * account; [offset] pages through the list.
+     */
+    suspend fun savedMusic(
+        userId: Long,
+        offset: Int = 0,
+        limit: Int = 50,
+    ): Result<com.ayurust.data.model.SavedMusic> = callResult {
+        it.telegramSavedMusic(userId, offset, limit)
+    }
+
+    /** Downloads one track returned by [savedMusic] into [path]. */
+    suspend fun downloadSavedMusic(documentId: Long, path: String): Result<Long> = callResult {
+        it.telegramDownloadSavedMusic(documentId, path)
+    }
+
     suspend fun searchMedia(
         chatId: Long,
         kind: String,

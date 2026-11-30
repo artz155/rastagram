@@ -23,6 +23,7 @@ import com.ayurust.data.model.Message
 import com.ayurust.data.model.MessagePage
 import com.ayurust.data.model.MessageStatus
 import com.ayurust.data.model.MessageSearchHit
+import com.ayurust.data.model.MusicTrack
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.PluginPermission
@@ -30,6 +31,7 @@ import com.ayurust.data.model.Poll
 import com.ayurust.data.model.PollOption
 import com.ayurust.data.model.PostInteractions
 import com.ayurust.data.model.QrLoginCode
+import com.ayurust.data.model.SavedMusic
 import com.ayurust.data.model.StatValue
 import com.ayurust.data.model.TelegramAuthState
 import com.ayurust.data.model.TelegramLoginStep
@@ -1022,6 +1024,32 @@ class NativeAyuBridge private constructor(
         path: String,
     ): Long = call {
         core.telegramDownloadMedia(chatId, messageId, path).toLong()
+    }
+
+    override suspend fun telegramSavedMusic(
+        userId: Long,
+        offset: Int,
+        limit: Int,
+    ): SavedMusic = call {
+        core.telegramSavedMusic(userId, offset, limit).let { page ->
+            SavedMusic(
+                count = page.count.toInt(),
+                tracks = page.tracks.map { track ->
+                    MusicTrack(
+                        documentId = track.documentId,
+                        title = track.title,
+                        performer = track.performer,
+                        durationSecs = track.durationSecs.toInt(),
+                        mimeType = track.mimeType,
+                        size = track.size,
+                    )
+                },
+            )
+        }
+    }
+
+    override suspend fun telegramDownloadSavedMusic(documentId: Long, path: String): Long = call {
+        core.telegramDownloadSavedMusic(documentId, path).toLong()
     }
 
     override suspend fun telegramSendText(

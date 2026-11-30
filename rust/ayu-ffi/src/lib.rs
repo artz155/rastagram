@@ -320,6 +320,41 @@ impl From<ayu_mtproto::CustomEmojiFile> for FfiCustomEmojiFile {
     }
 }
 
+/// One track of a Telegram profile's saved music.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMusicTrack {
+    pub document_id: i64,
+    /// Empty when the uploader did not tag the file.
+    pub title: String,
+    /// Empty when the uploader did not tag the file.
+    pub performer: String,
+    pub duration_secs: u32,
+    pub mime_type: String,
+    /// Size in bytes reported by Telegram.
+    pub size: i64,
+}
+
+impl From<ayu_mtproto::RemoteMusicTrack> for FfiMusicTrack {
+    fn from(value: ayu_mtproto::RemoteMusicTrack) -> Self {
+        Self {
+            document_id: value.document_id,
+            title: value.title,
+            performer: value.performer,
+            duration_secs: value.duration_secs.max(0) as u32,
+            mime_type: value.mime_type,
+            size: value.size,
+        }
+    }
+}
+
+/// One page of a profile's saved music.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSavedMusic {
+    /// Total number of tracks on the profile, not just this page.
+    pub count: u32,
+    pub tracks: Vec<FfiMusicTrack>,
+}
+
 /// One sticker set installed on the account.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiStickerSet {
@@ -2392,6 +2427,36 @@ impl AyuCore {
             .as_mut()
             .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
         Ok(session.download_media(chat_id, message_id, std::path::Path::new(&path))?)
+    }
+
+    /// Read-only saved music of a profile. `user_id = 0` asks about the
+    /// signed-in account. Saving, removing and reordering are not exposed.
+    pub fn telegram_saved_music(
+        &self,
+        user_id: i64,
+        offset: i32,
+        limit: i32,
+    ) -> AyuResult<FfiSavedMusic> {
+        let page = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            session.saved_music(user_id, offset, limit)?
+        };
+        Ok(FfiSavedMusic {
+            count: page.count.max(0) as u32,
+            tracks: page.tracks.into_iter().map(FfiMusicTrack::from).collect(),
+        })
+    }
+
+    /// Downloads one track returned by [`Self::telegram_saved_music`].
+    pub fn telegram_download_saved_music(&self, document_id: i64, path: String) -> AyuResult<u64> {
+        let mut guard = self.lock_telegram();
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+        Ok(session.download_saved_music(document_id, std::path::Path::new(&path))?)
     }
 
     /// Uploads a recorded voice message and returns the server row.

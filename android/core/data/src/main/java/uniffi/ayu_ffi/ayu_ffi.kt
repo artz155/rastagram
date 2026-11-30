@@ -855,6 +855,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_saved_music(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_sticker_thumb(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_story_media(
@@ -948,6 +950,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_save_draft(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_save_folder(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_saved_music(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_schedule_message(
     ): Int
@@ -1262,6 +1266,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_media(`ptr`: Long,`chatId`: Long,`messageId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_saved_music(`ptr`: Long,`documentId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_sticker_thumb(`ptr`: Long,`stickerId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_story_media(`ptr`: Long,`peerId`: Long,`storyId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -1356,6 +1362,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_save_folder(`ptr`: Long,`id`: Long,`title`: RustBuffer.ByValue,`emoticon`: RustBuffer.ByValue,`includeIds`: RustBuffer.ByValue,`excludeIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_saved_music(`ptr`: Long,`userId`: Long,`offset`: Int,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_schedule_message(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`sendAt`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_scheduled_messages(`ptr`: Long,`chatId`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -1837,6 +1845,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_media() and 0xFFFF) != 3005) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_saved_music() and 0xFFFF) != 15094) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_sticker_thumb() and 0xFFFF) != 17745) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1976,6 +1987,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_save_folder() and 0xFFFF) != 35744) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_saved_music() and 0xFFFF) != 6935) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_schedule_message() and 0xFFFF) != 4477) {
@@ -3024,6 +3038,11 @@ public interface AyuCoreInterface {
 
     fun `telegramDownloadMedia`(`chatId`: kotlin.Long, `messageId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
 
+    /**
+     * Downloads one track returned by [`Self::telegram_saved_music`].
+     */
+    fun `telegramDownloadSavedMusic`(`documentId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
+
     fun `telegramDownloadStickerThumb`(`stickerId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong
 
     /**
@@ -3294,6 +3313,12 @@ public interface AyuCoreInterface {
      * saved id. Folder 0 (All chats) and the archive are rejected.
      */
     fun `telegramSaveFolder`(`id`: kotlin.Long, `title`: kotlin.String, `emoticon`: kotlin.String?, `includeIds`: List<kotlin.Long>, `excludeIds`: List<kotlin.Long>): kotlin.Long
+
+    /**
+     * Read-only saved music of a profile. `user_id = 0` asks about the
+     * signed-in account. Saving, removing and reordering are not exposed.
+     */
+    fun `telegramSavedMusic`(`userId`: kotlin.Long, `offset`: kotlin.Int, `limit`: kotlin.Int): FfiSavedMusic
 
     /**
      * Schedules a text message; the server delivers it at `send_at`.
@@ -5060,6 +5085,25 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
 
 
+    /**
+     * Downloads one track returned by [`Self::telegram_saved_music`].
+     */
+    @Throws(AyuException::class)override fun `telegramDownloadSavedMusic`(`documentId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_download_saved_music(
+        it,
+
+        FfiConverterLong.lower(`documentId`),
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+
+
+
     @Throws(AyuException::class)override fun `telegramDownloadStickerThumb`(`stickerId`: kotlin.Long, `path`: kotlin.String): kotlin.ULong {
             return FfiConverterULong.lift(
     callWithHandle {
@@ -5969,6 +6013,27 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
         FfiConverterOptionalString.lower(`emoticon`),
         FfiConverterSequenceLong.lower(`includeIds`),
         FfiConverterSequenceLong.lower(`excludeIds`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Read-only saved music of a profile. `user_id = 0` asks about the
+     * signed-in account. Saving, removing and reordering are not exposed.
+     */
+    @Throws(AyuException::class)override fun `telegramSavedMusic`(`userId`: kotlin.Long, `offset`: kotlin.Int, `limit`: kotlin.Int): FfiSavedMusic {
+            return FfiConverterTypeFfiSavedMusic.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_saved_music(
+        it,
+
+        FfiConverterLong.lower(`userId`),
+        FfiConverterInt.lower(`offset`),
+        FfiConverterInt.lower(`limit`),_status)
 }
     }
     )
@@ -9048,6 +9113,76 @@ public object FfiConverterTypeFfiMessageSearchHit: FfiConverterRustBuffer<FfiMes
 
 
 /**
+ * One track of a Telegram profile's saved music.
+ */
+data class FfiMusicTrack (
+    var `documentId`: kotlin.Long
+    ,
+    /**
+     * Empty when the uploader did not tag the file.
+     */
+    var `title`: kotlin.String
+    ,
+    /**
+     * Empty when the uploader did not tag the file.
+     */
+    var `performer`: kotlin.String
+    ,
+    var `durationSecs`: kotlin.UInt
+    ,
+    var `mimeType`: kotlin.String
+    ,
+    /**
+     * Size in bytes reported by Telegram.
+     */
+    var `size`: kotlin.Long
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMusicTrack: FfiConverterRustBuffer<FfiMusicTrack> {
+    override fun read(buf: ByteBuffer): FfiMusicTrack {
+        return FfiMusicTrack(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiMusicTrack) = (
+            FfiConverterLong.allocationSize(value.`documentId`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`performer`) +
+            FfiConverterUInt.allocationSize(value.`durationSecs`) +
+            FfiConverterString.allocationSize(value.`mimeType`) +
+            FfiConverterLong.allocationSize(value.`size`)
+    )
+
+    override fun write(value: FfiMusicTrack, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`documentId`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`performer`, buf)
+            FfiConverterUInt.write(value.`durationSecs`, buf)
+            FfiConverterString.write(value.`mimeType`, buf)
+            FfiConverterLong.write(value.`size`, buf)
+    }
+}
+
+
+
+/**
  * One member of a group, megagroup or channel.
  */
 data class FfiParticipant (
@@ -9773,6 +9908,50 @@ public object FfiConverterTypeFfiReplyButton: FfiConverterRustBuffer<FfiReplyBut
     override fun write(value: FfiReplyButton, buf: ByteBuffer) {
             FfiConverterString.write(value.`text`, buf)
             FfiConverterTypeFfiReplyButtonKind.write(value.`kind`, buf)
+    }
+}
+
+
+
+/**
+ * One page of a profile's saved music.
+ */
+data class FfiSavedMusic (
+    /**
+     * Total number of tracks on the profile, not just this page.
+     */
+    var `count`: kotlin.UInt
+    ,
+    var `tracks`: List<FfiMusicTrack>
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSavedMusic: FfiConverterRustBuffer<FfiSavedMusic> {
+    override fun read(buf: ByteBuffer): FfiSavedMusic {
+        return FfiSavedMusic(
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceTypeFfiMusicTrack.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiSavedMusic) = (
+            FfiConverterUInt.allocationSize(value.`count`) +
+            FfiConverterSequenceTypeFfiMusicTrack.allocationSize(value.`tracks`)
+    )
+
+    override fun write(value: FfiSavedMusic, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`count`, buf)
+            FfiConverterSequenceTypeFfiMusicTrack.write(value.`tracks`, buf)
     }
 }
 
@@ -13108,6 +13287,34 @@ public object FfiConverterSequenceTypeFfiMessageSearchHit: FfiConverterRustBuffe
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiMessageSearchHit.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiMusicTrack: FfiConverterRustBuffer<List<FfiMusicTrack>> {
+    override fun read(buf: ByteBuffer): List<FfiMusicTrack> {
+        val len = buf.getInt()
+        return List<FfiMusicTrack>(len) {
+            FfiConverterTypeFfiMusicTrack.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiMusicTrack>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiMusicTrack.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiMusicTrack>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiMusicTrack.write(it, buf)
         }
     }
 }

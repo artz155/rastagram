@@ -277,6 +277,7 @@ fun ProfileScreen(
             if (phone.isNotEmpty() || bio.isNotEmpty() || username.isNotEmpty()) {
                 ProfileInfo(phone = phone, bio = bio, username = username)
             }
+            ProfileSavedMusicSection(container = container, userId = 0)
             TelegramSectionGap()
             TelegramSectionHeader(strings.telegramAccount)
             TelegramSettingsRow(

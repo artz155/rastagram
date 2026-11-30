@@ -652,6 +652,25 @@ data class CommonChat(
     val kind: ChatKind,
 )
 
+/**
+ * One track of a Telegram profile's saved music, read-only. [title] and
+ * [performer] are empty when the uploader did not tag the file.
+ */
+data class MusicTrack(
+    val documentId: Long,
+    val title: String,
+    val performer: String,
+    val durationSecs: Int,
+    val mimeType: String,
+    val size: Long,
+)
+
+/** One page of a profile's saved music; [count] is the total on the profile. */
+data class SavedMusic(
+    val count: Int,
+    val tracks: List<MusicTrack> = emptyList(),
+)
+
 /** One device signed into the account. */
 data class Session(
     val hash: Long,

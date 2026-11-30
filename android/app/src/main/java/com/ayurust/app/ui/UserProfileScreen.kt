@@ -498,6 +498,7 @@ private fun ProfileContent(
                 onClick = onToggleContact,
             )
         }
+        ProfileSavedMusicSection(container = container, userId = chatId)
         if (actions.showSharedMedia) {
             TelegramSectionGap()
             SharedMediaSection(

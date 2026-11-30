@@ -46,6 +46,32 @@ class MusicPlayerController(context: Context) {
         start(tracks[safeIndex], tracks, safeIndex)
     }
 
+    /**
+     * Plays one file outside the local library, such as a downloaded profile
+     * track. Reuses this player so the shared controls keep working.
+     */
+    fun playFile(
+        path: String,
+        title: String,
+        artist: String,
+        durationMs: Long = 0L,
+    ) {
+        val file = java.io.File(path)
+        if (!file.isFile) {
+            _state.value = _state.value.copy(error = "file not found")
+            return
+        }
+        val uri = Uri.fromFile(file).toString()
+        val track = MusicTrack(
+            id = uri,
+            uri = uri,
+            title = title.ifBlank { file.nameWithoutExtension },
+            artist = artist,
+            durationMs = durationMs.coerceAtLeast(0L),
+        )
+        start(track, listOf(track), 0)
+    }
+
     fun toggle() {
         val current = _state.value
         val active = player ?: run {
