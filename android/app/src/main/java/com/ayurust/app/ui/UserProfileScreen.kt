@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,11 +65,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ShareCompat
 import com.ayurust.app.AppContainer
@@ -192,18 +197,22 @@ fun UserProfileScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {            TopAppBar(
-                title = { Text(strings.profile) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = strings.back,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                },
-            )
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            if (profile == null) {
+                TopAppBar(
+                    title = { Text(strings.profile) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = strings.back,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    },
+                )
+            }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
@@ -235,6 +244,7 @@ fun UserProfileScreen(
                     onOpenChat = onOpenChat,
                     onOpenMessage = onOpenMessage,
                     onAvatarClick = { avatarViewer = true },
+                    onBack = onBack,
                     onBlockClick = { blockConfirm = true },
                     onReport = { reportConfirm = true },
                     reportBusy = reportBusy,
@@ -411,6 +421,7 @@ private fun ProfileContent(
     onOpenChat: (Long, String) -> Unit,
     onOpenMessage: (Long, Long, String) -> Unit,
     onAvatarClick: () -> Unit,
+    onBack: () -> Unit,
     onBlockClick: () -> Unit,
     onToggleContact: () -> Unit,
     onReport: () -> Unit,
@@ -427,34 +438,14 @@ private fun ProfileContent(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        TelegramProfileHeader(
-            title = profile.name,
-            subtitle = phone,
-            username = username,
-            badge = {
-                if (profile.premium) {
-                    Surface(
-                        modifier = Modifier.padding(top = 8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        shape = RoundedCornerShape(50),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.premium, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            },
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (avatar != null) 340.dp else 260.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(96.dp)
-                    .clip(CircleShape)
+                    .fillMaxSize()
                     .clickable(enabled = avatar != null, onClick = onAvatarClick),
                 contentAlignment = Alignment.Center,
             ) {
@@ -466,19 +457,113 @@ private fun ProfileContent(
                         contentScale = ContentScale.Crop,
                     )
                 } else {
-                    InitialsAvatar(title = profile.name, color = avatarColor, size = 96.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        MaterialTheme.colorScheme.surface,
+                                    ),
+                                ),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        InitialsAvatar(title = profile.name, color = avatarColor, size = 112.dp)
+                    }
                 }
-                if (avatarLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(28.dp),
-                        strokeWidth = 2.dp,
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to androidx.compose.ui.graphics.Color.Transparent,
+                            0.5f to androidx.compose.ui.graphics.Color.Transparent,
+                            1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.78f),
+                        ),
+                    ),
+            )
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(8.dp)
+                    .background(
+                        androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.32f),
+                        CircleShape,
+                    ),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = strings.back,
+                    tint = androidx.compose.ui.graphics.Color.White,
+                )
+            }
+            if (avatarLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center).size(28.dp),
+                    strokeWidth = 2.dp,
+                    color = androidx.compose.ui.graphics.Color.White,
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = profile.name,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = androidx.compose.ui.graphics.Color.White,
                     )
+                    if (profile.premium) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Star,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(strings.premium, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+                presenceText(profile.presence, strings)?.let { presence ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.Shield,
+                            contentDescription = null,
+                            tint = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.86f),
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = presence,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.86f),
+                        )
+                    }
                 }
             }
         }
         Row(
             Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
-                .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 12.dp),
         ) {
             if (actions.canMessage) {
                 TelegramProfileAction(
@@ -515,9 +600,6 @@ private fun ProfileContent(
         }
         TelegramSectionGap()
         TelegramSectionHeader(strings.profile)
-        presenceText(profile.presence, strings)?.let { presence ->
-            TelegramSettingsRow(title = presence, subtitle = strings.lastSeen, icon = Icons.Filled.Schedule)
-        }
         if (phone != null) {
             CopyProfileRow(
                 title = phone,

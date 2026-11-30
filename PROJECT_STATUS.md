@@ -20,7 +20,9 @@ Last updated: 2026-11-30
   the overflow menu.
 * The own profile shows the online state under the name, keeps the reference's
   plain information rows, and tints the music card with the accent instead of a
-  neutral surface.
+  neutral surface. Other users have a full-bleed cover hero: photo behind a
+  bottom gradient, name/status/premium overlay, floating back button and the
+  message/mute/block/share actions directly below.
 
 ## Current increment: chat composer, scroll, avatars and sticker fallback
 
