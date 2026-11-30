@@ -127,13 +127,13 @@ The script prints versionCode/versionName, APK SHA-256, `classes.dex`, both
 `libayu_ffi.so` ABIs, `assets/dexopt/baseline.prof`, and the generated
 `assets/build-info.properties` (version, build id, Git SHA, timestamp).
 
-Evidence from 0.1.3: universal APK is 94,398,838 bytes, SHA-256
-`1B829F52…E6EC3AB`; its `classes.dex` and both Rust libraries differ from
-0.1.2, and the embedded build id is
-`0.1.3-5dc38e2867cc-dirty-20261130-040332`. The earlier equal file sizes were
-ZIP alignment coincidence; build metadata and per-entry hashes prove distinct
-contents. The ARM64-only APK is 53,515,502 bytes and contains only
-`lib/arm64-v8a/`.
+Evidence from 0.1.5: universal APK is 94,546,294 bytes, SHA-256
+`38020787…34D579BD`; its `classes.dex` and both Rust libraries differ from
+0.1.4, and the embedded build id is
+`0.1.5-5bbe1039156e-20261130-044657` (clean Git SHA `5bbe1039156e`, no dirty
+marker). The earlier equal file sizes were ZIP alignment coincidence; build
+metadata and per-entry hashes prove distinct contents. The ARM64-only APK is
+53,597,422 bytes and contains only `lib/arm64-v8a/`.
 
 ## Versioning and release naming
 

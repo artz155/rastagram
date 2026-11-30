@@ -2,6 +2,24 @@
 
 Last updated: 2026-11-30
 
+## Current increment: profile galleries, server music and event-driven reads
+
+* User avatar history now fetches `photos.getUserPhotos` in Rust, downloads the
+  largest downloadable thumbnail per photo into a per-user cache and renders a
+  paged Compose gallery (channels/groups and video avatars remain).
+* Read-only Telegram profile music uses `users.getSavedMusic`, shows track
+  metadata in own/other profiles and plays downloaded files through the existing
+  `MusicPlayerController`; save/remove/reorder remain.
+* Installed sticker sets now have a local metadata mirror for instant/offline
+  first paint in the set manager.
+* Read-history updates are delivered through a UniFFI callback into a Kotlin
+  `SharedFlow` after the SQLite commit; the open chat no longer polls a sequence.
+* Chat opening is now driven by `ChatOpenSequencer` with tests for slow network,
+  offline, rapid switching and cancellation.
+* Build metadata (`buildId`, Git SHA, timestamp) is embedded in
+  `assets/build-info.properties`; the release script supports universal and
+  ARM64-only APKs with unique names.
+
 ## Current increment: read receipts and cache-first history
 
 * Rust now maps `updateReadHistoryInbox/Outbox`,

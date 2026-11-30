@@ -3,6 +3,26 @@
 All notable changes to AyuRust. Versions follow `android/version.properties`;
 the release script appends one patch version per build.
 
+## Unreleased
+
+### Added
+- Animated TGS/WebM engine, notification expansion and the remaining master-plan
+  stages.
+
+## 0.1.5 — 2026-11-30
+
+### Added
+- User profile photo history: `photos.getUserPhotos` → UniFFI → Compose gallery
+  with paging, local thumbnail cache and full-screen pager.
+- Read-only Telegram profile music: `users.getSavedMusic`, profile section,
+  cached playback through the existing local player.
+- Installed sticker-set metadata cache, so the sticker manager paints known sets
+  before the server list arrives.
+- Event-driven read receipts across UniFFI and Kotlin `SharedFlow`.
+- Cache-first chat opening with regression tests for slow/offline/rapid switch.
+- Build metadata (`buildId`, Git SHA, timestamp), per-entry APK verification and
+  ARM64-only release support.
+
 ## 0.1.2 — 2026-11-30
 
 ### Fixed
@@ -14,11 +34,6 @@ the release script appends one patch version per build.
 - Clearing a stale "mark as unread" flag no longer wipes a real unread backlog.
 - Recent stickers are mirrored locally, so the picker paints known stickers
   before the server list arrives.
-
-## Unreleased
-
-### Added
-- Profile avatar history and Telegram saved music are next on the master plan.
 
 ## 0.1.1 — 2026-11-30
 
