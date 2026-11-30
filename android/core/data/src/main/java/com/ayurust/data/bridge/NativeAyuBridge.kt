@@ -106,11 +106,17 @@ class NativeAyuBridge private constructor(
 
     private val _readUpdates = MutableSharedFlow<Long>(extraBufferCapacity = 64)
     override val readUpdates: SharedFlow<Long> = _readUpdates.asSharedFlow()
+    private val _messageUpdates = MutableSharedFlow<Long>(extraBufferCapacity = 64)
+    override val messageUpdates: SharedFlow<Long> = _messageUpdates.asSharedFlow()
 
     private val readListener = object : UpdateListener {
         override fun onReadUpdate(chatId: Long) {
             // Called from the Rust update thread; tryEmit never blocks it.
             _readUpdates.tryEmit(chatId)
+        }
+
+        override fun onMessageUpdate(chatId: Long) {
+            _messageUpdates.tryEmit(chatId)
         }
     }
 

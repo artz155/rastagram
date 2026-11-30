@@ -655,22 +655,28 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 internal interface UniffiCallbackInterfaceUpdateListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`chatId`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "onReadUpdate")
+internal interface UniffiCallbackInterfaceUpdateListenerMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`chatId`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onReadUpdate", "onMessageUpdate")
 internal open class UniffiVTableCallbackInterfaceUpdateListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `onReadUpdate`: UniffiCallbackInterfaceUpdateListenerMethod0? = null,
+    @JvmField internal var `onMessageUpdate`: UniffiCallbackInterfaceUpdateListenerMethod1? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `onReadUpdate`: UniffiCallbackInterfaceUpdateListenerMethod0? = null,
-    ): UniffiVTableCallbackInterfaceUpdateListener(`uniffiFree`,`uniffiClone`,`onReadUpdate`,), Structure.ByValue
+        `onMessageUpdate`: UniffiCallbackInterfaceUpdateListenerMethod1? = null,
+    ): UniffiVTableCallbackInterfaceUpdateListener(`uniffiFree`,`uniffiClone`,`onReadUpdate`,`onMessageUpdate`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceUpdateListener) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `onReadUpdate` = other.`onReadUpdate`
+        `onMessageUpdate` = other.`onMessageUpdate`
     }
 
 }
@@ -1082,6 +1088,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_constructor_ayucore_open(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_updatelistener_on_read_update(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_updatelistener_on_message_update(
     ): Int
     external fun ffi_ayu_ffi_uniffi_contract_version(
     ): Int
@@ -2185,6 +2193,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_updatelistener_on_read_update() and 0xFFFF) != 57933) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_updatelistener_on_message_update() and 0xFFFF) != 10814) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -12047,6 +12058,8 @@ public interface UpdateListener {
 
     fun `onReadUpdate`(`chatId`: kotlin.Long)
 
+    fun `onMessageUpdate`(`chatId`: kotlin.Long)
+
     companion object
 }
 
@@ -12059,6 +12072,18 @@ internal object uniffiCallbackInterfaceUpdateListener {
             val uniffiObj = FfiConverterTypeUpdateListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
                 uniffiObj.`onReadUpdate`(
+                    FfiConverterLong.lift(`chatId`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onMessageUpdate`: UniffiCallbackInterfaceUpdateListenerMethod1 {
+        override fun callback(`uniffiHandle`: Long,`chatId`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeUpdateListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onMessageUpdate`(
                     FfiConverterLong.lift(`chatId`),
                 )
             }
@@ -12083,6 +12108,7 @@ internal object uniffiCallbackInterfaceUpdateListener {
         uniffiFree,
         uniffiClone,
         `onReadUpdate`,
+        `onMessageUpdate`,
     )
 
     // Registers the foreign callback with the Rust side.

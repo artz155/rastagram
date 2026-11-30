@@ -128,6 +128,27 @@ class ChatRepository(
         _state.update { it.copy(drafts = drafts) }
     }
 
+    /**
+     * Refreshes one loaded row and the folder totals after a real-time update,
+     * without reloading the whole dialog page. Unknown rows are ignored; a new
+     * dialog is discovered by the periodic full sync.
+     */
+    suspend fun refreshChat(chatId: Long) = mutex.withLock {
+        val bridge = provider.bridge ?: return@withLock
+        val fresh = withContext(dispatcher) { bridge.chat(chatId) } ?: return@withLock
+        val folders = withContext(dispatcher) { bridge.folders() }
+        _state.update { state ->
+            val index = state.chats.indexOfFirst { it.id == chatId }
+            if (index < 0) {
+                state.copy(folders = folders)
+            } else {
+                val updated = state.chats.toMutableList().also { it[index] = fresh }
+                updated.sortWith(CHAT_ORDER)
+                state.copy(chats = updated, folders = folders)
+            }
+        }
+    }
+
     /** Reads composer drafts for the visible page; runs off the main thread. */
     private suspend fun draftsFor(
         bridge: com.ayurust.data.bridge.AyuBridge,
@@ -278,5 +299,9 @@ class ChatRepository(
 
     private companion object {
         const val FOLDER_SETTING = "chats.folder"
+        val CHAT_ORDER: Comparator<Chat> = compareByDescending<Chat> { it.pinned }
+            .thenByDescending { it.lastMessageTs }
+            .thenByDescending { it.lastMessageId }
+            .thenByDescending { it.id }
     }
 }

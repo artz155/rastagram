@@ -228,13 +228,14 @@ fun AyuApp(
             var ticks = 0
             try {
                 while (true) {
-                    val applied = container.telegramRepository.pollUpdates().getOrDefault(0)
+                    container.telegramRepository.pollUpdates()
                     ticks += 1
-                    if (applied > 0 || ticks % 30 == 0) {
-                        if (ticks % 30 == 0) {
-                            container.telegramRepository.syncDialogs()
-                            logSyncWarnings(container)
-                        }
+                    if (ticks % 30 == 0) {
+                        // Full reconciliation is a safety net for new dialogs and
+                        // missed events; ordinary read/message updates reach the
+                        // list through targeted UniFFI callbacks.
+                        container.telegramRepository.syncDialogs()
+                        logSyncWarnings(container)
                         container.chatRepository.refresh()
                     }
                     kotlinx.coroutines.delay(2_000)

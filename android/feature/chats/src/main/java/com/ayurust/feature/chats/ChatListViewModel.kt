@@ -67,6 +67,17 @@ class ChatListViewModel(
      */
     private val serverDrafts = MutableStateFlow<Map<Long, String>>(emptyMap())
 
+    init {
+        // Real-time events update only the affected row and folder totals; the
+        // periodic full sync still discovers newly created dialogs.
+        viewModelScope.launch {
+            telegram.readUpdates.collect { chatId -> repository.refreshChat(chatId) }
+        }
+        viewModelScope.launch {
+            telegram.messageUpdates.collect { chatId -> repository.refreshChat(chatId) }
+        }
+    }
+
     val state: StateFlow<ChatListState> = combine(
         repository.state,
         locallyArchived,

@@ -518,6 +518,13 @@ class ChatViewModel(
                 if (changedChatId == chatId) refreshReadStatuses()
             }
         }
+        viewModelScope.launch {
+            // A new/edited/deleted row for this chat lands in SQLite first, then
+            // this event merges it without waiting for the next full sync.
+            telegram.messageUpdates.collect { changedChatId ->
+                if (changedChatId == chatId) refreshLocal()
+            }
+        }
         typingJob = viewModelScope.launch {
             // Typing only decorates the title: it starts after the history is on
             // screen and pauses while the app is in the background, instead of

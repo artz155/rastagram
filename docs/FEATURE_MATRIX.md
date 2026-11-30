@@ -65,7 +65,7 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Round video notes: record, zoom, lens switch, send | ✅ |
 | Voice messages: record, inline playback, send | ✅ |
 | Files/documents: download, open, send | ✅ |
-| Stickers: recent picker, previews, send | ✅ (recent list persisted; thumbs cached) |
+| Stickers: recent picker, previews, send | ✅ (recent list + installed-set metadata persisted; thumbs cached) |
 | Animated stickers (TGS/WebM playback) | ❌ (emoji/thumbnail fallback) |
 | GIFs/animations | 🟡 (metadata + play as video) |
 | Albums (up to 10 photos, grouped grid) | ✅ |
@@ -92,9 +92,9 @@ checklist for "everything Telegram has", kept honest: ✅ implemented and built,
 | Other users' profile (name, @username, phone, bio, premium) | ✅ |
 | Chat info screen (local data, mute/pin/delete) | ✅ |
 | Avatars (profile photos), initials fallback | ✅ |
-| Avatar history gallery (`photos.getUserPhotos`) | ❌ |
+| Avatar history gallery (`photos.getUserPhotos`) | 🟡 (users only; paging + cache; channels/groups/video pending) |
 | Local music card/player and playlists | ✅ (local files only) |
-| Telegram profile music (`saved_music`) | ❌ (server API not wired; no fake local sync) |
+| Telegram profile music (`saved_music`) | 🟡 (read-only first page + playback; save/remove/reorder pending) |
 
 ## Safety and appearance
 | Feature | Status |

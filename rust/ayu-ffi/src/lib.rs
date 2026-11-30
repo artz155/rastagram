@@ -1679,6 +1679,7 @@ pub struct AyuCore {
 #[uniffi::export(callback_interface)]
 pub trait UpdateListener: Send + Sync {
     fn on_read_update(&self, chat_id: i64);
+    fn on_message_update(&self, chat_id: i64);
 }
 
 #[uniffi::export]
@@ -4892,6 +4893,7 @@ impl AyuCore {
         let mut state = self.lock();
         let mut applied = 0u32;
         let mut read_chats = Vec::new();
+        let mut message_chats = Vec::new();
         for update in updates {
             match update {
                 ayu_mtproto::RemoteUpdate::NewMessage(remote) => {
@@ -4899,14 +4901,17 @@ impl AyuCore {
                     let increment = !message.outgoing;
                     state.store.record_incoming(&message, increment)?;
                     applied += 1;
+                    message_chats.push(message.chat_id);
                 }
                 ayu_mtproto::RemoteUpdate::MessageEdited(remote) => {
                     let message = remote_to_message(remote, MessageStatus::Sent);
                     state.store.apply_edit(&message)?;
                     applied += 1;
+                    message_chats.push(message.chat_id);
                 }
                 ayu_mtproto::RemoteUpdate::MessageDeleted { chat_id, ids } => {
                     if let Some(chat_id) = chat_id {
+                        message_chats.push(chat_id);
                         let keep = state
                             .store
                             .get_setting("privacy.anti_recall")
@@ -4964,7 +4969,7 @@ impl AyuCore {
             }
         }
         drop(state);
-        if !read_chats.is_empty() {
+        if !read_chats.is_empty() || !message_chats.is_empty() {
             let listener = self
                 .update_listener
                 .lock()
@@ -4972,6 +4977,9 @@ impl AyuCore {
             if let Some(listener) = listener.as_ref() {
                 for chat_id in read_chats {
                     listener.on_read_update(chat_id);
+                }
+                for chat_id in message_chats {
+                    listener.on_message_update(chat_id);
                 }
             }
         }
@@ -7142,6 +7150,8 @@ mod tests {
             fn on_read_update(&self, chat_id: i64) {
                 self.0.lock().unwrap().push(chat_id);
             }
+
+            fn on_message_update(&self, _chat_id: i64) {}
         }
 
         let core = memory_core();

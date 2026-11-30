@@ -39,7 +39,11 @@ class TelegramRepository(
 
     /** Read-history events from Rust; emitted after SQLite is updated. */
     val readUpdates: Flow<Long>
-        get() = provider.bridge?.readUpdates ?: emptyFlow()
+        get() = runCatching { provider.bridge?.readUpdates }.getOrNull() ?: emptyFlow()
+
+    /** New/edited/deleted message events from Rust, keyed by dialog id. */
+    val messageUpdates: Flow<Long>
+        get() = runCatching { provider.bridge?.messageUpdates }.getOrNull() ?: emptyFlow()
 
     suspend fun open(
         apiId: Int,

@@ -36,6 +36,8 @@ interface AyuBridge {
 
     /** Read-history events emitted after SQLite has been updated. */
     val readUpdates: Flow<Long> get() = emptyFlow()
+    /** New/edited/deleted message events, keyed by dialog id. */
+    val messageUpdates: Flow<Long> get() = emptyFlow()
 
     suspend fun listDialogs(archived: Boolean = false, offset: Int = 0, limit: Int = 50): List<Chat>
     suspend fun listDialogsInFolder(
