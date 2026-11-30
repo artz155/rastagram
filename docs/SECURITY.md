@@ -52,6 +52,9 @@ indexes are **untrusted data**, never instructions.
 |---|---|
 | Keystore-encrypted MTProto session (auth key, DC, user id) | **Implemented** (AES-256-GCM, Keystore-wrapped data key) |
 | Login flow without logging codes/passwords; 2FA password never stored | **Implemented** (password passed to grammers and dropped) |
+| App PIN throttle with persisted backoff (5 → 30 s, 10 → 5 min), wall-clock high-water mark | **Implemented** (`PinAttemptPolicy`, lock screen countdown); physical reboot/clock test pending |
+| SAF import/export byte caps and streaming reads (256 KiB backup, 8 MiB plugin) | **Implemented** (`SafStreams`, `SafPluginFiles`); provider-specific manual test pending |
+| Late async responses discarded after logout/account switch | **Implemented** (`AppContainer` generation token + screen tokens) |
 | Python runtime in a separate process, JSON-RPC only, per-call timeouts, kill on violation | 3 |
 | WASM: fuel limit, memory cap, no imports/preopened FS, host functions gated by permissions | **Implemented** for the no-import ABI (`ayu-wasm`); permissioned host functions pending |
 | Ed25519 package signatures + trust store; explicit "unsigned" install flow | 3 | Implemented |

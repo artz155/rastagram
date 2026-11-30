@@ -16,9 +16,9 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | PERF-03 Rust/SQLite/FFI | PARTIAL | v19 indexes, prepared statements, keyset paging; 100k-message bench missing |
 | PERF-04 background | PARTIAL | foreground poll + update service; reconcile 60 s quiet / max 180 s under events; Doze/battery device run missing |
 | MEDIA-01 cache/downloads | PARTIAL | quota + registry; retry/cancel/file_reference coverage incomplete |
-| ANIM-01 animated engine | PARTIAL | shared format/scheduler/engine for TGS (Lottie) and opaque WebM (ExoPlayer pool 3), RAM 24 MB, visible-only decoding; full animated file download in progress; WebM alpha unsupported |
-| EMOJI-01 custom emoji | PARTIAL | static inline thumbs + animated engine + emoji picker component; full TGS download and custom-entity draft insertion pending |
-| STICKER-01 sticker speed | PARTIAL | lazy panel/cache/preview; animated engine with pooled decoders; full sticker download in progress |
+| ANIM-01 animated engine | PARTIAL | shared format/scheduler/engine for TGS (Lottie) and opaque WebM (ExoPlayer pool 3), RAM 24 MB, visible-only decoding; full TGS/WebM sticker + custom-emoji download; WebM alpha unsupported |
+| EMOJI-01 custom emoji | PARTIAL | static fallback + full TGS/WebM download/render; emoji picker with categories/search wired into draft; custom-emoji entity insertion pending |
+| STICKER-01 sticker speed | PARTIAL | lazy panel/cache/preview; animated engine with pooled decoders; full sticker download via `upload.getFile` with grammers fallback |
 | UI-00 design system | PARTIAL | black/red theme, PixelIcon, floating bar; not all screens use it |
 | UI-01 home | PARTIAL | chat list implemented; visual parity pass pending |
 | PROFILE-01 profiles | PARTIAL | user/group/channel info, shared media; birthday/gifts/pinned stories missing |
@@ -30,7 +30,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | MEDIA-02 media/stories | PARTIAL | photo/video/stories done; cancellation/recovery gaps |
 | FEATURE-01 parity | PARTIAL | see feature matrix |
 | PLUGIN-01 plugins | PARTIAL | Python/WASM, editable settings, hooks; remaining API isolated |
-| SECURITY-01 | PARTIAL | 28.11 audit fixes landed; PIN throttle and SAF limits remain |
+| SECURITY-01 | PARTIAL | PIN throttle with persisted backoff + SAF byte caps + late-response generation tokens; 0 lint errors, unit tests; physical reboot/clock test pending |
 | BUILD-01 versioning | DONE | `android/version.properties`, `scripts/build-release.ps1` |
 | BUILD-02 APK | PARTIAL | universal/arm64/x86 triple built and named `<version> uni|arm|x86.apk`; `organize-releases.ps1` keeps one per version/ABI; R8, baseline profile; physical update test pending |
 | QA-01 regressions | PARTIAL | Rust/JVM/instrumentation/lint green; physical install/update matrix pending |

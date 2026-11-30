@@ -2,6 +2,38 @@
 
 Last updated: 2026-11-30
 
+## Current increment: animated media, music writes and adaptive sync
+
+* A shared animated-media engine renders TGS through Lottie and opaque WebM
+  through a bounded ExoPlayer pool (3 decoders, 24 MB composition budget,
+  visible-first scheduling, pause for invisible/background/power-save). Static
+  WebP/JPEG thumbs remain the fallback; WebM alpha is honestly unsupported.
+* Custom emoji, sticker recents and the sticker panel use the engine; the emoji
+  picker component has categories/search, while draft insertion and full
+  animated file downloads are the next slice.
+* Telegram profile music is writable: save/remove/reorder via `account.saveMusic`,
+  saved-music privacy presets and one-shot `file_reference` refresh. A Media3
+  `MediaSessionService` adapts the existing app-wide player for notification,
+  lockscreen and media buttons without a second decoder.
+* User profile galleries gained video avatars; channels/groups still expose only
+  the current photo in Telegram's layer, so their history remains unsupported.
+* Read/message callbacks now feed a 256-entry drop-oldest signal buffer with
+  burst tests; the foreground reconcile stays at 60 s when quiet and at most
+  180 s while events flow.
+* Chats: one in-flight page refresh plus one trailing pass, 15 s fallback instead
+  of 2 s polling, O(N) reply previews and cached avatar probing.
+* Custom emoji and stickers now download their full TGS/WebM assets (JPEG/WebP
+  preview remains the fallback), so the engine can animate real content rather
+  than only pre-cached files. The sticker panel has an emoji tab with categories,
+  search and draft insertion; full custom-emoji entities still fall back to the
+  plain emoji.
+* PIN attempts are persisted and throttled (5 → 30 s, 10 → 5 min) with a
+  wall-clock high-water mark for restarts; SAF imports stream through hard byte
+  caps and late responses are generation-checked.
+* Release folder policy: `<version> uni.apk`, `<version> arm.apk`,
+  `<version> x86.apk`; duplicate build IDs are removed by
+  `scripts/organize-releases.ps1`.
+
 ## Current increment: profile galleries, server music and event-driven reads
 
 * User avatar history now fetches `photos.getUserPhotos` in Rust, downloads the

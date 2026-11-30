@@ -55,7 +55,6 @@ if ($apks.Count -eq 0) {
     return
 }
 
-$latest = ($apks | Measure-Object -Property Version -Maximum).Maximum
 $keep = @()
 
 foreach ($group in $apks | Group-Object Version) {
@@ -68,11 +67,11 @@ foreach ($group in $apks | Group-Object Version) {
         if ($null -ne $best) { $byAbi[$abi] = $best }
     }
 
-    if ($version -eq $latest -and $byAbi.ContainsKey("uni") -and
-        $byAbi.ContainsKey("arm") -and $byAbi.ContainsKey("x86")) {
+    if ($byAbi.ContainsKey("uni") -and $byAbi.ContainsKey("arm") -and
+        $byAbi.ContainsKey("x86")) {
         $keep += $byAbi.Values
     } elseif ($byAbi.ContainsKey("uni")) {
-        # Historical versions stay as one complete universal APK.
+        # Historical versions without a complete triple stay as one universal APK.
         $keep += $byAbi["uni"]
     } else {
         Write-Warning "Version $version has no universal APK; keeping its newest split only"

@@ -158,8 +158,8 @@ testing), and copies the result to
 build the universal APK with `-Abi universal`, then `-Abi arm64-v8a` and
 `-Abi x86_64` with `-Bump none -Force` when hardware splits are published.
 Run `.\scripts\organize-releases.ps1` after a group of builds; it keeps the
-newest universal per version, keeps the complete universal/arm/x86 triple for
-the latest version, removes duplicate build IDs and renames the survivors.
+newest universal per version plus the complete universal/arm/x86 triple when
+all three exist, removes duplicate build IDs and renames the survivors.
 It refuses to overwrite an existing file unless `-Force` is passed, so patched
 APKs never share a name.
 
