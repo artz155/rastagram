@@ -48,7 +48,9 @@ fun gitOutput(vararg arguments: String): String = runCatching {
     output
 }.getOrDefault("")
 val gitSha = gitOutput("rev-parse", "--short=12", "HEAD").ifBlank { "unknown" }
-val gitDirty = gitOutput("status", "--porcelain", "--untracked-files=no").isNotBlank()
+val gitDirty = gitOutput("status", "--porcelain", "--untracked-files=no")
+    .lineSequence()
+    .any { line -> line.isNotBlank() && !line.endsWith("android/version.properties") }
 val buildTimestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 val configuredVersionCode = providers.gradleProperty("ayu.versionCode").orNull?.let {
     it.toIntOrNull()?.takeIf { code -> code > 0 }
