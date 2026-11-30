@@ -701,7 +701,7 @@ fun SettingsScreen(
                                 title = strings.checkForUpdates,
                                 subtitle = String.format(
                                     strings.currentVersion,
-                                    BuildConfig.VERSION_NAME,
+                                    "${BuildConfig.VERSION_NAME} · ${BuildConfig.AYU_BUILD_ID}",
                                 ),
                                 icon = Icons.Filled.SystemUpdate,
                                 divider = false,

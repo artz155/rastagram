@@ -9,9 +9,9 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | Stage | Status | Evidence / next action |
 |---|---|---|
 | A00 audit | DONE | This file + updated `FEATURE_MATRIX.md` |
-| P00 profiling | PARTIAL | `docs/PERFORMANCE_REPORT.md`: 2026-11-30 recheck (1176 ms single cold start, warm p50 70 ms); emulator only, physical Redmi Note 13 Pro+ unavailable |
-| SYNC-01 read sync | TESTED | Rust read/channel/dialog updates + FFI tests; open-chat ticks repaint from a per-chat sequence; list folder refresh still full batch |
-| PERF-01 cache first | IMPLEMENTED | ChatViewModel paints SQLite before network; slow/offline UI test missing |
+| P00 profiling | PARTIAL | `docs/PERFORMANCE_REPORT.md`: 2026-11-30 automated series cold p50 931 ms (range 898-1046), warm p50 146 ms, PSS 36.7 MB; emulator only, physical Redmi Note 13 Pro+ unavailable |
+| SYNC-01 read sync | IMPLEMENTED | Rust read/channel/dialog updates + UniFFI callback + Kotlin SharedFlow; Rust callback unit test; dialog list refresh is still batch-level; no real two-client test account |
+| PERF-01 cache first | TESTED | `ChatOpenSequencer` + 4 JVM tests (slow/offline/rapid switch/cancel); ChatViewModel uses it; no on-device slow-network harness |
 | PERF-02 Compose | PARTIAL | existing startup/scroll work; new profile/music paths not profiled |
 | PERF-03 Rust/SQLite/FFI | PARTIAL | v19 indexes, prepared statements, keyset paging; 100k-message bench missing |
 | PERF-04 background | PARTIAL | foreground poll + update service; Doze/battery device run missing |

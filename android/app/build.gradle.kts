@@ -1,4 +1,7 @@
 import java.util.Properties
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 plugins {
     alias(libs.plugins.android.application)
@@ -35,6 +38,18 @@ val versionFile = rootProject.file("version.properties")
 val versionProperties = Properties().apply {
     if (versionFile.isFile) versionFile.inputStream().use { load(it) }
 }
+val projectRoot = rootProject.projectDir.parentFile
+fun gitOutput(vararg arguments: String): String = runCatching {
+    val process = ProcessBuilder("git", "-C", projectRoot.absolutePath, *arguments)
+        .redirectErrorStream(true)
+        .start()
+    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+    process.waitFor()
+    output
+}.getOrDefault("")
+val gitSha = gitOutput("rev-parse", "--short=12", "HEAD").ifBlank { "unknown" }
+val gitDirty = gitOutput("status", "--porcelain").isNotBlank()
+val buildTimestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 val configuredVersionCode = providers.gradleProperty("ayu.versionCode").orNull?.let {
     it.toIntOrNull()?.takeIf { code -> code > 0 }
         ?: error("ayu.versionCode must be a positive integer")
@@ -44,6 +59,17 @@ val configuredVersionName = providers.gradleProperty("ayu.versionName").orNull?.
         ?: error("ayu.versionName must contain only letters, digits, '.', '_' or '-'")
 } ?: versionProperties.getProperty("versionName")?.trim()
     ?.takeIf { name -> name.matches(Regex("[0-9A-Za-z._-]+")) }
+val buildInfoDir = file("build/generated/ayuBuildInfo/assets").apply { mkdirs() }
+File(buildInfoDir, "build-info.properties").writeText(
+    """
+    versionName=${configuredVersionName ?: "0.1.0"}
+    versionCode=${configuredVersionCode ?: 1}
+    buildId=${configuredVersionName ?: "0.1.0"}-$gitSha${if (gitDirty) "-dirty" else ""}-$buildTimestamp
+    gitSha=$gitSha
+    timestamp=$buildTimestamp
+    """.trimIndent() + "\n",
+)
+
 
 val homeLanResDir = file("build/generated/ayuHomeUpdate/res")
 if (homeLanHost.isNotEmpty()) {
@@ -85,6 +111,7 @@ android {
     }
 
     sourceSets.getByName("main").res.srcDir(homeLanResDir)
+    sourceSets.getByName("main").assets.srcDir(buildInfoDir)
 
     defaultConfig {
         applicationId = "com.ayurust.app"
@@ -106,6 +133,13 @@ android {
         val bundledUpdateUrl = providers.gradleProperty("ayu.updateUrl").orNull.orEmpty()
         buildConfigField("String", "AYU_UPDATE_URL", "\"$bundledUpdateUrl\"")
         buildConfigField("String", "AYU_UPDATE_LAN_HOST", "\"$homeLanHost\"")
+        buildConfigField("String", "AYU_GIT_SHA", "\"$gitSha\"")
+        buildConfigField("String", "AYU_BUILD_TIMESTAMP", "\"$buildTimestamp\"")
+        buildConfigField(
+            "String",
+            "AYU_BUILD_ID",
+            "\"${configuredVersionName ?: "0.1.0"}-$gitSha${if (gitDirty) "-dirty" else ""}-$buildTimestamp\"",
+        )
         ndk {
             // Keep only ABIs with a Rust core. JNA publishes desktop/legacy
             // ABIs; installing on a device without libayu_ffi.so would crash.

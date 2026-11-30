@@ -1,6 +1,6 @@
 # Development performance
 
-Generated: 2026-11-30T03:53:25
+Generated: 2026-11-30T04:01:49
 Session: `ses_df4f09383ffeKg1Z3zly1VLcW1`; OpenCode DB: `C:\Users\артемка\.local\share\opencode\opencode.db`.
 
 The numbers are wall-clock proxies from the OpenCode session database.
@@ -49,10 +49,35 @@ API wait, prompt processing and reasoning; reasoning is not separated.
 
 ## Bottleneck notes
 
-- Rust cross-compilation and cold Gradle configuration dominate tool time.
-- Reading whole large files repeatedly is visible as `reading`; targeted `grep` + line ranges should replace it.
-- APK/connected-test runs should be batched; do not rebuild an APK after each edit.
-- `model_generation` includes API wait and reasoning. A high share means fewer, larger
-  edits and a tighter task prompt will help more than faster local commands.
+- APK builds are the largest tool cost (~21%): batch UI/integration work and
+  build once per group. Debug compile/test tasks are enough between edits.
+- `shell_other` (~15%) is mostly emulator boot/install/wait scripts; keep one
+  emulator, start it in the background, and reuse it across a whole batch.
+- Editing (~9%) and Rust tests/builds (~13%) are the next costs. Targeted
+  line-range reads are already cheap (~0.3%); keep that discipline.
+- `model_generation` (~29%) is the main total; fewer, larger, self-contained
+  tasks reduce it more than any local compiler tweak.
+- Keep Gradle's daemon and build cache on for agent iterations; reserve
+  `--no-daemon` for clean release verification. sccache is not installed and
+  is only worth adding once multiple Rust worktrees share a target cache.
 
-Reproduce with `python scripts/dev-metrics.py --write`.
+Reproduce with `python scripts/dev-metrics.py --session <id> --write`.
+
+## Local loop measurements (2026-11-30)
+
+| Scenario | Time | Notes |
+|---|---:|---|
+| `:feature:chats:testDebugUnitTest`, warm daemon | 8 s | targeted change + tests |
+| same task, `--no-daemon` | 28 s | cold Gradle start dominates |
+| `:app:assembleDebug`, warm daemon | 58 s | after Kotlin + native integration |
+| `scripts/build-rust-android.ps1` | 3-10 min | two release ABIs; only after Rust/FFI changes |
+| signed release build | ~3 min | integration checkpoints, not every edit |
+
+The session history contained 228 APK build calls (21% of measured tool time).
+The rule is one APK build per integration group, and no APK build for
+documentation, style-only or single-file Kotlin edits.
+
+`sccache` is not installed (`Get-Command sccache` is empty). Rust already uses
+an incremental target directory and the measured Rust builds are smaller than
+APK builds; adding sccache is only justified after several parallel worktrees
+compile the same crates. Re-evaluate then.

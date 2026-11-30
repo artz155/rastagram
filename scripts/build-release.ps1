@@ -21,6 +21,8 @@ param(
     [string]$OutputDir = (Join-Path $env:USERPROFILE "Desktop\релизы приложух"),
     [string]$ApiId = "0",
     [string]$ApiHash = "",
+    [ValidateSet("universal", "arm64-v8a", "x86_64")]
+    [string]$Abi = "universal",
     [switch]$Force
 )
 
@@ -78,20 +80,36 @@ if (-not (Test-Path $gradle)) { throw "Missing Gradle wrapper: $gradle" }
 
 Push-Location $android
 try {
-    & $gradle --no-daemon --console=plain :app:assembleRelease `
-        "-Payu.versionCode=$($target.Code)" `
-        "-Payu.versionName=$($target.Name)" `
-        "-Payu.apiId=$ApiId" `
-        "-Payu.apiHash=$ApiHash"
+    if ($Abi -eq "universal") {
+        & $gradle --no-daemon --console=plain :app:assembleRelease `
+            "-Payu.versionCode=$($target.Code)" `
+            "-Payu.versionName=$($target.Name)" `
+            "-Payu.apiId=$ApiId" `
+            "-Payu.apiHash=$ApiHash"
+    } else {
+        & $gradle --no-daemon --console=plain :app:assembleRelease `
+            "-Payu.abiSplits=true" `
+            "-Payu.versionCode=$($target.Code)" `
+            "-Payu.versionName=$($target.Name)" `
+            "-Payu.apiId=$ApiId" `
+            "-Payu.apiHash=$ApiHash"
+    }
     if ($LASTEXITCODE -ne 0) { throw "Gradle release build failed" }
 } finally {
     Pop-Location
 }
 
+$buildInfo = Join-Path $android "app\build\generated\ayuBuildInfo\assets\build-info.properties"
+if (-not (Test-Path $buildInfo)) { throw "Missing generated build info: $buildInfo" }
+$buildId = (Get-Content $buildInfo | Where-Object { $_ -match '^buildId=' } | Select-Object -First 1) -replace '^buildId=', ''
+if (-not $buildId) { $buildId = "$($target.Name)-$($target.Code)" }
+$safeBuildId = $buildId -replace '[^0-9A-Za-z._-]', '_'
+
 $releaseDir = Join-Path $android "app\build\outputs\apk\release"
-$signedByGradle = Join-Path $releaseDir "app-release.apk"
-$unsigned = Join-Path $releaseDir "app-release-unsigned.apk"
-$working = Join-Path $releaseDir "app-release-signed.apk"
+$baseName = if ($Abi -eq "universal") { "app-release" } else { "app-$Abi-release" }
+$signedByGradle = Join-Path $releaseDir "$baseName.apk"
+$unsigned = Join-Path $releaseDir "$baseName-unsigned.apk"
+$working = Join-Path $releaseDir "$baseName-signed.apk"
 if (Test-Path $signedByGradle) {
     Copy-Item -LiteralPath $signedByGradle -Destination $working -Force
 } elseif (Test-Path $unsigned) {
@@ -111,7 +129,7 @@ if (Test-Path $signedByGradle) {
 }
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-$destination = Join-Path $OutputDir "AyuRust-$($target.Name)-release.apk"
+$destination = Join-Path $OutputDir "AyuRust-$safeBuildId-$Abi-release.apk"
 if ((Test-Path $destination) -and -not $Force) {
     throw "$destination already exists; pass -Force to overwrite"
 }
@@ -120,6 +138,8 @@ $item = Get-Item -LiteralPath $destination
 $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
 
 Write-Host "Version: $($target.Name) ($($target.Code))"
+Write-Host "Build ID: $buildId"
+Write-Host "ABI: $Abi"
 Write-Host "APK: $($item.FullName)"
 Write-Host "Size: $($item.Length) bytes"
 Write-Host "SHA-256: $hash"

@@ -406,6 +406,7 @@ class ChatViewModel(
     private var secondaryMetadataJob: Job? = null
     private var typingJob: Job? = null
     private var initialJob: Job? = null
+    private val openSequencer = ChatOpenSequencer<List<Message>>(viewModelScope)
 
     init {
         // Critical path: the history and the composer permission start with the
@@ -418,28 +419,24 @@ class ChatViewModel(
             }
         }
         viewModelScope.launch {
-            // Cache first: paint the locally cached page immediately. The
-            // network refresh below merges into SQLite and reloads only after
-            // it has something new, so a slow connection never produces an
-            // empty conversation.
-            loadInitial(remoteExhausted = false)
-        }
-        viewModelScope.launch {
             // Read receipt is a server side effect; it must not gate history.
             telegram.markRead(chatId)
         }
-        viewModelScope.launch {
-            // Pull the latest server page in the background. Offline simply
-            // keeps the cached page above. A failed fetch must not mark the
-            // history as exhausted.
-            val fetched = telegram.fetchHistory(chatId, pageSize).getOrNull() ?: return@launch
-            rememberPolls(fetched)
-            rememberGroups(fetched)
-            loadInitial(
-                remoteExhausted = fetched.size < pageSize,
-                showLoading = false,
-            )
-        }
+        openSequencer.open(
+            local = { loadInitial(remoteExhausted = false) },
+            remote = { telegram.fetchHistory(chatId, pageSize).getOrNull() },
+            onRemote = { fetched ->
+                // Offline and errors were already dropped by the sequencer, so
+                // reaching here means the server page is valid. A short page is
+                // the only signal that marks the history exhausted.
+                rememberPolls(fetched)
+                rememberGroups(fetched)
+                loadInitial(
+                    remoteExhausted = fetched.size < pageSize,
+                    showLoading = false,
+                )
+            },
+        )
         // Local reads: cheap, but they must not delay the history above.
         viewModelScope.launch {
             loadFilters()
@@ -2740,6 +2737,7 @@ class ChatViewModel(
     }
 
     override fun onCleared() {
+        openSequencer.cancel()
         stickerListJob?.cancel()
         cancelStickerPrefetch()
         secondaryMetadataJob?.cancel()
