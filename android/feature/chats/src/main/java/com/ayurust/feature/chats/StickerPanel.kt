@@ -1,5 +1,6 @@
 package com.ayurust.feature.chats
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,11 +38,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ayurust.data.model.Sticker
+import com.ayurust.data.model.StickerSet
 import com.ayurust.feature.chats.media.AnimatedEmojiItem
 import com.ayurust.feature.chats.media.AnimatedEmojiPicker
 import com.ayurust.feature.chats.media.AnimatedStickerImage
@@ -70,6 +74,9 @@ fun StickerPanel(
     customEmojis: List<AnimatedEmojiItem> = emptyList(),
     onEmojiPick: ((String) -> Unit)? = null,
     onCustomEmojiPick: ((documentId: Long, fallbackEmoji: String) -> Unit)? = null,
+    sets: List<StickerSet> = emptyList(),
+    activeSetId: ULong? = null,
+    onSelectSet: (StickerSet) -> Unit = {},
 ) {
     val strings = LocalUiStrings.current
     val emojiTabAvailable = onEmojiPick != null || onCustomEmojiPick != null
@@ -117,6 +124,38 @@ fun StickerPanel(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (!emojiMode && sets.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(sets, key = { it.id.toString() }) { set ->
+                        val selected = set.id == activeSetId
+                        Text(
+                            text = set.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                )
+                                .clickable { onSelectSet(set) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
             if (emojiMode && emojiTabAvailable) {
                 AnimatedEmojiPicker(
                     onPick = { item ->

@@ -267,6 +267,7 @@ fun ChatScreen(
     showSenders: Boolean = false,
     onToggleStickers: () -> Unit = {},
     onSendSticker: (com.ayurust.data.model.Sticker) -> Unit = {},
+    onSelectStickerSet: (com.ayurust.data.model.StickerSet) -> Unit = {},
     onRemoveStickerRecent: (Long) -> Unit = {},
     onLoadStickerSets: () -> Unit = {},
     onUninstallStickerSet: (com.ayurust.data.model.StickerSet) -> Unit = {},
@@ -1147,6 +1148,9 @@ fun ChatScreen(
                             onDraftChange(state.draft + emoji)
                             onEmojiUsed(emoji)
                         },
+                        sets = state.stickerSets.sets,
+                        activeSetId = state.activeStickerSetId,
+                        onSelectSet = onSelectStickerSet,
                     )
                 }
                 if (state.canPost) {

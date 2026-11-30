@@ -1235,6 +1235,7 @@ private fun ConversationRoute(
             ),
             onToggleStickers = viewModel::toggleStickerPanel,
             onSendSticker = viewModel::sendSticker,
+            onSelectStickerSet = viewModel::selectStickerSet,
             onRemoveStickerRecent = viewModel::removeStickerRecent,
             onLoadStickerSets = viewModel::loadStickerSets,
             onUninstallStickerSet = viewModel::uninstallStickerSet,

@@ -16,8 +16,9 @@ Last updated: 2026-11-30
   and a truncated cache file is deleted instead of permanently falling back to
   initials.
 * When the account has no recent stickers, the sticker panel loads the first
-  installed regular set as a fallback grid. Previewed documents are cached in
-  Rust, so tapping a sticker sends it without another server lookup.
+  installed regular set as a fallback grid. Installed sets are now browsable via
+  a chip row in the panel; each preview is cached per set, documents are cached
+  in Rust, and tapping a sticker sends it without another server lookup.
 
 ## Current increment: resilient media downloads
 

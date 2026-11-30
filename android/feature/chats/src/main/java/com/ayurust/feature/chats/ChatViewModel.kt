@@ -210,6 +210,8 @@ data class ChatUiState(
     val stickerPanelOpen: Boolean = false,
     val stickersLoading: Boolean = false,
     val stickerError: String? = null,
+    /** Installed set whose grid is shown; null means the recent/fallback grid. */
+    val activeStickerSetId: ULong? = null,
     /** Installed sticker sets shown by the manager opened from the panel. */
     val stickerSets: StickerSetsUiState = StickerSetsUiState(),
     /** Recently used emoji, newest first; drives the picker's first row. */
@@ -419,6 +421,7 @@ class ChatViewModel(
     private var stickerListJob: Job? = null
     private var stickerPrefetchJob: Job? = null
     private var stickerSetsJob: Job? = null
+    private val stickerPreviewCache = mutableMapOf<ULong, List<Sticker>>()
     private var secondaryMetadataJob: Job? = null
     private var typingJob: Job? = null
     private var initialJob: Job? = null
@@ -2266,12 +2269,73 @@ class ChatViewModel(
         }
         // The preview cache may have been evicted since the row was built.
         pruneStickerRecents()
-        if (_state.value.stickers.isEmpty()) {
-            if (!_state.value.stickersLoading) loadStickers()
+        val sets = _state.value.stickerSets.sets
+        if (sets.isEmpty()) {
+            if (!_state.value.stickerSets.loading) loadStickerSets()
+            if (_state.value.stickers.isEmpty() && !_state.value.stickersLoading) {
+                loadStickers()
+            }
+        } else if (_state.value.activeStickerSetId == null) {
+            selectStickerSet(sets.firstOrNull { !it.archived } ?: sets.firstOrNull())
+        } else if (_state.value.stickers.isEmpty()) {
+            _state.value.activeStickerSetId?.let { id ->
+                sets.firstOrNull { it.id == id }?.let(::selectStickerSet)
+            }
         } else {
             // The list survives page reloads; only its previews can be missing.
             prefetchStickerThumbs(_state.value.stickers)
         }
+    }
+
+    /**
+     * Shows one installed set in the panel. Previews are cached per set, and
+     * the Rust preview call also caches documents so a tap can send directly.
+     */
+    fun selectStickerSet(set: StickerSet?) {
+        if (set == null || set.id == _state.value.activeStickerSetId) return
+        val cached = stickerPreviewCache[set.id]
+        if (cached != null) {
+            applyStickerSet(set.id, cached)
+            return
+        }
+        _state.update { it.copy(stickersLoading = true, stickerError = null) }
+        stickerListJob?.cancel()
+        stickerListJob = viewModelScope.launch {
+            try {
+                val preview = telegram.stickerSetPreview(set.id, set.accessHash).getOrThrow()
+                val stickers = preview.stickers.map { item ->
+                    Sticker(
+                        id = item.id,
+                        emoji = item.emoji,
+                        mimeType = item.mimeType,
+                        animated = item.mimeType.contains("tgs") || item.mimeType.contains("webm"),
+                    )
+                }
+                stickerPreviewCache[set.id] = stickers
+                applyStickerSet(set.id, stickers)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        stickersLoading = false,
+                        stickerError = error.message ?: "could not load sticker set",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyStickerSet(id: ULong, stickers: List<Sticker>) {
+        _state.update { current ->
+            current.copy(
+                stickers = stickers,
+                activeStickerSetId = id,
+                stickersLoading = false,
+                stickerError = null,
+            )
+        }
+        if (_state.value.stickerPanelOpen) prefetchStickerThumbs(stickers)
     }
 
     /**
@@ -2546,6 +2610,14 @@ class ChatViewModel(
                             failure = null,
                         ),
                     )
+                }
+                if (_state.value.stickerPanelOpen) {
+                    val first = sets.firstOrNull { !it.archived } ?: sets.firstOrNull()
+                    if (first == null) {
+                        if (_state.value.stickers.isEmpty()) loadStickers()
+                    } else if (_state.value.activeStickerSetId == null) {
+                        selectStickerSet(first)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
