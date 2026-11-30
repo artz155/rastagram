@@ -11,6 +11,9 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | A00 audit | DONE | This file + updated `FEATURE_MATRIX.md` |
 | P00 profiling | PARTIAL | `docs/PERFORMANCE_REPORT.md`: 0.1.4 series cold p50 904 ms, warm p50 96 ms, PSS 38.3 MB; 0.1.7 smoke 885 ms; authorized-session PSS with chats/media/plugins not measurable (no logged-in session), so 38.3 MB is not final |
 | SYNC-01 read sync | IMPLEMENTED | Rust read/channel/dialog updates + UniFFI read/message callbacks; Kotlin bounded `UpdateSignals` (256, DROP_OLDEST) + 3 burst/stream tests; adaptive reconcile (`SyncReconcilePolicy`) + 6 tests; no real two-client account |
+| SYNC-02 folder sync | PARTIAL | `fetch_folders` + `folder_ids_for`; membership becomes complete only after SYNC-03 fetches every dialog |
+| SYNC-02A folder UI | PARTIAL | Archive, user folders, pins, counters and local search work over loaded SQLite pages; server paging and search beyond the first pages depend on SYNC-03 |
+| SYNC-03 full dialog pagination | P0, IN PROGRESS | Assigned to a dedicated executor (worktree `sync-pagination`); root cause: single 200-row `messages.getDialogs` call + single archive request; invariant list in `docs/SYNC_MATRIX.md` |
 | PERF-01 cache first | TESTED | `ChatOpenSequencer` + 4 JVM tests (slow/offline/rapid switch/cancel); ChatViewModel uses it; no on-device slow-network harness |
 | PERF-02 Compose | PARTIAL | `RefreshCoalescer` (1 running + 1 trailing page read), chat fallback 2 s → 15 s, avatar `stat` cache, reply-preview map; profiler/Compose metrics still pending |
 | PERF-03 Rust/SQLite/FFI | PARTIAL | v19 indexes, prepared statements, keyset paging; 100k-message bench missing |
