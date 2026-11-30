@@ -121,6 +121,7 @@ class DownloadListTest {
                 entry(1, status = DownloadStatus.RUNNING),
                 entry(2, status = DownloadStatus.DONE, finishedAt = 2),
                 entry(3, status = DownloadStatus.FAILED, finishedAt = 3),
+                entry(4, status = DownloadStatus.CANCELLED, finishedAt = 4),
             ),
         )
         assertEquals(listOf(1L), list.map { it.messageId })
@@ -155,6 +156,22 @@ class DownloadListTest {
             ),
         )
         assertEquals(1, count)
+    }
+
+    @Test
+    fun retryQueueIsPerChatAndOneShot() {
+        DownloadRetryQueue.reset()
+        try {
+            DownloadRetryQueue.enqueue(1L, 10L)
+            DownloadRetryQueue.enqueue(1L, 11L)
+            DownloadRetryQueue.enqueue(2L, 20L)
+
+            assertEquals(setOf(10L, 11L), DownloadRetryQueue.take(1L))
+            assertTrue(DownloadRetryQueue.take(1L).isEmpty())
+            assertEquals(setOf(20L), DownloadRetryQueue.take(2L))
+        } finally {
+            DownloadRetryQueue.reset()
+        }
     }
 
     @Test

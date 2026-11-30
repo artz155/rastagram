@@ -151,6 +151,8 @@ internal fun MessageBubble(
     reducedStickers: Boolean = false,
     selected: Boolean = false,
     voicePlayback: com.ayurust.feature.chats.VoicePlayback? = null,
+    /** A manual/auto media transfer is running for this message. */
+    downloading: Boolean = false,
     onVoiceToggle: (Message) -> Unit = {},
     onVoiceSpeed: (Message) -> Unit = {},
     /** Seek inside the active voice/audio message, in milliseconds. */
@@ -317,7 +319,7 @@ internal fun MessageBubble(
                                     onSpeed = onVoiceSpeed,
                                     onSeek = onVoiceSeek,
                                 )
-                                MediaKind.DOCUMENT -> DocumentContent(message, media)
+                                MediaKind.DOCUMENT -> DocumentContent(message, media, downloading)
                                 MediaKind.STICKER -> StickerContent(
                                     message,
                                     media,
@@ -1638,14 +1640,21 @@ private fun SpeedButton(speed: Float, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DocumentContent(message: Message, media: MediaRef) {
+private fun DocumentContent(message: Message, media: MediaRef, downloading: Boolean = false) {
     val strings = LocalUiStrings.current
     Column(Modifier.width(240.dp)) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleIcon(Icons.Filled.Description)
+            if (downloading) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                CircleIcon(Icons.Filled.Description)
+            }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(

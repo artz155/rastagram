@@ -53,6 +53,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ayurust.app.music.MusicPlayerState
 import com.ayurust.app.ui.components.TelegramProfileHeader
 import com.ayurust.app.ui.components.TelegramSectionGap
@@ -88,6 +90,7 @@ fun ProfileScreen(
     onOpenMusic: () -> Unit = {},
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
+    var avatarViewer by remember { mutableStateOf(false) }
     var editOpen by remember { mutableStateOf(false) }
     var editFirst by remember { mutableStateOf("") }
     var editLast by remember { mutableStateOf("") }
@@ -211,8 +214,14 @@ fun ProfileScreen(
                         .clip(androidx.compose.foundation.shape.CircleShape)
                         .clickable(
                             enabled = !avatarPicker.busy,
-                            onClickLabel = strings.changePhoto,
-                            onClick = avatarPicker::open,
+                            onClickLabel = if (avatarPath != null) strings.photos else strings.changePhoto,
+                            onClick = {
+                                if (avatarPath != null) {
+                                    avatarViewer = true
+                                } else {
+                                    avatarPicker.open()
+                                }
+                            },
                         ),
                     contentAlignment = androidx.compose.ui.Alignment.Center,
                 ) {
@@ -222,7 +231,7 @@ fun ProfileScreen(
                                 .data(java.io.File(avatarPath))
                                 .memoryCacheKey("self-avatar-$avatarVersion")
                                 .build(),
-                            contentDescription = strings.changePhoto,
+                            contentDescription = strings.photos,
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -249,7 +258,10 @@ fun ProfileScreen(
                             color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f),
                             modifier = Modifier
                                 .size(28.dp)
-                                .align(androidx.compose.ui.Alignment.BottomEnd),
+                                .align(androidx.compose.ui.Alignment.BottomEnd)
+                                .clickable(enabled = !avatarPicker.busy) {
+                                    avatarPicker.open()
+                                },
                         ) {
                             Icon(
                                 Icons.Filled.PhotoCamera,
@@ -325,6 +337,27 @@ fun ProfileScreen(
             )
         }
 }
+    if (avatarViewer && avatarPath != null) {
+        Dialog(
+            onDismissRequest = { avatarViewer = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(androidx.compose.ui.graphics.Color.Black)
+                    .clickable { avatarViewer = false },
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                coil.compose.AsyncImage(
+                    model = java.io.File(avatarPath),
+                    contentDescription = strings.photos,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
     if (editOpen) {
         val firstError = ProfileEditRules.firstNameError(editFirst)
         val lastError = ProfileEditRules.lastNameError(editLast)

@@ -20,6 +20,23 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 
+data class ChatListScrollPosition(val index: Int, val offset: Int)
+
+/**
+ * Remembers the chat-list scroll position while the screen is not composed.
+ * The list is disposed when a conversation opens; without this map the user
+ * would return to the top of a long list. Keyed by archive/main and folder id.
+ */
+class ChatListScrollMemory {
+    private val positions = mutableMapOf<String, ChatListScrollPosition>()
+
+    fun get(key: String): ChatListScrollPosition? = positions[key]
+
+    fun put(key: String, index: Int, offset: Int) {
+        positions[key] = ChatListScrollPosition(index.coerceAtLeast(0), offset.coerceAtLeast(0))
+    }
+}
+
 /**
  * State of the "New group" flow while the server request is in flight.
  */
@@ -94,6 +111,9 @@ class ChatListViewModel(
 
     private val _avatars = MutableStateFlow<Map<Long, String>>(emptyMap())
     val avatars: StateFlow<Map<Long, String>> = _avatars.asStateFlow()
+
+    /** Scroll offsets survive leaving the chat list for a conversation. */
+    val scrollMemory = ChatListScrollMemory()
 
     /** Chat ids whose cache directory was already checked once in this session. */
     private val probedCachedAvatars = mutableSetOf<Long>()

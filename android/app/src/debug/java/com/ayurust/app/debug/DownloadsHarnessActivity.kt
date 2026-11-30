@@ -10,8 +10,8 @@ import com.ayurust.ui.strings.ProvideUiStrings
 import com.ayurust.ui.theme.AyuTheme
 
 /**
- * Debug-only Downloads screen with three synthetic entries: one running, one
- * finished and one failed.
+ * Debug-only Downloads screen with four synthetic entries: running, finished,
+ * failed and cancelled.
  */
 class DownloadsHarnessActivity : ComponentActivity() {
 
@@ -31,6 +31,8 @@ class DownloadsHarnessActivity : ComponentActivity() {
         DownloadRegistry.finished(22L, 202L, "/cache/202.mp4", 2_048L, now = 3L)
         DownloadRegistry.started(33L, 303L, "failed file", MediaKind.DOCUMENT, now = 4L)
         DownloadRegistry.failed(33L, 303L, "network unreachable", now = 5L)
+        DownloadRegistry.started(44L, 404L, "cancelled file", MediaKind.DOCUMENT, now = 6L)
+        DownloadRegistry.cancelled(44L, 404L, now = 7L)
         setContent {
             AyuTheme(darkTheme = false) {
                 ProvideUiStrings(language = "en") {

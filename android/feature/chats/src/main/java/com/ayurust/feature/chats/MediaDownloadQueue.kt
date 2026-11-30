@@ -51,17 +51,22 @@ class MediaDownloadQueue(private val scope: CoroutineScope) {
         jobs[id]?.let { finish(id, it) }
     }
 
-    fun cancel(id: Long) {
-        val job = jobs.remove(id) ?: return
+    /** Cancels [id]; returns false when it was not running. */
+    fun cancel(id: Long): Boolean {
+        val job = jobs.remove(id) ?: return false
         job.cancel()
         _activeIds.update { it - id }
+        return true
     }
 
-    fun cancelAll() {
-        val current = jobs.values.toList()
+    /** Cancels every transfer and returns the ids that were active. */
+    fun cancelAll(): Set<Long> {
+        val current = jobs.toMap()
+        if (current.isEmpty()) return emptySet()
         jobs.clear()
-        current.forEach { it.cancel() }
+        current.values.forEach { it.cancel() }
         _activeIds.value = emptySet()
+        return current.keys
     }
 
     internal fun job(id: Long): Job? = jobs[id]

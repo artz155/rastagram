@@ -5874,7 +5874,45 @@ impl TelegramSession {
             }))
             .map_err(|error| MtError::Network(error.to_string()))?;
         match response {
-            tl::enums::messages::StickerSet::Set(set) => Ok(remote_sticker_preview(&set)),
+            tl::enums::messages::StickerSet::Set(set) => {
+                // Previewed documents become sendable without another round
+                // trip: the panel can show a set that has no recent stickers.
+                for document in &set.documents {
+                    let tl::enums::Document::Document(document) = document else {
+                        continue;
+                    };
+                    let input = tl::enums::InputDocument::Document(tl::types::InputDocument {
+                        id: document.id,
+                        access_hash: document.access_hash,
+                        file_reference: document.file_reference.clone(),
+                    });
+                    let thumbs = grammers_client::media::Document {
+                        raw: tl::types::MessageMediaDocument {
+                            nopremium: false,
+                            spoiler: false,
+                            video: false,
+                            round: false,
+                            voice: false,
+                            document: Some(tl::enums::Document::Document(document.clone())),
+                            alt_documents: None,
+                            video_cover: None,
+                            video_timestamp: None,
+                            ttl_seconds: None,
+                        },
+                    }
+                    .thumbs();
+                    self.stickers.insert(
+                        document.id,
+                        StickerEntry {
+                            input,
+                            thumbs,
+                            document: document.clone(),
+                            mime_type: document.mime_type.clone(),
+                        },
+                    );
+                }
+                Ok(remote_sticker_preview(&set))
+            }
             tl::enums::messages::StickerSet::NotModified => Err(MtError::Network(
                 "Telegram returned no sticker set for an empty hash".into(),
             )),
@@ -6714,6 +6752,18 @@ impl TelegramSession {
     /// Downloads the media attached to one message into `destination`. The
     /// caller owns the path (app-private cache) and file type.
     pub fn download_media(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        destination: &std::path::Path,
+    ) -> Result<u64, MtError> {
+        // A cached file reference can expire between the listing and the
+        // download. Fetching the message again yields a fresh reference, so one
+        // retry is enough; a persistent error still reaches the UI.
+        retry_file_reference(|| self.fetch_and_download_media(chat_id, message_id, destination))
+    }
+
+    fn fetch_and_download_media(
         &mut self,
         chat_id: i64,
         message_id: i64,
@@ -9556,6 +9606,15 @@ fn is_file_reference_error(error: &MtError) -> bool {
             if message.contains("FILE_REFERENCE_EXPIRED")
                 || message.contains("FILE_REFERENCE_INVALID")
     )
+}
+
+/// Runs `action`, retrying exactly once when Telegram rejected a stale file
+/// reference. Fetching the source message again is the refresh step.
+fn retry_file_reference<T>(mut action: impl FnMut() -> Result<T, MtError>) -> Result<T, MtError> {
+    match action() {
+        Err(error) if is_file_reference_error(&error) => action(),
+        result => result,
+    }
 }
 
 /// Wraps a raw saved-music document in the media type `download_media` takes.
@@ -14555,6 +14614,35 @@ mod tests {
         assert!(!is_file_reference_error(&MtError::Config(
             "FILE_REFERENCE_EXPIRED".into()
         )));
+    }
+
+    #[test]
+    fn stale_file_reference_is_retried_exactly_once() {
+        let mut calls = 0;
+        let size = retry_file_reference(|| {
+            calls += 1;
+            if calls == 1 {
+                Err(MtError::Network(
+                    "request error: rpc error 400: FILE_REFERENCE_EXPIRED".into(),
+                ))
+            } else {
+                Ok(4096_u64)
+            }
+        })
+        .expect("second attempt succeeds");
+        assert_eq!(4096, size);
+        assert_eq!(2, calls);
+
+        let mut other_calls = 0;
+        let error = retry_file_reference::<u64>(|| {
+            other_calls += 1;
+            Err(MtError::Network(
+                "request error: rpc error 400: DOCUMENT_INVALID".into(),
+            ))
+        })
+        .expect_err("unrelated errors are not retried");
+        assert!(error.to_string().contains("DOCUMENT_INVALID"));
+        assert_eq!(1, other_calls);
     }
 
     #[test]

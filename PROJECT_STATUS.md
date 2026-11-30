@@ -2,6 +2,37 @@
 
 Last updated: 2026-11-30
 
+## Current increment: chat composer, scroll, avatars and sticker fallback
+
+* The composer now clears locally on send, so a slow state round-trip cannot
+  leave the previous text in the field. Its minimum height grew from 48 to
+  56 dp and it accepts six lines before scrolling.
+* The chat list remembers the first visible row and pixel offset per
+  archive/main list and folder. Opening a conversation deep in the list and
+  coming back restores the exact position instead of jumping to the top.
+* Tapping a profile photo opens a full-screen viewer, for both the own profile
+  and other users; the camera badge remains the separate "change photo"
+  action. The other-user avatar now shows a progress indicator while loading,
+  and a truncated cache file is deleted instead of permanently falling back to
+  initials.
+* When the account has no recent stickers, the sticker panel loads the first
+  installed regular set as a fallback grid. Previewed documents are cached in
+  Rust, so tapping a sticker sends it without another server lookup.
+
+## Current increment: resilient media downloads
+
+* Documents and audio can be cancelled from the message menu while a transfer is
+  running; the bubble shows a spinner, and the Downloads list records `Cancelled`
+  instead of leaving a stale `Downloading` row after the chat closes.
+* Failed or cancelled rows in Settings → Data → Downloads now have **Retry**:
+  it queues a one-shot intent, opens the source chat and restarts the exact
+  message once its page is loaded. Messages outside the first page keep the
+  intent until they are loaded.
+* `download_media` in Rust now refreshes a stale `file_reference` by fetching the
+  source message again and retries the transfer exactly once; unrelated errors
+  surface immediately. The retry helper is unit-tested, along with queue
+  cancellation and the one-shot retry queue.
+
 ## Current increment: animated media, music writes and adaptive sync
 
 * A shared animated-media engine renders TGS through Lottie and opaque WebM

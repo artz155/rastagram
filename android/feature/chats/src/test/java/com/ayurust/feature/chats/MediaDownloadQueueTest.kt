@@ -40,7 +40,7 @@ class MediaDownloadQueueTest {
         runCurrent()
 
         assertEquals(setOf(1L, 2L), queue.activeIds.value)
-        queue.cancelAll()
+        assertEquals(setOf(1L, 2L), queue.cancelAll())
         assertEquals(emptySet<Long>(), queue.activeIds.value)
     }
 
@@ -97,6 +97,7 @@ class MediaDownloadQueueTest {
         runCurrent()
 
         assertTrue(queue.activeIds.value.isEmpty())
+        assertFalse(queue.cancel(1))
         assertTrue(queue.start(1) { awaitCancellation() })
         runCurrent()
         queue.cancelAll()
@@ -115,6 +116,7 @@ class MediaDownloadQueueTest {
         runCurrent()
 
         assertEquals(emptySet<Long>(), queue.activeIds.value)
+        assertTrue(queue.cancelAll().isEmpty())
         assertTrue(queue.start(1) { awaitCancellation() })
         runCurrent()
         queue.cancelAll()

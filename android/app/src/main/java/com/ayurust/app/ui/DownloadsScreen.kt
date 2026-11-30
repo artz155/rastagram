@@ -41,6 +41,7 @@ import com.ayurust.data.model.MediaKind
 import com.ayurust.feature.chats.DownloadEntry
 import com.ayurust.feature.chats.DownloadList
 import com.ayurust.feature.chats.DownloadRegistry
+import com.ayurust.feature.chats.DownloadRetryQueue
 import com.ayurust.feature.chats.DownloadStatus
 import com.ayurust.ui.strings.LocalUiStrings
 import com.ayurust.ui.components.formatByteSize
@@ -135,6 +136,7 @@ private fun DownloadRow(
             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 .format(Date(entry.finishedAt ?: entry.startedAt))
         DownloadStatus.FAILED -> entry.error ?: strings.downloadsFailed
+        DownloadStatus.CANCELLED -> strings.downloadsCancelled
     }
     Row(
         modifier = Modifier
@@ -176,7 +178,12 @@ private fun DownloadRow(
             DownloadStatus.DONE -> TextButton(
                 onClick = { onOpenChat(entry.chatId, entry.messageId) },
             ) { Text(strings.downloadsOpenChat) }
-            DownloadStatus.FAILED -> Unit
+            DownloadStatus.FAILED, DownloadStatus.CANCELLED -> TextButton(
+                onClick = {
+                    DownloadRetryQueue.enqueue(entry.chatId, entry.messageId)
+                    onOpenChat(entry.chatId, entry.messageId)
+                },
+            ) { Text(strings.downloadsRetry) }
         }
         if (entry.status != DownloadStatus.RUNNING) {
             IconButton(

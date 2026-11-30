@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +82,9 @@ import com.ayurust.data.model.Presence
 import com.ayurust.data.model.UserProfile
 import com.ayurust.ui.components.InitialsAvatar
 import com.ayurust.ui.strings.LocalUiStrings
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -123,6 +127,8 @@ fun UserProfileScreen(
     var error by remember(chatId) { mutableStateOf<String?>(null) }
     var attempt by remember(chatId) { mutableIntStateOf(0) }
     var avatar by remember(chatId) { mutableStateOf<ImageBitmap?>(null) }
+    var avatarLoading by remember(chatId) { mutableStateOf(false) }
+    var avatarViewer by remember(chatId) { mutableStateOf(false) }
     var muteBusy by remember(chatId) { mutableStateOf(false) }
     // The dialog row may be outside the paged chat list (deep link), so the
     // result of the last toggle wins over `chat.muted` until this screen closes.
@@ -163,6 +169,7 @@ fun UserProfileScreen(
     // the initials avatar, never an error screen.
     LaunchedEffect(profile?.userId) {
         if (profile == null || avatar != null) return@LaunchedEffect
+        avatarLoading = true
         val file = File(container.appContext.cacheDir, "avatars/$chatId.jpg")
         avatar = withContext(Dispatchers.IO) {
             if (!file.isFile || file.length() == 0L) {
@@ -171,12 +178,16 @@ fun UserProfileScreen(
                         .getOrDefault(false)
                 }
             }
-            if (file.isFile && file.length() > 0L) {
+            val decoded = if (file.isFile && file.length() > 0L) {
                 BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
             } else {
                 null
             }
+            // A truncated cache entry must not persist as a permanent blank.
+            if (decoded == null && file.isFile) file.delete()
+            decoded
         }
+        avatarLoading = false
     }
 
     Scaffold(
@@ -205,6 +216,7 @@ fun UserProfileScreen(
                     chatKind = chat?.kind,
                     profile = current,
                     avatar = avatar,
+                    avatarLoading = avatarLoading,
                     avatarColor = chat?.avatarColor ?: 0,
                     muted = muted,
                     muteBusy = muteBusy,
@@ -218,6 +230,7 @@ fun UserProfileScreen(
                     onSendMessage = onSendMessage,
                     onOpenChat = onOpenChat,
                     onOpenMessage = onOpenMessage,
+                    onAvatarClick = { avatarViewer = true },
                     onBlockClick = { blockConfirm = true },
                     onReport = { reportConfirm = true },
                     reportBusy = reportBusy,
@@ -272,6 +285,27 @@ fun UserProfileScreen(
         }
     }
 
+    if (avatarViewer && avatar != null) {
+        Dialog(
+            onDismissRequest = { avatarViewer = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(androidx.compose.ui.graphics.Color.Black)
+                    .clickable { avatarViewer = false },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = avatar!!,
+                    contentDescription = strings.photos,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
     if (reportConfirm) {
         AlertDialog(
             onDismissRequest = { if (!reportBusy) reportConfirm = false },
@@ -358,6 +392,7 @@ private fun ProfileContent(
     chatKind: ChatKind?,
     profile: UserProfile,
     avatar: ImageBitmap?,
+    avatarLoading: Boolean,
     avatarColor: Int,
     muted: Boolean,
     muteBusy: Boolean,
@@ -371,6 +406,7 @@ private fun ProfileContent(
     onSendMessage: () -> Unit,
     onOpenChat: (Long, String) -> Unit,
     onOpenMessage: (Long, Long, String) -> Unit,
+    onAvatarClick: () -> Unit,
     onBlockClick: () -> Unit,
     onToggleContact: () -> Unit,
     onReport: () -> Unit,
@@ -411,17 +447,29 @@ private fun ProfileContent(
                 }
             },
         ) {
-            if (avatar != null) {
-                Image(
-                    bitmap = avatar,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(96.dp)
-                        .clip(CircleShape),
-                    contentScale = ContentScale.Crop,
-                )
-            } else {
-                InitialsAvatar(title = profile.name, color = avatarColor, size = 96.dp)
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = avatar != null, onClick = onAvatarClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (avatar != null) {
+                    Image(
+                        bitmap = avatar!!,
+                        contentDescription = strings.photos,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    InitialsAvatar(title = profile.name, color = avatarColor, size = 96.dp)
+                }
+                if (avatarLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
             }
         }
         Row(

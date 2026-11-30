@@ -18,7 +18,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | PERF-02 Compose | PARTIAL | `RefreshCoalescer` (1 running + 1 trailing page read), chat fallback 2 s → 15 s, avatar `stat` cache, reply-preview map; profiler/Compose metrics still pending |
 | PERF-03 Rust/SQLite/FFI | PARTIAL | v19 indexes, prepared statements, keyset paging; 100k-message bench missing |
 | PERF-04 background | PARTIAL | foreground poll + update service; reconcile 60 s quiet / max 180 s under events; Doze/battery device run missing |
-| MEDIA-01 cache/downloads | PARTIAL | quota + registry; retry/cancel/file_reference coverage incomplete |
+| MEDIA-01 cache/downloads | IMPLEMENTED | quota + registry; cancel from the message menu, cancelled rows on chat close, one-tap retry from Downloads (one-shot queue), `file_reference` refresh + single retry in `download_media`; physical-device verification pending |
 | ANIM-01 animated engine | PARTIAL | shared format/scheduler/engine for TGS (Lottie) and opaque WebM (ExoPlayer pool 3), RAM 24 MB, visible-only decoding; full TGS/WebM sticker + custom-emoji download; WebM alpha unsupported |
 | EMOJI-01 custom emoji | PARTIAL | static fallback + full TGS/WebM download/render; emoji picker with categories/search wired into draft; custom-emoji entity insertion pending |
 | STICKER-01 sticker speed | PARTIAL | lazy panel/cache/preview; animated engine with pooled decoders; full sticker download via `upload.getFile` with grammers fallback |

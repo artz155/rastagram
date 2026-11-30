@@ -193,6 +193,9 @@ fun ChatListScreen(
     folders: List<com.ayurust.data.model.Folder> = emptyList(),
     selectedFolderId: Long? = null,
     onSelectFolder: (Long?) -> Unit = {},
+    /** Restores the list after the chat screen covered it. */
+    scrollPosition: (String) -> ChatListScrollPosition? = { null },
+    onScrollPositionChange: (String, Int, Int) -> Unit = { _, _, _ -> },
     folderCountersVisible: Boolean = true,
     folderIconsVisible: Boolean = true,
     folderTabMode: FolderTabMode = FolderTabMode.ICONS_AND_TITLES,
@@ -541,6 +544,8 @@ fun ChatListScreen(
                         pageFolderId = pages.getOrNull(page),
                         state = state,
                         query = query,
+                        scrollPosition = scrollPosition,
+                        onScrollPositionChange = onScrollPositionChange,
                         searchResults = searchResults,
                         avatars = avatars,
                         avatarState = avatarState,
@@ -950,6 +955,8 @@ private fun ChatPage(
     pageFolderId: Long?,
     state: ChatListState,
     query: String,
+    scrollPosition: (String) -> ChatListScrollPosition? = { null },
+    onScrollPositionChange: (String, Int, Int) -> Unit = { _, _, _ -> },
     searchResults: List<Chat>? = null,
     avatars: Map<Long, String>,
     avatarState: androidx.compose.runtime.State<Map<Long, String>>? = null,
@@ -973,7 +980,21 @@ private fun ChatPage(
     onTogglePin: (Chat) -> Unit = {},
     onToggleMute: (Chat) -> Unit = {},
 ) {
-    val listState = rememberLazyListState()
+    val scrollKey = "${if (state.archived) "archive" else "main"}:${pageFolderId ?: 0L}"
+    val initialScroll = remember(scrollKey) { scrollPosition(scrollKey) }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScroll?.index ?: 0,
+        initialFirstVisibleItemScrollOffset = initialScroll?.offset ?: 0,
+    )
+    DisposableEffect(listState, scrollKey) {
+        onDispose {
+            onScrollPositionChange(
+                scrollKey,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+            )
+        }
+    }
     val motionEnabled = LocalAyuMotionEnabled.current
     val strings = LocalUiStrings.current
     val filtered = remember(state.chats, query, pageFolderId, searchResults) {

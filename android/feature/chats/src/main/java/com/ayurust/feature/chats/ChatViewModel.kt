@@ -124,6 +124,8 @@ data class ChatUiState(
     val draft: String = "",
     val replyingTo: Message? = null,
     val downloaded: DownloadedMedia? = null,
+    /** Message ids with a media transfer currently running in this chat. */
+    val downloadingIds: Set<Long> = emptySet(),
     /** Cached thumbnail path per message id; filled for each loaded page. */
     val thumbnails: Map<Long, String> = emptyMap(),
     /** Photo opened in the in-app viewer, `null` when the viewer is closed. */
@@ -423,6 +425,11 @@ class ChatViewModel(
     private val openSequencer = ChatOpenSequencer<List<Message>>(viewModelScope)
 
     init {
+        viewModelScope.launch {
+            mediaDownloads.activeIds.collect { ids ->
+                _state.update { it.copy(downloadingIds = ids) }
+            }
+        }
         // Critical path: the history and the composer permission start with the
         // screen. Everything else only decorates it (see ChatStartupPolicy).
         viewModelScope.launch {
@@ -725,6 +732,7 @@ class ChatViewModel(
                 callbackAlert = _state.value.callbackAlert,
                 externalUrl = _state.value.externalUrl,
                 pendingInlineKeys = _state.value.pendingInlineKeys,
+                downloadingIds = _state.value.downloadingIds,
             )
         } else {
             _state.update { it.copy(loading = false, error = null) }
@@ -762,10 +770,12 @@ class ChatViewModel(
                     callbackAlert = _state.value.callbackAlert,
                     externalUrl = _state.value.externalUrl,
                     pendingInlineKeys = _state.value.pendingInlineKeys,
+                    downloadingIds = _state.value.downloadingIds,
                 )
                 prefetchThumbnails(page.messages)
                 autoTranslateIncoming(messages)
                 loadCustomEmoji(messages)
+                retryPendingDownloads(messages)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -1209,6 +1219,26 @@ class ChatViewModel(
             }
         }
         if (!started) return
+    }
+
+    /** Cancels a running transfer and marks it as cancelled in Downloads. */
+    fun cancelDownload(message: Message) {
+        if (!mediaDownloads.cancel(message.id)) return
+        DownloadRegistry.cancelled(chatId, message.id)
+    }
+
+    /**
+     * Consumes a one-shot retry intent from the Downloads screen. Messages
+     * outside the first page keep their intent for a later load.
+     */
+    private fun retryPendingDownloads(messages: List<Message>) {
+        val pending = DownloadRetryQueue.take(chatId)
+        if (pending.isEmpty()) return
+        val loaded = messages.filter { it.id in pending && it.media != null }
+        (pending - loaded.map { it.id }.toSet()).forEach { id ->
+            DownloadRetryQueue.enqueue(chatId, id)
+        }
+        loaded.forEach(::download)
     }
 
     /** Clears the pending external open and closes the in-app photo viewer. */
@@ -2253,14 +2283,25 @@ class ChatViewModel(
         stickerListJob?.cancel()
         stickerListJob = viewModelScope.launch {
             try {
-                val stickers = telegram.recentStickers().getOrThrow().distinctBy { it.id }
-                runCatching { repository.saveSetting(StickerListCache.KEY, StickerListCache.encode(stickers)) }
+                val recent = telegram.recentStickers().getOrThrow().distinctBy { it.id }
+                val fallback = if (recent.isEmpty()) loadFallbackStickers() else emptyList()
+                val stickers = if (recent.isEmpty()) fallback else recent
+                if (recent.isNotEmpty()) {
+                    runCatching {
+                        repository.saveSetting(StickerListCache.KEY, StickerListCache.encode(recent))
+                    }
+                }
                 // Directory listing is small but it is still disk I/O.
                 val cached = withContext(Dispatchers.IO) { stickerCache.cachedPaths() }
                 _state.update { current ->
                     current.copy(
                         stickers = stickers,
                         stickersLoading = false,
+                        stickerError = if (stickers.isEmpty() && recent.isEmpty()) {
+                            "no recent stickers and no regular set to show"
+                        } else {
+                            null
+                        },
                         stickerThumbs = current.stickerThumbs + stickers.mapNotNull { sticker ->
                             cached[sticker.id]?.let { path -> sticker.id to path }
                         },
@@ -2277,6 +2318,28 @@ class ChatViewModel(
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Fallback grid for accounts whose recent-sticker list is empty: show the
+     * first installed regular set instead of an empty panel. The preview call
+     * also caches the documents in Rust, so tapping one can send it.
+     */
+    private suspend fun loadFallbackStickers(): List<Sticker> {
+        val sets = runCatching { telegram.stickerSets().getOrThrow() }.getOrNull()
+            ?: return emptyList()
+        val set = sets.firstOrNull { !it.archived } ?: return emptyList()
+        val preview = runCatching {
+            telegram.stickerSetPreview(set.id, set.accessHash).getOrThrow()
+        }.getOrNull() ?: return emptyList()
+        return preview.stickers.map { item ->
+            Sticker(
+                id = item.id,
+                emoji = item.emoji,
+                mimeType = item.mimeType,
+                animated = item.mimeType.contains("tgs") || item.mimeType.contains("webm"),
+            )
         }
     }
 
@@ -2815,7 +2878,9 @@ class ChatViewModel(
         anonymousForwardJob?.cancel()
         stopVoicePlayback()
         voiceRecorder.cancel()
-        mediaDownloads.cancelAll()
+        mediaDownloads.cancelAll().forEach { messageId ->
+            DownloadRegistry.cancelled(chatId, messageId)
+        }
         super.onCleared()
     }
 

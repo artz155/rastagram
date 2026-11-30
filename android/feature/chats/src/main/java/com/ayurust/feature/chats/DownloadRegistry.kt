@@ -22,7 +22,7 @@ data class DownloadEntry(
     val key: String get() = "$chatId:$messageId"
 }
 
-enum class DownloadStatus { RUNNING, DONE, FAILED }
+enum class DownloadStatus { RUNNING, DONE, FAILED, CANCELLED }
 
 /**
  * Pure ordering/merge rules for [DownloadRegistry].
@@ -81,6 +81,33 @@ object DownloadList {
 
     fun activeCount(entries: List<DownloadEntry>): Int =
         entries.count { it.status == DownloadStatus.RUNNING }
+}
+
+/**
+ * One-shot retry intents for the Downloads screen. The screen can only open a
+ * chat; the chat ViewModel consumes the intent for its own id once history is
+ * loaded, so a failed global entry restarts with one tap.
+ */
+object DownloadRetryQueue {
+    private val pending = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun enqueue(chatId: Long, messageId: Long) {
+        pending += "$chatId:$messageId"
+    }
+
+    fun take(chatId: Long): Set<Long> {
+        val prefix = "$chatId:"
+        val ids = pending
+            .filter { it.startsWith(prefix) }
+            .mapNotNull { it.removePrefix(prefix).toLongOrNull() }
+            .toSet()
+        ids.forEach { pending.remove("$chatId:$it") }
+        return ids
+    }
+
+    fun reset() {
+        pending.clear()
+    }
 }
 
 /**
@@ -150,6 +177,22 @@ object DownloadRegistry {
                 messageId,
                 DownloadStatus.FAILED,
                 error = error,
+                now = now,
+            )
+        }
+    }
+
+    fun cancelled(
+        chatId: Long,
+        messageId: Long,
+        now: Long = System.currentTimeMillis(),
+    ) {
+        _entries.update { current ->
+            DownloadList.updateStatus(
+                current,
+                chatId,
+                messageId,
+                DownloadStatus.CANCELLED,
                 now = now,
             )
         }

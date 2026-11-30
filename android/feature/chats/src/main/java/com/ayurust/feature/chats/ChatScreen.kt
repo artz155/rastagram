@@ -193,6 +193,7 @@ fun ChatScreen(
     onDelete: (Message) -> Unit,
     onDownload: (Message) -> Unit,
     onDownloadHandled: () -> Unit,
+    onCancelDownload: (Message) -> Unit = {},
     onCancelReply: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1022,6 +1023,7 @@ fun ChatScreen(
                                                         lessRoundedTextBubbles = lessRoundedTextBubbles,
                                                         reducedStickers = reducedStickers,
                                                         voicePlayback = state.voicePlayback,
+                    downloading = message.id in state.downloadingIds,
                                                         onVoiceToggle = onToggleVoice,
                                                         onVoiceSpeed = onVoiceSpeed,
                                                         onVoiceSeek = onVoiceSeek,
@@ -1492,12 +1494,19 @@ fun ChatScreen(
                         ) { Text(strings.clearHistory) }
                     }
                     if (target.media != null) {
+                        val downloading = target.id in state.downloadingIds
                         TextButton(
                             onClick = {
-                                onDownload(target)
+                                if (downloading) {
+                                    onCancelDownload(target)
+                                } else {
+                                    onDownload(target)
+                                }
                                 actionTarget = null
                             },
-                        ) { Text("Download") }
+                        ) {
+                            Text(if (downloading) strings.cancelDownload else strings.downloadAction)
+                        }
                     }
                 }
             },
@@ -2402,7 +2411,7 @@ private fun Composer(
                             onDraftChange(value.text)
                         },
                         modifier = Modifier.weight(1f).focusRequester(composerFocus),
-                        maxLines = 5,
+                        maxLines = 6,
                         enabled = !sending,
                         textStyle = inputStyle.copy(
                             color = if (sending) colors.onSurfaceVariant else colors.onSurface,
@@ -2411,10 +2420,10 @@ private fun Composer(
                         decorationBox = { innerTextField ->
                             Box(
                                 modifier = Modifier.fillMaxWidth()
-                                    .heightIn(min = 48.dp)
+                                    .heightIn(min = 56.dp)
                                     .background(colors.surfaceContainer, inputShape)
                                     .border(1.dp, colors.outlineVariant, inputShape)
-                                    .padding(horizontal = 15.dp, vertical = 11.dp),
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 if (draft.isEmpty()) {
@@ -2478,7 +2487,13 @@ private fun Composer(
                     val submitDraft = {
                         val body = composerValue.text.trim()
                         if (body.isNotEmpty()) {
-                            if (!sending) onSend(body)
+                            if (!sending) {
+                                // Clear the field immediately; the state draft is
+                                // also cleared by the ViewModel, but a pending
+                                // recomposition must not leave stale text behind.
+                                composerValue = TextFieldValue("")
+                                onSend(body)
+                            }
                         } else {
                             requestVoice()
                         }
