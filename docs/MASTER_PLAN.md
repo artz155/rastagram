@@ -13,7 +13,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | SYNC-01 read sync | IMPLEMENTED | Rust read/channel/dialog updates + UniFFI read/message callbacks; Kotlin bounded `UpdateSignals` (256, DROP_OLDEST) + 3 burst/stream tests; adaptive reconcile (`SyncReconcilePolicy`) + 6 tests; no real two-client account |
 | SYNC-02 folder sync | PARTIAL | `fetch_folders` + `folder_ids_for`; membership becomes complete only after SYNC-03 fetches every dialog |
 | SYNC-02A folder UI | PARTIAL | Archive, user folders, pins, counters and local search work over loaded SQLite pages; server paging and search beyond the first pages depend on SYNC-03 |
-| SYNC-03 full dialog pagination | IMPLEMENTED | Cursor pages for folder 0 + archive, per-page SQLite transaction, cache-first background loop, full-cache search, diagnostics; Rust/JVM tests cover 0–10000 rows, errors, resume, restart, concurrent guards; real 1000-dialog account run pending |
+| SYNC-03 full dialog pagination | IMPLEMENTED | Cursor pages for folder 0 + archive, per-page SQLite transaction, cache-first background loop, full-cache search, diagnostics; Rust/JVM tests cover 0–10000 rows (including 5000), errors, resume, restart, concurrent guards; 94/94 instrumentation includes a 1000-row scroll-to-last; real 1000-dialog account/device run pending |
 | PERF-01 cache first | TESTED | `ChatOpenSequencer` + 4 JVM tests (slow/offline/rapid switch/cancel); ChatViewModel uses it; no on-device slow-network harness |
 | PERF-02 Compose | PARTIAL | `RefreshCoalescer` (1 running + 1 trailing page read), chat fallback 2 s → 15 s, avatar `stat` cache, reply-preview map; profiler/Compose metrics still pending |
 | PERF-03 Rust/SQLite/FFI | PARTIAL | v19 indexes, prepared statements, keyset paging; 100k-message bench missing |
@@ -36,7 +36,7 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | SECURITY-01 | PARTIAL | PIN throttle with persisted backoff + SAF byte caps + late-response generation tokens; 0 lint errors, unit tests; physical reboot/clock test pending |
 | BUILD-01 versioning | DONE | `android/version.properties`, `scripts/build-release.ps1` |
 | BUILD-02 APK | PARTIAL | 0.1.8 universal 95,104,549 B / arm 54,110,621 B / x86 56,469,872 B, versionCode 9, signed; names `<version> uni|arm|x86.apk`; release update kept data; debug-package update in `Desktop\AyuRust-debug-update\0.1.8 debug-update.apk` updates `com.ayurust.app.debug` in place; physical-device session test pending |
-| QA-01 regressions | PARTIAL | Rust 336, JVM core 81 / app 322 / chats 666, instrumentation 93/93, lint 0; physical install/update and authorized-session memory still pending |
+| QA-01 regressions | PARTIAL | Rust 347, JVM core 90 / app 322 / chats 666, instrumentation 94/94 (includes 1000-dialog scroll), lint 0; physical install/update and authorized-session memory still pending |
 | QA-02 AyuGram comparison | BLOCKED | physical device and owner's build required |
 
 ## A00 subsystem audit
