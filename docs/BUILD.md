@@ -165,6 +165,28 @@ APKs never share a name.
 
 ## Release signing
 
+## Update-channel compatibility
+
+An update only replaces the existing app when **package name, signing key and a
+higher versionCode** all match. The normal release package is
+`com.ayurust.app`; debug builds use `com.ayurust.app.debug` and therefore live in
+a separate data directory with a separate session. Never change the release
+package or signing key after a public build.
+
+If the previous install is the debug package, build a one-off update with the
+same package instead of asking the user to log in again:
+
+```powershell
+.\scripts\build-release.ps1 -Bump none -Force -ApplicationId com.ayurust.app.debug `
+  -OutputDir "$env:USERPROFILE\Desktop\релизы приложух\debug-updates"
+```
+
+It is signed with the same local key, keeps the debug package's data directory
+and updates its session in place. Do not put this file into the normal release
+folder: that folder keeps only `uni/arm/x86` for the public package.
+
+## Release signing
+
 Release builds are unsigned unless `android/keystore.properties` exists. Copy
 `android/keystore.properties.example`, create a keystore outside version
 control, and fill in:

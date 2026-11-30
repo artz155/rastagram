@@ -24,6 +24,7 @@ param(
     [string]$ApiHash = "",
     [ValidateSet("universal", "arm64-v8a", "x86_64")]
     [string]$Abi = "universal",
+    [string]$ApplicationId = "",
     [switch]$Force
 )
 
@@ -81,8 +82,10 @@ if (-not (Test-Path $gradle)) { throw "Missing Gradle wrapper: $gradle" }
 
 Push-Location $android
 try {
+    $applicationArgs = if ($ApplicationId) { @("-Payu.applicationId=$ApplicationId") } else { @() }
     if ($Abi -eq "universal") {
         & $gradle --no-daemon --console=plain :app:assembleRelease `
+            @applicationArgs `
             "-Payu.versionCode=$($target.Code)" `
             "-Payu.versionName=$($target.Name)" `
             "-Payu.apiId=$ApiId" `
@@ -90,6 +93,7 @@ try {
     } else {
         & $gradle --no-daemon --console=plain :app:assembleRelease `
             "-Payu.abiSplits=true" `
+            @applicationArgs `
             "-Payu.versionCode=$($target.Code)" `
             "-Payu.versionName=$($target.Name)" `
             "-Payu.apiId=$ApiId" `

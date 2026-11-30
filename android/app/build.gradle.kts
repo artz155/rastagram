@@ -61,11 +61,16 @@ val configuredVersionName = providers.gradleProperty("ayu.versionName").orNull?.
         ?: error("ayu.versionName must contain only letters, digits, '.', '_' or '-'")
 } ?: versionProperties.getProperty("versionName")?.trim()
     ?.takeIf { name -> name.matches(Regex("[0-9A-Za-z._-]+")) }
+val configuredApplicationId = providers.gradleProperty("ayu.applicationId").orNull?.let {
+    it.trim().takeIf { name -> name.matches(Regex("[A-Za-z0-9._]+")) }
+        ?: error("ayu.applicationId must contain only letters, digits, '.' or '_'")
+} ?: "com.ayurust.app"
 val buildInfoDir = file("build/generated/ayuBuildInfo/assets").apply { mkdirs() }
 File(buildInfoDir, "build-info.properties").writeText(
     """
     versionName=${configuredVersionName ?: "0.1.0"}
     versionCode=${configuredVersionCode ?: 1}
+    applicationId=$configuredApplicationId
     buildId=${configuredVersionName ?: "0.1.0"}-$gitSha${if (gitDirty) "-dirty" else ""}-$buildTimestamp
     gitSha=$gitSha
     timestamp=$buildTimestamp
@@ -116,7 +121,7 @@ android {
     sourceSets.getByName("main").assets.srcDir(buildInfoDir)
 
     defaultConfig {
-        applicationId = "com.ayurust.app"
+        applicationId = configuredApplicationId
         minSdk = 26
         targetSdk = 35
         versionCode = configuredVersionCode ?: 1
