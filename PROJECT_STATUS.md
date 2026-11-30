@@ -80,6 +80,10 @@ Last updated: 2026-11-30
   5000), mid-sync failures, resume, restart, duplicates, concurrent sync guards
   and a 1000-row instrumentation scroll to the oldest chat. A real 1000-dialog
   account/device run is still required.
+* 0.1.12 adds installed-set tabs to the sticker panel; verification: Rust 349,
+  JVM core 91 / app 322 / chats 670, instrumentation **95/95**, lint 0, release
+  smoke 733 ms. Published:
+  `https://github.com/artz155/rastagram/releases/tag/v0.1.12` (versionCode 13).
 * 0.1.11 verification: Rust 349, JVM core 91 / app 322 / chats 670,
   instrumentation **95/95**, lint 0 in app/feature/core-ui/core-data.
   The complete signed triple is in the release folder (versionCode 12).
