@@ -50,6 +50,15 @@ pub struct Store {
     schema_version: i64,
 }
 
+/// One dialog as produced by a server sync page. `folder_ids = None` means the
+/// folder definitions were unavailable and the cached membership must survive.
+#[derive(Debug, Clone)]
+pub struct DialogSyncRow {
+    pub chat: ChatSummary,
+    pub folder_ids: Option<Vec<i64>>,
+    pub message: Option<Message>,
+}
+
 impl Store {
     pub fn open(path: &Path) -> StorageResult<Self> {
         if let Some(parent) = path.parent() {
@@ -147,40 +156,7 @@ impl Store {
     // ---------------------------------------------------------------- chats
 
     pub fn upsert_chat(&mut self, chat: &ChatSummary, updated_at: i64) -> StorageResult<()> {
-        exec_cached(
-            &self.conn,
-            "INSERT INTO chats (id, kind, title, last_message_preview, last_message_ts,
-                                last_message_id, unread_count, pinned, muted, archived,
-                                avatar_color, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-             ON CONFLICT(id) DO UPDATE SET
-                kind = excluded.kind,
-                title = excluded.title,
-                last_message_preview = excluded.last_message_preview,
-                last_message_ts = excluded.last_message_ts,
-                last_message_id = excluded.last_message_id,
-                unread_count = excluded.unread_count,
-                pinned = excluded.pinned,
-                muted = excluded.muted,
-                archived = excluded.archived,
-                avatar_color = excluded.avatar_color,
-                updated_at = excluded.updated_at",
-            params![
-                chat.id,
-                chat.kind.as_str(),
-                chat.title,
-                chat.last_message_preview,
-                chat.last_message_ts,
-                chat.last_message_id,
-                chat.unread_count,
-                chat.pinned as i64,
-                chat.muted as i64,
-                chat.archived as i64,
-                chat.avatar_color,
-                updated_at,
-            ],
-        )?;
-        Ok(())
+        upsert_chat_conn(&self.conn, chat, updated_at)
     }
 
     pub fn chat(&self, id: i64) -> StorageResult<Option<ChatSummary>> {
@@ -223,6 +199,37 @@ impl Store {
         Ok(self
             .conn
             .query_row("SELECT COUNT(*) FROM chats", [], |row| row.get(0))?)
+    }
+
+    /// Applies one server dialog page in a single transaction: rows, last
+    /// messages, folder memberships, and (on the first page) the pinned order
+    /// and folder definitions. A failure rolls the whole page back, so a retry
+    /// cannot leave a half-applied page behind.
+    pub fn apply_dialog_page(
+        &mut self,
+        rows: &[DialogSyncRow],
+        pinned: &[i64],
+        folders: Option<&[FolderSummary]>,
+        updated_at: i64,
+    ) -> StorageResult<usize> {
+        let tx = self.conn.transaction()?;
+        for row in rows {
+            upsert_chat_conn(&tx, &row.chat, updated_at)?;
+            if let Some(folder_ids) = &row.folder_ids {
+                set_chat_folders_conn(&tx, row.chat.id, folder_ids)?;
+            }
+            if let Some(message) = &row.message {
+                insert_message_tx(&tx, message)?;
+            }
+        }
+        if !pinned.is_empty() {
+            apply_pinned_order_tx(&tx, pinned)?;
+        }
+        if let Some(folders) = folders {
+            replace_folders_tx(&tx, folders)?;
+        }
+        tx.commit()?;
+        Ok(rows.len())
     }
 
     pub fn set_unread(&mut self, chat_id: i64, unread: u32) -> StorageResult<bool> {
@@ -298,12 +305,7 @@ impl Store {
     /// the next session.
     pub fn apply_pinned_order(&mut self, order: &[i64]) -> StorageResult<()> {
         let tx = self.conn.transaction()?;
-        exec_cached(&tx, "UPDATE chats SET pin_order = 0", [])?;
-        let mut stmt = tx.prepare("UPDATE chats SET pin_order = ?2, pinned = 1 WHERE id = ?1")?;
-        for (index, chat_id) in order.iter().enumerate() {
-            stmt.execute(params![chat_id, index as i64])?;
-        }
-        drop(stmt);
+        apply_pinned_order_tx(&tx, order)?;
         tx.commit()?;
         Ok(())
     }
@@ -313,21 +315,7 @@ impl Store {
     /// error-prone than diffing.
     pub fn replace_folders(&mut self, folders: &[FolderSummary]) -> StorageResult<()> {
         let tx = self.conn.transaction()?;
-        exec_cached(&tx, "DELETE FROM dialog_folders", [])?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO dialog_folders (id, title, emoticon, sort_order)
-                 VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            for folder in folders {
-                stmt.execute(params![
-                    folder.id,
-                    folder.title,
-                    folder.emoticon,
-                    folder.sort_order
-                ])?;
-            }
-        }
+        replace_folders_tx(&tx, folders)?;
         tx.commit()?;
         Ok(())
     }
@@ -387,11 +375,7 @@ impl Store {
 
     /// Stores the folder membership resolved during one sync pass.
     pub fn set_chat_folders(&mut self, chat_id: i64, folder_ids: &[i64]) -> StorageResult<bool> {
-        Ok(exec_cached(
-            &self.conn,
-            "UPDATE chats SET folder_ids = ?2 WHERE id = ?1",
-            params![chat_id, encode_folder_ids(folder_ids)],
-        )? > 0)
+        set_chat_folders_conn(&self.conn, chat_id, folder_ids)
     }
 
     /// Same as [`Store::list_dialogs`], restricted to one folder.
@@ -418,6 +402,42 @@ impl Store {
             chats.push(row??);
         }
         Ok(chats)
+    }
+
+    /// Local dialog search over the whole SQLite cache (not just the currently
+    /// loaded chat-list page). Matches the title and the last message preview.
+    pub fn search_dialogs(
+        &self,
+        query: &str,
+        archived: bool,
+        limit: u16,
+    ) -> StorageResult<Vec<ChatSummary>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let escaped = query
+            .replace('!', "!!")
+            .replace('%', "!%")
+            .replace('_', "!_");
+        let pattern = format!("%{escaped}%");
+        let limit = limit.clamp(1, 200) as i64;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids
+             FROM chats
+             WHERE archived = ?1
+               AND (title LIKE ?2 ESCAPE '!' OR last_message_preview LIKE ?2 ESCAPE '!')
+             ORDER BY pinned DESC, pin_order ASC, last_message_ts DESC,
+                      last_message_id DESC, id DESC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![archived as i64, pattern, limit], map_chat)?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row??);
+        }
+        Ok(result)
     }
 
     /// Drops every cached message of a chat and resets its preview/counters.
@@ -1086,6 +1106,81 @@ fn exec_cached(
     params: impl rusqlite::Params,
 ) -> rusqlite::Result<usize> {
     conn.prepare_cached(sql)?.execute(params)
+}
+
+fn upsert_chat_conn(conn: &Connection, chat: &ChatSummary, updated_at: i64) -> StorageResult<()> {
+    exec_cached(
+        conn,
+        "INSERT INTO chats (id, kind, title, last_message_preview, last_message_ts,
+                            last_message_id, unread_count, pinned, muted, archived,
+                            avatar_color, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(id) DO UPDATE SET
+            kind = excluded.kind,
+            title = excluded.title,
+            last_message_preview = excluded.last_message_preview,
+            last_message_ts = excluded.last_message_ts,
+            last_message_id = excluded.last_message_id,
+            unread_count = excluded.unread_count,
+            pinned = excluded.pinned,
+            muted = excluded.muted,
+            archived = excluded.archived,
+            avatar_color = excluded.avatar_color,
+            updated_at = excluded.updated_at",
+        params![
+            chat.id,
+            chat.kind.as_str(),
+            chat.title,
+            chat.last_message_preview,
+            chat.last_message_ts,
+            chat.last_message_id,
+            chat.unread_count,
+            chat.pinned as i64,
+            chat.muted as i64,
+            chat.archived as i64,
+            chat.avatar_color,
+            updated_at,
+        ],
+    )?;
+    Ok(())
+}
+
+fn set_chat_folders_conn(
+    conn: &Connection,
+    chat_id: i64,
+    folder_ids: &[i64],
+) -> StorageResult<bool> {
+    Ok(exec_cached(
+        conn,
+        "UPDATE chats SET folder_ids = ?2 WHERE id = ?1",
+        params![chat_id, encode_folder_ids(folder_ids)],
+    )? > 0)
+}
+
+fn apply_pinned_order_tx(conn: &Connection, order: &[i64]) -> StorageResult<()> {
+    exec_cached(conn, "UPDATE chats SET pin_order = 0", [])?;
+    let mut stmt = conn.prepare("UPDATE chats SET pin_order = ?2, pinned = 1 WHERE id = ?1")?;
+    for (index, chat_id) in order.iter().enumerate() {
+        stmt.execute(params![chat_id, index as i64])?;
+    }
+    Ok(())
+}
+
+fn replace_folders_tx(conn: &Connection, folders: &[FolderSummary]) -> StorageResult<()> {
+    exec_cached(conn, "DELETE FROM dialog_folders", [])?;
+    let mut stmt = conn.prepare(
+        "INSERT INTO dialog_folders (id, title, emoticon, sort_order)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for folder in folders {
+        stmt.execute(params![
+            folder.id,
+            folder.title,
+            folder.emoticon,
+            folder.sort_order
+        ])?;
+    }
+    Ok(())
 }
 
 fn is_busy(error: &StorageError) -> bool {
@@ -3135,5 +3230,57 @@ mod tests {
         assert_eq!(Some(2), store.message_id_at_or_before(10, 100).unwrap());
         assert_eq!(None, store.message_id_at_or_before(10, 99).unwrap());
         assert_eq!(None, store.message_id_at_or_before(11, 300).unwrap());
+    }
+
+    #[test]
+    fn dialog_page_applies_as_one_transaction() {
+        let db = TempDb::path();
+        let mut store = Store::open(&db.0).unwrap();
+        // Force the second chat insert to fail. A per-row loop would leave
+        // chat 1 behind; the batch API must roll the whole page back.
+        store
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER fail_second_chat BEFORE INSERT ON chats
+                 WHEN NEW.id = 2 BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )
+            .unwrap();
+        let rows = vec![
+            DialogSyncRow {
+                chat: chat(1, "first"),
+                folder_ids: Some(vec![7]),
+                message: Some(message(1, 10, "hello", 100, false)),
+            },
+            DialogSyncRow {
+                chat: chat(2, "second"),
+                folder_ids: Some(vec![7]),
+                message: Some(message(2, 11, "hello", 100, false)),
+            },
+        ];
+        assert!(store.apply_dialog_page(&rows, &[], None, 1).is_err());
+        let stats = store.stats().unwrap();
+        assert_eq!(0, stats.chats);
+        assert_eq!(0, stats.messages);
+    }
+
+    #[test]
+    fn dialog_page_sets_folders_only_when_definitions_are_known() {
+        let db = TempDb::path();
+        let mut store = Store::open(&db.0).unwrap();
+        let rows = vec![DialogSyncRow {
+            chat: chat(1, "first"),
+            folder_ids: Some(vec![7]),
+            message: None,
+        }];
+        store.apply_dialog_page(&rows, &[], None, 1).unwrap();
+        assert_eq!(vec![7], store.chat(1).unwrap().unwrap().folder_ids);
+        // A failed folder fetch must not erase the cached membership.
+        let rows = vec![DialogSyncRow {
+            chat: chat(1, "first"),
+            folder_ids: None,
+            message: None,
+        }];
+        store.apply_dialog_page(&rows, &[], None, 2).unwrap();
+        assert_eq!(vec![7], store.chat(1).unwrap().unwrap().folder_ids);
     }
 }

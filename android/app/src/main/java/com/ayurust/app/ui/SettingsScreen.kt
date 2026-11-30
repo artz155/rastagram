@@ -193,6 +193,13 @@ fun SettingsScreen(
 
     var stats by remember { mutableStateOf<CoreStats?>(null) }
     var lifecycle by remember { mutableStateOf<CoreLifecycleState?>(null) }
+    val dialogSync by container.chatRepository.diagnostics.collectAsState()
+    val dialogSyncLast = remember(dialogSync.lastSuccessAt) {
+        dialogSync.lastSuccessAt?.let { millis ->
+            java.text.SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+                .format(java.util.Date(millis))
+        } ?: "—"
+    }
     var checkResult by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
@@ -1880,10 +1887,25 @@ fun SettingsScreen(
                                 DiagRow(strings.schemaVersion, stats?.schemaVersion?.toString() ?: "—")
                                 DiagRow(strings.chats, stats?.chats?.toString() ?: "—")
                                 DiagRow(strings.messages, stats?.messages?.toString() ?: "—")
+                                DiagRow(strings.databaseSize, stats?.databaseBytes?.let(::formatByteSize) ?: "—")
                                 DiagRow(
-                                    strings.databaseSize,
-                                    stats?.databaseBytes?.let(::formatByteSize) ?: "—",
+                                    strings.dialogSyncServer,
+                                    dialogSync.serverCount?.toString() ?: "—",
                                 )
+                                DiagRow(
+                                    strings.dialogSyncLocal,
+                                    dialogSync.sqliteCount?.toString() ?: "—",
+                                )
+                                DiagRow(
+                                    strings.dialogSyncFolders,
+                                    dialogSync.folderCount?.toString() ?: "—",
+                                )
+                                DiagRow(strings.dialogSyncPages, dialogSync.pages.toString())
+                                DiagRow(strings.dialogSyncState, dialogSync.state.name)
+                                DiagRow(strings.dialogSyncLast, dialogSyncLast)
+                                dialogSync.lastError?.let { error ->
+                                    DiagRow(strings.dialogSyncError, error)
+                                }
                                 checkResult?.let { DiagRow(strings.quickCheck, it) }
                             }
                         }

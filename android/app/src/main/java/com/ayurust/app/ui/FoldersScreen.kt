@@ -93,9 +93,9 @@ fun FoldersScreen(
     }
 
     suspend fun refreshAfterChange() {
-        // A full dialog sync recomputes folder membership from the new rules;
-        // the chat list is reloaded from the refreshed cache afterwards.
-        container.telegramRepository.syncDialogs()
+        // Folder definitions changed; recompute membership for every cached
+        // dialog with a fresh full sync, then reload the visible page.
+        container.chatRepository.startFullSync()
         container.chatRepository.refresh()
         reload()
     }

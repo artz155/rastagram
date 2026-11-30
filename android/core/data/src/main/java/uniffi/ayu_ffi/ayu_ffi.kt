@@ -791,6 +791,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_revoke_signer(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_search_dialogs(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_search_messages(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_send_text_message(
@@ -856,6 +858,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_delete_scheduled(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_dialog_folders(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_dialog_sync_state(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_avatar(
     ): Int
@@ -943,6 +947,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_recent_stickers(
     ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_reconcile_dialog_page(
+    ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_reorder_sticker_sets(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_reply_to_story(
@@ -950,6 +956,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_report_spam(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_reset_dialog_sync(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_resolve_join_request(
     ): Int
@@ -1050,6 +1058,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_submit_code(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_submit_password(
+    ): Int
+    external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_sync_dialog_page(
     ): Int
     external fun uniffi_ayu_ffi_checksum_method_ayucore_telegram_sync_dialogs(
     ): Int
@@ -1208,6 +1218,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_revoke_signer(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_ayu_ffi_fn_method_ayucore_search_dialogs(`ptr`: Long,`query`: RustBuffer.ByValue,`archived`: Byte,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_search_messages(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_send_text_message(`ptr`: Long,`chatId`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`silent`: Byte,`formatted`: Byte,uniffi_out_err: UniffiRustCallStatus,
@@ -1273,6 +1285,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_delete_scheduled(`ptr`: Long,`chatId`: Long,`messageIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_dialog_folders(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_dialog_sync_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_download_avatar(`ptr`: Long,`chatId`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
@@ -1360,6 +1374,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_recent_stickers(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_reconcile_dialog_page(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_reorder_sticker_sets(`ptr`: Long,`ids`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_reply_to_story(`ptr`: Long,`peerId`: Long,`storyId`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -1368,6 +1384,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_request_code(`ptr`: Long,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_reset_dialog_sync(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_resolve_join_request(`ptr`: Long,`chatId`: Long,`userId`: Long,`approve`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_revoke_invite_link(`ptr`: Long,`chatId`: Long,`link`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -1467,6 +1485,8 @@ internal object UniffiLib {
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_code(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_submit_password(`ptr`: Long,`password`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_sync_dialog_page(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_ayu_ffi_fn_method_ayucore_telegram_sync_dialogs(`ptr`: Long,`limit`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): Int
@@ -1756,6 +1776,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_revoke_signer() and 0xFFFF) != 56981) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_search_dialogs() and 0xFFFF) != 29712) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_search_messages() and 0xFFFF) != 24637) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1853,6 +1876,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_dialog_folders() and 0xFFFF) != 34983) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_dialog_sync_state() and 0xFFFF) != 34430) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_download_avatar() and 0xFFFF) != 61627) {
@@ -1984,6 +2010,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_recent_stickers() and 0xFFFF) != 11037) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_reconcile_dialog_page() and 0xFFFF) != 39563) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_reorder_sticker_sets() and 0xFFFF) != 38344) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1994,6 +2023,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_request_code() and 0xFFFF) != 5881) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_reset_dialog_sync() and 0xFFFF) != 49733) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_resolve_join_request() and 0xFFFF) != 37827) {
@@ -2146,7 +2178,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_submit_password() and 0xFFFF) != 4866) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_sync_dialogs() and 0xFFFF) != 44505) {
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_sync_dialog_page() and 0xFFFF) != 7271) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_sync_dialogs() and 0xFFFF) != 64391) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_ayu_ffi_checksum_method_ayucore_telegram_take_sync_warnings() and 0xFFFF) != 2877) {
@@ -2896,6 +2931,12 @@ public interface AyuCoreInterface {
 
     fun `revokeSigner`(`key`: kotlin.String)
 
+    /**
+     * Local dialog search over the whole SQLite cache, not just the loaded
+     * chat-list page. Used by the chat list while the server sync is running.
+     */
+    fun `searchDialogs`(`query`: kotlin.String, `archived`: kotlin.Boolean, `limit`: kotlin.UInt): List<FfiChat>
+
     fun `searchMessages`(`query`: kotlin.String, `limit`: kotlin.UInt): List<FfiMessageSearchHit>
 
     fun `sendTextMessage`(`chatId`: kotlin.Long, `text`: kotlin.String, `replyTo`: kotlin.Long?, `silent`: kotlin.Boolean, `formatted`: kotlin.Boolean): FfiMessage
@@ -3055,6 +3096,12 @@ public interface AyuCoreInterface {
      * always starts from the account's current rule set.
      */
     fun `telegramDialogFolders`(): List<FfiDialogFolder>
+
+    /**
+     * Progress of the running full sync without a network call. `applied` is
+     * always 0; `page`/`total`/`exhausted` come from the session cursor.
+     */
+    fun `telegramDialogSyncState`(): FfiDialogSyncPage
 
     /**
      * Downloads the profile photo of one chat. Returns false when it has none.
@@ -3295,6 +3342,13 @@ public interface AyuCoreInterface {
     fun `telegramRecentStickers`(): List<FfiSticker>
 
     /**
+     * One-off newest page for the periodic reconcile pass. It uses a temporary
+     * iterator and leaves the full-sync cursor untouched, so a completed
+     * 1000-dialog account is not traversed again every 60 seconds.
+     */
+    fun `telegramReconcileDialogPage`(`limit`: kotlin.UInt): FfiDialogSyncPage
+
+    /**
      * Stores the display order of the installed regular sticker sets.
      * `ids` must be non-empty and contain every id at most once.
      */
@@ -3313,6 +3367,12 @@ public interface AyuCoreInterface {
     fun `telegramReportSpam`(`chatId`: kotlin.Long)
 
     fun `telegramRequestCode`(`phone`: kotlin.String): FfiTelegramState
+
+    /**
+     * Drops the cursor and marks the synchronized flag false. The next page
+     * call starts a fresh full traversal.
+     */
+    fun `telegramResetDialogSync`()
 
     /**
      * Approves (`true`) or declines (`false`) one pending join request.
@@ -3582,9 +3642,22 @@ public interface AyuCoreInterface {
     fun `telegramSubmitPassword`(`password`: kotlin.String): FfiTelegramState
 
     /**
-     * Pulls dialogs and their last messages into SQLite. Returns the number of
-     * dialogs applied. Unread counts come from the server; local optimistic
-     * state is overwritten on purpose during a full sync.
+     * One cursor-based dialog page applied to SQLite in a single transaction.
+     *
+     * The main list is paged through grammers' `DialogIter`; the archive is
+     * paged with raw `messages.getDialogs` offsets. Consecutive calls never
+     * re-request a page. Folder definitions and the pinned order are fetched
+     * once per cycle (first page) and reused by every later page, so folder
+     * membership is resolved for all dialogs, not just the first 100.
+     */
+    fun `telegramSyncDialogPage`(`limit`: kotlin.UInt): FfiDialogSyncPage
+
+    /**
+     * Pulls dialogs and their last messages into SQLite in cursor-based pages.
+     *
+     * Legacy compatibility entry point: it restarts the cursor and walks every
+     * page, so a 1000-dialog account is no longer silently cut at `limit` or
+     * 500. New UI code calls [`AyuCore::telegram_sync_dialog_page`] instead.
      */
     fun `telegramSyncDialogs`(`limit`: kotlin.UInt): kotlin.UInt
 
@@ -4481,6 +4554,27 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
 
 
+    /**
+     * Local dialog search over the whole SQLite cache, not just the loaded
+     * chat-list page. Used by the chat list while the server sync is running.
+     */
+    @Throws(AyuException::class)override fun `searchDialogs`(`query`: kotlin.String, `archived`: kotlin.Boolean, `limit`: kotlin.UInt): List<FfiChat> {
+            return FfiConverterSequenceTypeFfiChat.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_search_dialogs(
+        it,
+
+        FfiConverterString.lower(`query`),
+        FfiConverterBoolean.lower(`archived`),
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+
+
+
     @Throws(AyuException::class)override fun `searchMessages`(`query`: kotlin.String, `limit`: kotlin.UInt): List<FfiMessageSearchHit> {
             return FfiConverterSequenceTypeFfiMessageSearchHit.lift(
     callWithHandle {
@@ -5077,6 +5171,24 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     callWithHandle {
     uniffiRustCallWithError(AyuException) { _status ->
     UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_dialog_folders(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Progress of the running full sync without a network call. `applied` is
+     * always 0; `page`/`total`/`exhausted` come from the session cursor.
+     */
+    @Throws(AyuException::class)override fun `telegramDialogSyncState`(): FfiDialogSyncPage {
+            return FfiConverterTypeFfiDialogSyncPage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_dialog_sync_state(
         it,
         _status)
 }
@@ -5914,6 +6026,26 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
 
     /**
+     * One-off newest page for the periodic reconcile pass. It uses a temporary
+     * iterator and leaves the full-sync cursor untouched, so a completed
+     * 1000-dialog account is not traversed again every 60 seconds.
+     */
+    @Throws(AyuException::class)override fun `telegramReconcileDialogPage`(`limit`: kotlin.UInt): FfiDialogSyncPage {
+            return FfiConverterTypeFfiDialogSyncPage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_reconcile_dialog_page(
+        it,
+
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
      * Stores the display order of the installed regular sticker sets.
      * `ids` must be non-empty and contain every id at most once.
      */
@@ -5983,6 +6115,23 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
     }
     )
     }
+
+
+
+    /**
+     * Drops the cursor and marks the synchronized flag false. The next page
+     * call starts a fresh full traversal.
+     */
+    @Throws(AyuException::class)override fun `telegramResetDialogSync`()
+        =
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_reset_dialog_sync(
+        it,
+        _status)
+}
+    }
+
 
 
 
@@ -6968,9 +7117,35 @@ open class AyuCore: Disposable, AutoCloseable, AyuCoreInterface
 
 
     /**
-     * Pulls dialogs and their last messages into SQLite. Returns the number of
-     * dialogs applied. Unread counts come from the server; local optimistic
-     * state is overwritten on purpose during a full sync.
+     * One cursor-based dialog page applied to SQLite in a single transaction.
+     *
+     * The main list is paged through grammers' `DialogIter`; the archive is
+     * paged with raw `messages.getDialogs` offsets. Consecutive calls never
+     * re-request a page. Folder definitions and the pinned order are fetched
+     * once per cycle (first page) and reused by every later page, so folder
+     * membership is resolved for all dialogs, not just the first 100.
+     */
+    @Throws(AyuException::class)override fun `telegramSyncDialogPage`(`limit`: kotlin.UInt): FfiDialogSyncPage {
+            return FfiConverterTypeFfiDialogSyncPage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AyuException) { _status ->
+    UniffiLib.uniffi_ayu_ffi_fn_method_ayucore_telegram_sync_dialog_page(
+        it,
+
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Pulls dialogs and their last messages into SQLite in cursor-based pages.
+     *
+     * Legacy compatibility entry point: it restarts the cursor and walks every
+     * page, so a 1000-dialog account is no longer silently cut at `limit` or
+     * 500. New UI code calls [`AyuCore::telegram_sync_dialog_page`] instead.
      */
     @Throws(AyuException::class)override fun `telegramSyncDialogs`(`limit`: kotlin.UInt): kotlin.UInt {
             return FfiConverterUInt.lift(
@@ -8081,6 +8256,75 @@ public object FfiConverterTypeFfiDialogFolder: FfiConverterRustBuffer<FfiDialogF
             FfiConverterOptionalString.write(value.`emoticon`, buf)
             FfiConverterSequenceLong.write(value.`includePeerIds`, buf)
             FfiConverterSequenceLong.write(value.`excludePeerIds`, buf)
+    }
+}
+
+
+
+/**
+ * Result of one cursor-based dialog sync page.
+ *
+ * `page` is the 1-based page counter since the last cursor reset. `total` is
+ * the best-known server count (main list plus archive) when Telegram reported
+ * it. `error` is a non-fatal failure that cut the page short; the cursor stays
+ * at its last successful position and rows in `applied` were committed.
+ */
+data class FfiDialogSyncPage (
+    var `applied`: kotlin.UInt
+    ,
+    var `total`: kotlin.UInt?
+    ,
+    var `exhausted`: kotlin.Boolean
+    ,
+    var `page`: kotlin.UInt
+    ,
+    /**
+     * The page contained archived dialogs (folder 1).
+     */
+    var `archived`: kotlin.Boolean
+    ,
+    var `error`: kotlin.String?
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiDialogSyncPage: FfiConverterRustBuffer<FfiDialogSyncPage> {
+    override fun read(buf: ByteBuffer): FfiDialogSyncPage {
+        return FfiDialogSyncPage(
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiDialogSyncPage) = (
+            FfiConverterUInt.allocationSize(value.`applied`) +
+            FfiConverterOptionalUInt.allocationSize(value.`total`) +
+            FfiConverterBoolean.allocationSize(value.`exhausted`) +
+            FfiConverterUInt.allocationSize(value.`page`) +
+            FfiConverterBoolean.allocationSize(value.`archived`) +
+            FfiConverterOptionalString.allocationSize(value.`error`)
+    )
+
+    override fun write(value: FfiDialogSyncPage, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`applied`, buf)
+            FfiConverterOptionalUInt.write(value.`total`, buf)
+            FfiConverterBoolean.write(value.`exhausted`, buf)
+            FfiConverterUInt.write(value.`page`, buf)
+            FfiConverterBoolean.write(value.`archived`, buf)
+            FfiConverterOptionalString.write(value.`error`, buf)
     }
 }
 

@@ -38,6 +38,35 @@ data class Folder(
     val unreadCount: Int,
 )
 
+/** One cursor-based server dialog sync page (applied to SQLite by Rust). */
+data class DialogSyncPage(
+    val applied: Int,
+    /** Best-known server count (main list + archive); null when unavailable. */
+    val total: Int?,
+    val exhausted: Boolean,
+    /** 1-based page counter since the last cursor reset. */
+    val page: Int,
+    val archived: Boolean = false,
+    /** Non-fatal failure; the cursor stays at its last successful position. */
+    val error: String? = null,
+)
+
+enum class DialogSyncState { IDLE, SYNCING, COMPLETE, ERROR }
+
+/**
+ * Progress of the local dialog cache versus the server. Shown in diagnostics;
+ * contains no message text or other personal content.
+ */
+data class DialogSyncDiagnostics(
+    val serverCount: Int? = null,
+    val sqliteCount: Int? = null,
+    val folderCount: Int? = null,
+    val state: DialogSyncState = DialogSyncState.IDLE,
+    val pages: Int = 0,
+    val lastSuccessAt: Long? = null,
+    val lastError: String? = null,
+)
+
 /** Server-side folder rule set, including the chats it includes and excludes. */
 data class DialogFolder(
     val id: Long,

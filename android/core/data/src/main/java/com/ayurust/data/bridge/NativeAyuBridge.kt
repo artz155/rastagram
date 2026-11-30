@@ -9,6 +9,7 @@ import com.ayurust.data.model.CoreStats
 import com.ayurust.data.model.CustomEmojiFile
 import com.ayurust.data.model.DiceRoll
 import com.ayurust.data.model.DialogFolder
+import com.ayurust.data.model.DialogSyncPage
 import com.ayurust.data.model.Folder
 import com.ayurust.data.model.GeoPlace
 import com.ayurust.data.model.GhostAction
@@ -52,6 +53,7 @@ import uniffi.ayu_ffi.FfiChatStats
 import uniffi.ayu_ffi.FfiContact
 import uniffi.ayu_ffi.FfiContactCard
 import uniffi.ayu_ffi.FfiDiceRoll
+import uniffi.ayu_ffi.FfiDialogSyncPage
 import uniffi.ayu_ffi.FfiDraft
 import uniffi.ayu_ffi.FfiGeoPlace
 import uniffi.ayu_ffi.FfiGhostAction
@@ -139,6 +141,14 @@ class NativeAyuBridge private constructor(
     ): List<Chat> = call {
         core.listDialogsInFolder(folderId, archived, offset.toUInt(), limit.toUInt())
             .map(FfiChat::toDomain)
+    }
+
+    override suspend fun searchDialogs(
+        query: String,
+        archived: Boolean,
+        limit: Int,
+    ): List<Chat> = call {
+        core.searchDialogs(query, archived, limit.toUInt()).map(FfiChat::toDomain)
     }
 
     override suspend fun folders(): List<Folder> = call {
@@ -411,6 +421,22 @@ class NativeAyuBridge private constructor(
 
     override suspend fun telegramSyncDialogs(limit: Int): Int = call {
         core.telegramSyncDialogs(limit.toUInt()).toInt()
+    }
+
+    override suspend fun telegramSyncDialogPage(limit: Int): DialogSyncPage = call {
+        core.telegramSyncDialogPage(limit.toUInt()).toDomain()
+    }
+
+    override suspend fun telegramReconcileDialogPage(limit: Int): DialogSyncPage = call {
+        core.telegramReconcileDialogPage(limit.toUInt()).toDomain()
+    }
+
+    override suspend fun telegramResetDialogSync() = call {
+        core.telegramResetDialogSync()
+    }
+
+    override suspend fun telegramDialogSyncState(): DialogSyncPage = call {
+        core.telegramDialogSyncState().toDomain()
     }
 
     override suspend fun telegramSyncWarnings(): List<String> = call {
@@ -1487,6 +1513,15 @@ private fun FfiContact.toDomain(): com.ayurust.data.model.Contact =
         accessHash = accessHash,
         imported = imported,
     )
+
+private fun FfiDialogSyncPage.toDomain(): DialogSyncPage = DialogSyncPage(
+    applied = applied.toInt(),
+    total = total?.toInt(),
+    exhausted = exhausted,
+    page = page.toInt(),
+    archived = archived,
+    error = error,
+)
 
 private fun FfiChat.toDomain(): Chat = Chat(
     id = id,

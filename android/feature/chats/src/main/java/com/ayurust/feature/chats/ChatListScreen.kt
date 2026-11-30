@@ -258,6 +258,13 @@ fun ChatListScreen(
     onDeleteChats: (List<Chat>) -> Unit = { chats -> chats.forEach(onDeleteChat) },
     /** Archives (`true`) or unarchives (`false`) the selected chats. */
     onArchiveChats: (List<Chat>, Boolean) -> Unit = { _, _ -> },
+    /**
+     * Full-cache search results for the current query. `null` keeps the local
+     * filter over loaded rows; a list may be empty when nothing matches.
+     */
+    searchResults: List<Chat>? = null,
+    /** Called on every search-field change so the ViewModel can query SQLite. */
+    onSearchQueryChange: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -281,6 +288,7 @@ fun ChatListScreen(
     val motionEnabled = LocalAyuMotionEnabled.current
     val strings = LocalUiStrings.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(query) { onSearchQueryChange(query) }
     LaunchedEffect(notice) {
         notice?.let { message ->
             android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
@@ -532,6 +540,7 @@ fun ChatListScreen(
                         pageFolderId = pages.getOrNull(page),
                         state = state,
                         query = query,
+                        searchResults = searchResults,
                         avatars = avatars,
                         avatarState = avatarState,
                         avatarShape = if (roundedChatAvatars) {
@@ -940,6 +949,7 @@ private fun ChatPage(
     pageFolderId: Long?,
     state: ChatListState,
     query: String,
+    searchResults: List<Chat>? = null,
     avatars: Map<Long, String>,
     avatarState: androidx.compose.runtime.State<Map<Long, String>>? = null,
     avatarShape: Shape,
@@ -965,7 +975,7 @@ private fun ChatPage(
     val listState = rememberLazyListState()
     val motionEnabled = LocalAyuMotionEnabled.current
     val strings = LocalUiStrings.current
-    val filtered = remember(state.chats, query, pageFolderId) {
+    val filtered = remember(state.chats, query, pageFolderId, searchResults) {
         val inFolder = if (pageFolderId == null) {
             state.chats
         } else {
@@ -974,9 +984,17 @@ private fun ChatPage(
         if (query.isBlank()) {
             inFolder
         } else {
-            inFolder.filter { chat ->
-                chat.title.contains(query, ignoreCase = true) ||
-                    chat.lastMessagePreview.contains(query, ignoreCase = true)
+            // Prefer SQLite-wide results; fall back to the loaded window until
+            // the asynchronous query returns.
+            val source = searchResults
+                ?: inFolder.filter { chat ->
+                    chat.title.contains(query, ignoreCase = true) ||
+                        chat.lastMessagePreview.contains(query, ignoreCase = true)
+                }
+            if (pageFolderId == null) {
+                source
+            } else {
+                source.filter { pageFolderId in it.folderIds }
             }
         }
     }
@@ -1091,6 +1109,21 @@ private fun ChatPage(
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                } else if (state.syncing && !state.endReached && query.isBlank()) {
+                    item(key = "syncing-dialogs", contentType = "footer") {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.syncingChats,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

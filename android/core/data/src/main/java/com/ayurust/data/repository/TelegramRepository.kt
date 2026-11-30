@@ -3,6 +3,7 @@ package com.ayurust.data.repository
 import com.ayurust.data.bridge.AyuBridgeProvider
 import com.ayurust.data.model.ChatStats
 import com.ayurust.data.model.CustomEmojiFile
+import com.ayurust.data.model.DialogSyncPage
 import com.ayurust.data.model.Message
 import com.ayurust.data.model.PrivacyValue
 import com.ayurust.data.model.ProfilePhoto
@@ -112,6 +113,35 @@ class TelegramRepository(
     /** Pulls dialogs into SQLite. Returns how many were applied. */
     suspend fun syncDialogs(limit: Int = 200): Result<Int> = callResult {
         it.telegramSyncDialogs(limit)
+    }
+
+    /** Continues the cursor-based server dialog sync by one page. */
+    suspend fun syncDialogPage(limit: Int = 200): Result<DialogSyncPage> = callResult {
+        it.telegramSyncDialogPage(limit)
+    }
+
+    /** One-off newest page for the periodic reconcile pass. */
+    suspend fun reconcileDialogPage(limit: Int = 200): Result<DialogSyncPage> = callResult {
+        it.telegramReconcileDialogPage(limit)
+    }
+
+    /** Drops the server cursor; the next page starts a fresh full traversal. */
+    suspend fun resetDialogSync(): Result<Unit> = callResult {
+        it.telegramResetDialogSync()
+    }
+
+    /** Cursor progress without a network request. */
+    suspend fun dialogSyncState(): Result<DialogSyncPage> = callResult {
+        it.telegramDialogSyncState()
+    }
+
+    /** Dialog search over the full SQLite cache, not just the loaded page. */
+    suspend fun searchDialogs(
+        query: String,
+        archived: Boolean,
+        limit: Int = 100,
+    ): Result<List<com.ayurust.data.model.Chat>> = callResult {
+        it.searchDialogs(query, archived, limit)
     }
 
     /** Non-fatal problems from the last sync, drained so they are reported once. */

@@ -5,6 +5,7 @@ import com.ayurust.data.model.ChatStats
 import com.ayurust.data.model.CoreLifecycleState
 import com.ayurust.data.model.CoreStats
 import com.ayurust.data.model.CustomEmojiFile
+import com.ayurust.data.model.DialogSyncPage
 import com.ayurust.data.model.GhostAction
 import com.ayurust.data.model.GhostAuditEntry
 import com.ayurust.data.model.GhostDecision
@@ -136,6 +137,47 @@ interface AyuBridge {
         throw UnsupportedOperationException("QR login is not available")
     suspend fun telegramLogout(): TelegramAuthState
     suspend fun telegramSyncDialogs(limit: Int = 200): Int
+
+    /**
+     * Continues the cursor-based server dialog sync by one page. Rust applies
+     * the page to SQLite in one transaction. Implementations that do not
+     * support paging fall back to the legacy one-shot sync.
+     */
+    suspend fun telegramSyncDialogPage(limit: Int = 200): DialogSyncPage =
+        DialogSyncPage(
+            applied = telegramSyncDialogs(limit),
+            total = null,
+            exhausted = true,
+            page = 1,
+        )
+
+    /** One-off newest page for the periodic reconcile pass. */
+    suspend fun telegramReconcileDialogPage(limit: Int = 200): DialogSyncPage =
+        DialogSyncPage(
+            applied = telegramSyncDialogs(limit),
+            total = null,
+            exhausted = true,
+            page = 1,
+        )
+
+    /** Drops the server cursor so the next page starts a fresh full traversal. */
+    suspend fun telegramResetDialogSync() = Unit
+
+    /** Cursor progress without a network request. */
+    suspend fun telegramDialogSyncState(): DialogSyncPage =
+        DialogSyncPage(applied = 0, total = null, exhausted = false, page = 0)
+
+    /**
+     * Dialog search over the whole SQLite cache, not only the loaded chat-list
+     * page. Bridges without local search return an empty list and callers fall
+     * back to filtering the loaded rows.
+     */
+    suspend fun searchDialogs(
+        query: String,
+        archived: Boolean = false,
+        limit: Int = 50,
+    ): List<Chat> = emptyList()
+
     suspend fun telegramSyncWarnings(): List<String>
     suspend fun telegramPollUpdates(): Int
     /** Monotonic read-event counter for one chat; 0 when no session exists. */

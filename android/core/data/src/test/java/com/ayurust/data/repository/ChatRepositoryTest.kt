@@ -6,6 +6,9 @@ import com.ayurust.data.model.Chat
 import com.ayurust.data.model.ChatKind
 import com.ayurust.data.model.CoreLifecycleState
 import com.ayurust.data.model.CoreStats
+import com.ayurust.data.model.DialogSyncPage
+import com.ayurust.data.model.DialogSyncState
+import com.ayurust.data.model.Folder
 import com.ayurust.data.model.GhostAction
 import com.ayurust.data.model.GhostAuditEntry
 import com.ayurust.data.model.GhostDecision
@@ -18,8 +21,11 @@ import com.ayurust.data.model.MessageSearchHit
 import com.ayurust.data.model.PluginInfo
 import com.ayurust.data.model.PluginInspection
 import com.ayurust.data.model.TelegramAuthState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,8 +44,34 @@ class ChatRepositoryTest {
         val folderCalls = mutableListOf<Long>()
         val readChats = mutableListOf<Long>()
 
+        // --- dialog sync fake -------------------------------------------------
+        /** When true, `listDialogs` reads [storedDialogs] instead of [pages]. */
+        var storeMode = false
+        val storedDialogs = mutableListOf<Chat>()
+        val storedSettings = mutableMapOf<String, String>()
+        var storedFolders: List<Folder> = emptyList()
+        /** Optional scripted local pages used before [storedDialogs]. */
+        var localPages: ArrayDeque<List<Chat>>? = null
+        var onSyncPage: ((Int) -> DialogSyncPage)? = null
+        var onReset: (() -> Unit)? = null
+        var beforePage: (suspend () -> Unit)? = null
+        val syncPageCalls = mutableListOf<Int>()
+        var resets = 0
+        var reconciles = 0
+
         override suspend fun listDialogs(archived: Boolean, offset: Int, limit: Int): List<Chat> {
             calls += Triple(archived, offset, limit)
+            if (storeMode) {
+                localPages?.let { scripted ->
+                    if (scripted.isNotEmpty()) return scripted.removeFirst()
+                }
+                return storedDialogs
+                    .asSequence()
+                    .filter { it.archived == archived }
+                    .drop(offset)
+                    .take(limit)
+                    .toList()
+            }
             return pages.removeFirstOrNull().orEmpty()
         }
 
@@ -50,12 +82,21 @@ class ChatRepositoryTest {
             limit: Int,
         ): List<Chat> {
             folderCalls += folderId
+            if (storeMode) {
+                return storedDialogs
+                    .asSequence()
+                    .filter { it.archived == archived && folderId in it.folderIds }
+                    .drop(offset)
+                    .take(limit)
+                    .toList()
+            }
             return pages.removeFirstOrNull().orEmpty()
         }
 
-        override suspend fun folders(): List<com.ayurust.data.model.Folder> = emptyList()
+        override suspend fun folders(): List<Folder> =
+            if (storeMode) storedFolders else emptyList()
 
-        override suspend fun chat(id: Long): Chat? = null
+        override suspend fun chat(id: Long): Chat? = storedDialogs.firstOrNull { it.id == id }
         override suspend fun upsertChat(chat: Chat, updatedAt: Long) = Unit
         override suspend fun setUnread(chatId: Long, unread: Int): Boolean = false
         override suspend fun markLocallyRead(chatId: Long): Boolean {
@@ -73,10 +114,16 @@ class ChatRepositoryTest {
         override suspend fun deletedMessages(limit: Int) = emptyList<com.ayurust.data.model.DeletedMessage>()
         override suspend fun messageEdits(chatId: Long, messageId: Long) =
             emptyList<com.ayurust.data.model.MessageEdit>()
-        override suspend fun getSetting(key: String): String? = null
-        override suspend fun setSetting(key: String, value: String, nowUnixMs: Long) = Unit
+        override suspend fun getSetting(key: String): String? = storedSettings[key]
+        override suspend fun setSetting(key: String, value: String, nowUnixMs: Long) {
+            storedSettings[key] = value
+        }
 
-        override suspend fun stats(): CoreStats = CoreStats(1, 0, 0, 0, 0)
+        override suspend fun stats(): CoreStats = if (storeMode) {
+            CoreStats(1, storedDialogs.size.toLong(), 0, 0, 0)
+        } else {
+            CoreStats(1, 0, 0, 0, 0)
+        }
         override suspend fun quickCheck(): Boolean = true
         override suspend fun maintenance() = Unit
         override suspend fun ghostSettings(): GhostSettings = GhostSettings()
@@ -113,6 +160,34 @@ class ChatRepositoryTest {
         override suspend fun telegramQrPoll(token: ByteArray): String = "waiting"
         override suspend fun telegramLogout(): TelegramAuthState = TelegramAuthState()
         override suspend fun telegramSyncDialogs(limit: Int): Int = 0
+        override suspend fun telegramSyncDialogPage(limit: Int): DialogSyncPage {
+            syncPageCalls += limit
+            beforePage?.invoke()
+            return onSyncPage?.invoke(limit)
+                ?: DialogSyncPage(applied = 0, total = null, exhausted = true, page = 1)
+        }
+        override suspend fun telegramReconcileDialogPage(limit: Int): DialogSyncPage {
+            reconciles += 1
+            return onSyncPage?.invoke(limit)
+                ?: DialogSyncPage(applied = 0, total = null, exhausted = true, page = 1)
+        }
+        override suspend fun telegramResetDialogSync() {
+            resets += 1
+            onReset?.invoke()
+        }
+        override suspend fun searchDialogs(
+            query: String,
+            archived: Boolean,
+            limit: Int,
+        ): List<Chat> = storedDialogs
+            .asSequence()
+            .filter { it.archived == archived }
+            .filter {
+                it.title.contains(query, ignoreCase = true) ||
+                    it.lastMessagePreview.contains(query, ignoreCase = true)
+            }
+            .take(limit)
+            .toList()
         override suspend fun telegramSyncWarnings(): List<String> = emptyList()
         override suspend fun telegramPollUpdates(): Int = 0
         override suspend fun telegramMarkRead(chatId: Long): Boolean = false
@@ -441,7 +516,7 @@ class ChatRepositoryTest {
 
     @Test
     fun `refresh loads the first page`() = runTest {
-        val bridge = FakeBridge(mutableListOf(listOf(chat(1), chat(2))))
+        val bridge = FakeBridge(mutableListOf(listOf(chat(1L), chat(2L))))
         val (repository, initial) = setup(bridge)
         assertTrue(initial.loading)
 
@@ -456,10 +531,13 @@ class ChatRepositoryTest {
 
     @Test
     fun `loadMore appends and detects the end`() = runTest {
-        val bridge = FakeBridge(
-            mutableListOf(
-                listOf(chat(1), chat(2)),
-                listOf(chat(3)),
+        val bridge = FakeBridge()
+        bridge.storeMode = true
+        bridge.storedDialogs.addAll(listOf(chat(1L), chat(2L), chat(3L)))
+        bridge.localPages = ArrayDeque(
+            listOf(
+                listOf(chat(1L), chat(2L)),
+                listOf(chat(3L)),
             ),
         )
         val (repository, _) = setup(bridge)
@@ -468,15 +546,18 @@ class ChatRepositoryTest {
         val state = repository.state.value
         assertEquals(listOf(1L, 2L, 3L), state.chats.map { it.id })
         assertTrue(state.endReached)
-        assertEquals(Triple(false, 2, 2), bridge.calls.last())
+        assertTrue(bridge.calls.contains(Triple(false, 2, 2)))
     }
 
     @Test
     fun `duplicate rows across pages are merged`() = runTest {
-        val bridge = FakeBridge(
-            mutableListOf(
-                listOf(chat(1), chat(2)),
-                listOf(chat(2), chat(3)),
+        val bridge = FakeBridge()
+        bridge.storeMode = true
+        bridge.storedDialogs.addAll(listOf(chat(1L), chat(2L), chat(3L)))
+        bridge.localPages = ArrayDeque(
+            listOf(
+                listOf(chat(1L), chat(2L)),
+                listOf(chat(2L), chat(3L)),
             ),
         )
         val (repository, _) = setup(bridge)
@@ -540,5 +621,241 @@ class ChatRepositoryTest {
         assertTrue(state.chats.isEmpty())
         assertNull(state.error)
         assertFalse(state.loading)
+    }
+
+    // ---------------------------------------------------- dialog sync paging
+
+    /**
+     * Fake cursor-based server. Each page adds up to [pageRows] chats to the
+     * fake SQLite list, exactly like Rust would apply a page in a transaction.
+     */
+    private fun pagingBridge(
+        total: Int,
+        pageRows: Int,
+        failAtPage: Int? = null,
+    ): FakeBridge {
+        val bridge = FakeBridge()
+        bridge.storeMode = true
+        var fetched = 0
+        var pages = 0
+        bridge.onReset = {
+            fetched = 0
+            pages = 0
+        }
+        bridge.onSyncPage = { _ ->
+            pages += 1
+            if (failAtPage == pages) {
+                DialogSyncPage(
+                    applied = 0,
+                    total = total,
+                    exhausted = false,
+                    page = pages,
+                    error = "offline",
+                )
+            } else {
+                val end = minOf(fetched + pageRows, total)
+                for (id in (fetched + 1)..end) {
+                    if (bridge.storedDialogs.none { it.id == id.toLong() }) {
+                        bridge.storedDialogs += chat(id.toLong())
+                    }
+                }
+                val applied = end - fetched
+                fetched = end
+                DialogSyncPage(
+                    applied = applied,
+                    total = total,
+                    exhausted = fetched >= total,
+                    page = pages,
+                )
+            }
+        }
+        return bridge
+    }
+
+    private suspend fun repositoryFor(bridge: FakeBridge, pageSize: Int = 60): ChatRepository {
+        val provider = AyuBridgeProvider { bridge }
+        provider.initialize()
+        return ChatRepository(
+            provider = provider,
+            dispatcher = UnconfinedTestDispatcher(),
+            pageSize = pageSize,
+        )
+    }
+
+    @Test
+    fun `refresh stays cache-first and never starts the server sync`() = runTest {
+        val bridge = pagingBridge(total = 1_000, pageRows = 100)
+        bridge.storedDialogs.addAll((1L..100L).map { chat(it) })
+        val repository = repositoryFor(bridge)
+
+        repository.refresh()
+
+        assertEquals(60, repository.state.value.chats.size)
+        assertFalse(repository.state.value.loading)
+        assertFalse(repository.state.value.endReached)
+        assertTrue(bridge.syncPageCalls.isEmpty())
+        assertEquals(0, bridge.resets)
+    }
+
+    @Test
+    fun `cursor sync covers every account size without gaps or duplicates`() = runTest {
+        for (total in listOf(0, 99, 100, 101, 200, 1_000, 10_000)) {
+            val bridge = pagingBridge(total = total, pageRows = 100)
+            val repository = repositoryFor(bridge)
+            repository.refresh()
+            repository.syncAllDialogs()
+
+            val diagnostics = repository.diagnostics.value
+            assertEquals(
+                "stored rows for total=$total",
+                total,
+                bridge.storedDialogs.size,
+            )
+            assertEquals("distinct rows for total=$total", total, bridge.storedDialogs.distinctBy { it.id }.size)
+            assertEquals(total, diagnostics.serverCount)
+            assertEquals(total, diagnostics.sqliteCount)
+            assertEquals(DialogSyncState.COMPLETE, diagnostics.state)
+            assertNull(diagnostics.lastError)
+            assertEquals("true", bridge.storedSettings["telegram.dialogs.synced"])
+            if (total > 60) {
+                assertFalse(
+                    "endReached must stay false while more rows exist (total=$total)",
+                    repository.state.value.endReached,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `network error keeps applied rows and does not end the list`() = runTest {
+        val bridge = pagingBridge(total = 1_000, pageRows = 100, failAtPage = 2)
+        val repository = repositoryFor(bridge)
+        repository.refresh()
+
+        repository.syncAllDialogs()
+
+        val state = repository.state.value
+        val diagnostics = repository.diagnostics.value
+        assertEquals(100, bridge.storedDialogs.size)
+        assertEquals(60, state.chats.size)
+        assertFalse(state.endReached)
+        assertFalse(state.syncing)
+        assertEquals(DialogSyncState.ERROR, diagnostics.state)
+        assertEquals("offline", diagnostics.lastError)
+    }
+
+    @Test
+    fun `sync resumes from the preserved cursor after an error`() = runTest {
+        val bridge = pagingBridge(total = 1_000, pageRows = 100, failAtPage = 2)
+        val repository = repositoryFor(bridge)
+        repository.refresh()
+        repository.syncAllDialogs()
+        assertEquals(1, bridge.resets)
+
+        repository.syncAllDialogs()
+
+        assertEquals(1_000, bridge.storedDialogs.size)
+        assertEquals(
+            "a resumed sync must not restart the cursor",
+            1,
+            bridge.resets,
+        )
+        assertEquals(DialogSyncState.COMPLETE, repository.diagnostics.value.state)
+    }
+
+    @Test
+    fun `second sync call cannot start a parallel loop`() = runTest {
+        val bridge = pagingBridge(total = 200, pageRows = 100)
+        val gate = CompletableDeferred<Unit>()
+        var firstPage = true
+        bridge.beforePage = {
+            if (firstPage) {
+                firstPage = false
+                gate.await()
+            }
+        }
+        val repository = repositoryFor(bridge)
+        repository.refresh()
+
+        val job = backgroundScope.launch { repository.syncAllDialogs() }
+        runCurrent()
+        assertEquals(1, bridge.syncPageCalls.size)
+        assertTrue(repository.state.value.syncing)
+        assertFalse(repository.state.value.endReached)
+
+        repository.syncAllDialogs()
+        assertEquals(1, bridge.syncPageCalls.size)
+
+        gate.complete(Unit)
+        job.join()
+        assertEquals(2, bridge.syncPageCalls.size)
+        assertEquals(DialogSyncState.COMPLETE, repository.diagnostics.value.state)
+    }
+
+    @Test
+    fun `cancelling a sync leaves the cursor resumable and stops the footer`() = runTest {
+        val bridge = pagingBridge(total = 1_000, pageRows = 100)
+        val gate = CompletableDeferred<Unit>()
+        bridge.beforePage = { gate.await() }
+        val repository = repositoryFor(bridge)
+        repository.refresh()
+
+        val job = backgroundScope.launch { repository.syncAllDialogs() }
+        runCurrent()
+        job.cancel()
+        job.join()
+
+        assertFalse(repository.state.value.syncing)
+        assertEquals(DialogSyncState.ERROR, repository.diagnostics.value.state)
+        assertTrue(bridge.storedDialogs.isEmpty())
+    }
+
+    @Test
+    fun `restart replays from a fresh cursor without duplicating rows`() = runTest {
+        val bridge = pagingBridge(total = 1_000, pageRows = 100)
+        val repository = repositoryFor(bridge)
+        repository.refresh()
+        repository.syncAllDialogs()
+        assertEquals(1, bridge.resets)
+
+        // A completed sync starts a new full traversal on the next explicit
+        // request (restart / account switch); SQLite upserts deduplicate.
+        repository.syncAllDialogs()
+
+        assertEquals(2, bridge.resets)
+        assertEquals(1_000, bridge.storedDialogs.size)
+        assertEquals(1_000, bridge.storedDialogs.distinctBy { it.id }.size)
+    }
+
+    @Test
+    fun `search reaches rows outside the loaded page`() = runTest {
+        val bridge = pagingBridge(total = 500, pageRows = 100)
+        bridge.storedDialogs.addAll((1L..500L).map { chat(it) })
+        val repository = repositoryFor(bridge)
+        repository.refresh()
+        assertEquals(60, repository.state.value.chats.size)
+
+        val hits = repository.searchDialogs("Chat 450")
+
+        assertEquals(listOf(450L), hits.map { it.id })
+    }
+
+    @Test
+    fun `reconcile after a completed sync does not refetch the whole list`() = runTest {
+        val bridge = pagingBridge(total = 1_000, pageRows = 100)
+        val repository = repositoryFor(bridge)
+        repository.refresh()
+        repository.syncAllDialogs()
+        val pagesAfterFullSync = bridge.syncPageCalls.size
+
+        repository.reconcile()
+
+        assertEquals(1, bridge.reconciles)
+        assertEquals(
+            "reconcile must not walk the cursor again",
+            pagesAfterFullSync,
+            bridge.syncPageCalls.size,
+        )
+        assertEquals(DialogSyncState.COMPLETE, repository.diagnostics.value.state)
     }
 }

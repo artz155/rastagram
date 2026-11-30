@@ -30,6 +30,11 @@ use ayu_wasm::{HostApi, WasmLimits, WasmRuntime};
 
 uniffi::setup_scaffolding!();
 
+/// Settings written by the dialog sync. `true` only after the cursor reached
+/// both the end of the main list and the end of the archive.
+const DIALOG_SYNC_COMPLETE_SETTING: &str = "telegram.dialogs.synced";
+const DIALOG_SYNC_COMPLETE_AT_SETTING: &str = "telegram.dialogs.synced_at";
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum AyuError {
     #[error("storage: {0}")]
@@ -545,6 +550,23 @@ pub struct FfiDialogFolder {
     pub include_peer_ids: Vec<i64>,
     /// Dialog ids this folder always excludes.
     pub exclude_peer_ids: Vec<i64>,
+}
+
+/// Result of one cursor-based dialog sync page.
+///
+/// `page` is the 1-based page counter since the last cursor reset. `total` is
+/// the best-known server count (main list plus archive) when Telegram reported
+/// it. `error` is a non-fatal failure that cut the page short; the cursor stays
+/// at its last successful position and rows in `applied` were committed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDialogSyncPage {
+    pub applied: u32,
+    pub total: Option<u32>,
+    pub exhausted: bool,
+    pub page: u32,
+    /// The page contained archived dialogs (folder 1).
+    pub archived: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1768,6 +1790,23 @@ impl AyuCore {
             .collect())
     }
 
+    /// Local dialog search over the whole SQLite cache, not just the loaded
+    /// chat-list page. Used by the chat list while the server sync is running.
+    pub fn search_dialogs(
+        &self,
+        query: String,
+        archived: bool,
+        limit: u32,
+    ) -> AyuResult<Vec<FfiChat>> {
+        let state = self.lock();
+        Ok(state
+            .store
+            .search_dialogs(&query, archived, limit.clamp(1, 200) as u16)?
+            .into_iter()
+            .map(FfiChat::from)
+            .collect())
+    }
+
     /// Messages kept locally after being deleted on the server (anti-recall).
     pub fn deleted_messages(&self, limit: u32) -> AyuResult<Vec<FfiDeletedMessage>> {
         let state = self.lock();
@@ -2060,27 +2099,106 @@ impl AyuCore {
         Ok(ffi_telegram_state(Some(session)))
     }
 
-    /// Pulls dialogs and their last messages into SQLite. Returns the number of
-    /// dialogs applied. Unread counts come from the server; local optimistic
-    /// state is overwritten on purpose during a full sync.
+    /// Pulls dialogs and their last messages into SQLite in cursor-based pages.
+    ///
+    /// Legacy compatibility entry point: it restarts the cursor and walks every
+    /// page, so a 1000-dialog account is no longer silently cut at `limit` or
+    /// 500. New UI code calls [`AyuCore::telegram_sync_dialog_page`] instead.
     pub fn telegram_sync_dialogs(&self, limit: u32) -> AyuResult<u32> {
-        let (dialogs, folders) = {
+        self.telegram_reset_dialog_sync()?;
+        let mut applied = 0u32;
+        loop {
+            let page = self.telegram_sync_dialog_page(limit)?;
+            applied = applied.saturating_add(page.applied);
+            if let Some(error) = page.error {
+                return Err(AyuError::Network(error));
+            }
+            if page.exhausted {
+                break;
+            }
+            // A page with no rows and no end marker would loop forever; stop
+            // and let the next attempt continue from the preserved cursor.
+            if page.applied == 0 {
+                break;
+            }
+        }
+        Ok(applied)
+    }
+
+    /// One cursor-based dialog page applied to SQLite in a single transaction.
+    ///
+    /// The main list is paged through grammers' `DialogIter`; the archive is
+    /// paged with raw `messages.getDialogs` offsets. Consecutive calls never
+    /// re-request a page. Folder definitions and the pinned order are fetched
+    /// once per cycle (first page) and reused by every later page, so folder
+    /// membership is resolved for all dialogs, not just the first 100.
+    pub fn telegram_sync_dialog_page(&self, limit: u32) -> AyuResult<FfiDialogSyncPage> {
+        let (page, folders, pinned) = {
             let mut guard = self.lock_telegram();
             let session = guard
                 .as_mut()
                 .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
-            let mut dialogs = session.fetch_dialogs(limit.clamp(1, 500) as usize)?;
-            // The archive lives in folder 1 and is not part of the default
-            // dialog iterator. A failure keeps the main list usable.
-            match session.fetch_archived_dialogs(200) {
-                Ok(mut archived) => dialogs.append(&mut archived),
-                Err(error) => self.warn(format!("archive: {error}")),
+            let page = session.fetch_dialog_page(limit.clamp(1, 500) as usize)?;
+            let mut folders = session
+                .cached_dialog_folders()
+                .map(|folders| folders.to_vec());
+            let mut pinned = Vec::new();
+            if page.page <= 1 {
+                folders = match session.fetch_folders() {
+                    Ok(folders) => Some(folders),
+                    Err(error) => {
+                        self.warn(format!("dialog folders: {error}"));
+                        None
+                    }
+                };
+                pinned = match session.fetch_pinned_order() {
+                    Ok(order) => order,
+                    Err(error) => {
+                        self.warn(format!("pinned order: {error}"));
+                        Vec::new()
+                    }
+                };
+                session.cache_dialog_folders(folders.clone());
             }
-            // Folders are a separate, cheap request. A failure must not fail the
-            // dialog sync: the cached definitions and memberships stay usable,
-            // and the warning is surfaced to the UI instead of being silently
-            // dropped. `None` means "no fresh snapshot"; an empty `Some` is a
-            // successful answer that really removed every folder.
+            (page, folders, pinned)
+        };
+        let mut state = self.lock();
+        let now = now_unix_ms();
+        if page.page <= 1 {
+            state
+                .store
+                .set_setting(DIALOG_SYNC_COMPLETE_SETTING, "false", now)?;
+        }
+        let applied =
+            apply_dialog_page_rows(&mut state, &page.dialogs, folders.as_deref(), &pinned)?;
+        if page.exhausted {
+            state
+                .store
+                .set_setting(DIALOG_SYNC_COMPLETE_SETTING, "true", now)?;
+            state
+                .store
+                .set_setting(DIALOG_SYNC_COMPLETE_AT_SETTING, &now.to_string(), now)?;
+        }
+        Ok(FfiDialogSyncPage {
+            applied,
+            total: page.total,
+            exhausted: page.exhausted,
+            page: page.page,
+            archived: page.archived,
+            error: page.error,
+        })
+    }
+
+    /// One-off newest page for the periodic reconcile pass. It uses a temporary
+    /// iterator and leaves the full-sync cursor untouched, so a completed
+    /// 1000-dialog account is not traversed again every 60 seconds.
+    pub fn telegram_reconcile_dialog_page(&self, limit: u32) -> AyuResult<FfiDialogSyncPage> {
+        let (page, folders, pinned) = {
+            let mut guard = self.lock_telegram();
+            let session = guard
+                .as_mut()
+                .ok_or_else(|| AyuError::InvalidArgument("Telegram is not configured".into()))?;
+            let page = session.fetch_dialog_reconcile_page(limit.clamp(1, 500) as usize)?;
             let folders = match session.fetch_folders() {
                 Ok(folders) => Some(folders),
                 Err(error) => {
@@ -2088,25 +2206,63 @@ impl AyuCore {
                     None
                 }
             };
-            (dialogs, folders)
-        };
-        // The pinned flag alone does not carry the user's ordering; ask for it
-        // once per sync. A failure here must not fail the dialog sync.
-        let pinned = {
-            let mut guard = self.lock_telegram();
-            match guard.as_mut() {
-                Some(session) => match session.fetch_pinned_order() {
-                    Ok(order) => order,
-                    Err(error) => {
-                        self.warn(format!("pinned order: {error}"));
-                        Vec::new()
-                    }
-                },
-                None => Vec::new(),
-            }
+            let pinned = match session.fetch_pinned_order() {
+                Ok(order) => order,
+                Err(error) => {
+                    self.warn(format!("pinned order: {error}"));
+                    Vec::new()
+                }
+            };
+            session.cache_dialog_folders(folders.clone());
+            (page, folders, pinned)
         };
         let mut state = self.lock();
-        apply_dialog_snapshot(&mut state, &dialogs, folders.as_deref(), &pinned)
+        let applied =
+            apply_dialog_page_rows(&mut state, &page.dialogs, folders.as_deref(), &pinned)?;
+        Ok(FfiDialogSyncPage {
+            applied,
+            total: page.total,
+            exhausted: page.exhausted,
+            page: page.page,
+            archived: page.archived,
+            error: page.error,
+        })
+    }
+
+    /// Drops the cursor and marks the synchronized flag false. The next page
+    /// call starts a fresh full traversal.
+    pub fn telegram_reset_dialog_sync(&self) -> AyuResult<()> {
+        {
+            let mut guard = self.lock_telegram();
+            if let Some(session) = guard.as_mut() {
+                session.reset_dialog_sync();
+            }
+        }
+        let mut state = self.lock();
+        state
+            .store
+            .set_setting(DIALOG_SYNC_COMPLETE_SETTING, "false", now_unix_ms())?;
+        Ok(())
+    }
+
+    /// Progress of the running full sync without a network call. `applied` is
+    /// always 0; `page`/`total`/`exhausted` come from the session cursor.
+    pub fn telegram_dialog_sync_state(&self) -> AyuResult<FfiDialogSyncPage> {
+        let (total, exhausted, page) = {
+            let guard = self.lock_telegram();
+            match guard.as_ref() {
+                Some(session) => session.dialog_sync_progress(),
+                None => (None, false, 0),
+            }
+        };
+        Ok(FfiDialogSyncPage {
+            applied: 0,
+            total,
+            exhausted,
+            page,
+            archived: false,
+            error: None,
+        })
     }
 
     /// Folder definitions straight from the server, including which chats each
@@ -5080,37 +5236,36 @@ fn replace_folder_rows(
     Ok(())
 }
 
-/// Local half of `telegram_sync_dialogs`: applies an already fetched snapshot
-/// to SQLite. Kept as a free function so duplicate/retry behaviour can be
-/// tested without a network session. `folders = None` means the folder fetch
-/// failed, so cached definitions and memberships must survive.
-fn apply_dialog_snapshot(
+/// Local half of the dialog sync: applies already fetched rows to SQLite.
+/// `folders = None` means the folder fetch failed, so cached definitions and
+/// memberships must survive.
+fn apply_dialog_page_rows(
     state: &mut CoreState,
     dialogs: &[ayu_mtproto::RemoteDialog],
     folders: Option<&[ayu_mtproto::RemoteFolder]>,
     pinned: &[i64],
 ) -> AyuResult<u32> {
-    let now = now_unix_ms();
+    if dialogs.is_empty() && pinned.is_empty() && folders.is_none() {
+        return Ok(0);
+    }
+    let mut rows = Vec::with_capacity(dialogs.len());
     for dialog in dialogs {
-        let folder_ids = match folders {
-            Some(folders) => folder_ids_for(folders, dialog),
-            None => state
-                .store
-                .chat(dialog.chat_id)?
-                .map(|chat| chat.folder_ids)
-                .unwrap_or_default(),
-        };
+        let existing = state.store.chat(dialog.chat_id)?;
+        let folder_ids = folders.map(|folders| folder_ids_for(folders, dialog));
         // Partial user maps (archived responses) can omit names; never
         // replace a known title with an empty string.
         let title = if dialog.title.trim().is_empty() {
-            state
-                .store
-                .chat(dialog.chat_id)?
-                .map(|chat| chat.title)
+            existing
+                .as_ref()
+                .map(|chat| chat.title.clone())
                 .unwrap_or_default()
         } else {
             dialog.title.clone()
         };
+        let cached_folders = existing
+            .as_ref()
+            .map(|chat| chat.folder_ids.clone())
+            .unwrap_or_default();
         let chat = FfiChat {
             id: dialog.chat_id,
             kind: match dialog.kind {
@@ -5140,50 +5295,16 @@ fn apply_dialog_snapshot(
             muted: dialog.muted,
             archived: dialog.archived,
             avatar_color: avatar_color(dialog.chat_id),
-            folder_ids: folder_ids.clone(),
+            folder_ids: folder_ids.clone().unwrap_or(cached_folders),
         };
-        state.store.upsert_chat(&chat.clone().into(), now)?;
-        if folders.is_some() {
-            state.store.set_chat_folders(dialog.chat_id, &folder_ids)?;
-        }
-        if let Some(message) = &dialog.last_message {
-            let web_page = message.web_page.as_ref().map(|web| WebPagePreview {
-                title: web.title.clone(),
-                description: web.description.clone(),
-                url: web.url.clone(),
-                site_name: web.site_name.clone(),
-            });
-            state.store.insert_message(&Message {
-                id: message.id,
-                chat_id: message.chat_id,
-                sender_id: message.sender_id,
-                sent_at: message.sent_at,
-                text: message.text.clone(),
-                outgoing: message.outgoing,
-                status: MessageStatus::Sent,
-                reply_to: message.reply_to,
-                media: message.media.clone(),
-                deleted: false,
-                edited: false,
-                reactions: Vec::new(),
-                markup: message.markup.clone(),
-                entities: message.entities.clone(),
-                reply_keyboard: message.reply_keyboard.clone(),
-                forward_from_name: message.forward_from_name.clone(),
-                forward_from_id: message.forward_from_id,
-                sender_name: message.sender_name.clone(),
-                web_page,
-                contact: message.contact.clone().map(contact_from_remote),
-                dice: message.dice.clone().map(dice_from_remote),
-                location: message.location.clone().map(geo_from_remote),
-            })?;
-        }
+        rows.push(ayu_storage::DialogSyncRow {
+            chat: chat.into(),
+            folder_ids,
+            message: dialog.last_message.as_ref().map(dialog_message),
+        });
     }
-    if !pinned.is_empty() {
-        state.store.apply_pinned_order(pinned)?;
-    }
-    if let Some(folders) = folders {
-        let folder_summaries: Vec<FolderSummary> = folders
+    let folder_summaries: Option<Vec<FolderSummary>> = folders.map(|folders| {
+        folders
             .iter()
             .map(|folder| FolderSummary {
                 id: folder.id,
@@ -5192,10 +5313,58 @@ fn apply_dialog_snapshot(
                 sort_order: folder.sort_order,
                 unread_count: 0,
             })
-            .collect();
-        state.store.replace_folders(&folder_summaries)?;
+            .collect()
+    });
+    let applied =
+        state
+            .store
+            .apply_dialog_page(&rows, pinned, folder_summaries.as_deref(), now_unix_ms())?;
+    Ok(applied as u32)
+}
+
+/// Compatibility name used by older tests and the legacy full-snapshot path.
+#[cfg(test)]
+fn apply_dialog_snapshot(
+    state: &mut CoreState,
+    dialogs: &[ayu_mtproto::RemoteDialog],
+    folders: Option<&[ayu_mtproto::RemoteFolder]>,
+    pinned: &[i64],
+) -> AyuResult<u32> {
+    apply_dialog_page_rows(state, dialogs, folders, pinned)
+}
+
+/// Converts a remote last message into the local row inserted with a dialog.
+fn dialog_message(message: &ayu_mtproto::RemoteMessage) -> Message {
+    let web_page = message.web_page.as_ref().map(|web| WebPagePreview {
+        title: web.title.clone(),
+        description: web.description.clone(),
+        url: web.url.clone(),
+        site_name: web.site_name.clone(),
+    });
+    Message {
+        id: message.id,
+        chat_id: message.chat_id,
+        sender_id: message.sender_id,
+        sent_at: message.sent_at,
+        text: message.text.clone(),
+        outgoing: message.outgoing,
+        status: MessageStatus::Sent,
+        reply_to: message.reply_to,
+        media: message.media.clone(),
+        deleted: false,
+        edited: false,
+        reactions: Vec::new(),
+        markup: message.markup.clone(),
+        entities: message.entities.clone(),
+        reply_keyboard: message.reply_keyboard.clone(),
+        forward_from_name: message.forward_from_name.clone(),
+        forward_from_id: message.forward_from_id,
+        sender_name: message.sender_name.clone(),
+        web_page,
+        contact: message.contact.clone().map(contact_from_remote),
+        dice: message.dice.clone().map(dice_from_remote),
+        location: message.location.clone().map(geo_from_remote),
     }
-    Ok(dialogs.len() as u32)
 }
 
 fn ms(value: u64) -> std::time::Duration {
@@ -7341,5 +7510,68 @@ mod tests {
         assert_eq!(Some(4), reference.after_id);
         assert_eq!(-6, reference.access_hash);
         assert_eq!(vec![7], reference.file_reference);
+    }
+
+    #[test]
+    fn thousand_dialogs_apply_in_pages_and_replay_without_duplicates() {
+        let path = reopen_path("sync-pages-1000");
+        let core = open_at(&path);
+        let folders = vec![ayu_mtproto::RemoteFolder {
+            id: 7,
+            title: "Work".into(),
+            emoticon: None,
+            sort_order: 7,
+            pinned_peers: Vec::new(),
+            include_peers: (1..=1_000).collect(),
+            exclude_peers: Vec::new(),
+            contacts: false,
+            non_contacts: false,
+            groups: false,
+            broadcasts: false,
+            bots: false,
+            exclude_muted: false,
+            exclude_read: false,
+            exclude_archived: false,
+        }];
+        let pages: Vec<Vec<ayu_mtproto::RemoteDialog>> = (1..=1_000)
+            .collect::<Vec<i64>>()
+            .chunks(100)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .map(|id| synthetic_dialog(*id, 0, "page row"))
+                    .collect()
+            })
+            .collect();
+        let mut applied = 0;
+        for (index, page) in pages.iter().enumerate() {
+            let mut state = core.lock();
+            applied += apply_dialog_page_rows(
+                &mut state,
+                page,
+                Some(&folders),
+                if index == 0 { &[1] } else { &[] },
+            )
+            .unwrap();
+        }
+        assert_eq!(1_000, applied);
+        {
+            let state = core.lock();
+            let stats = state.store.stats().unwrap();
+            assert_eq!(1_000, stats.chats);
+            assert_eq!(1_000, stats.messages);
+            let stored = state.store.chat(1_000).unwrap().unwrap();
+            assert_eq!(vec![7], stored.folder_ids);
+        }
+        // Reconnect/restart replays the same pages; SQLite upserts keep one row
+        // per chat and one last message per chat.
+        for page in &pages {
+            let mut state = core.lock();
+            apply_dialog_page_rows(&mut state, page, Some(&folders), &[]).unwrap();
+        }
+        let state = core.lock();
+        let stats = state.store.stats().unwrap();
+        assert_eq!(1_000, stats.chats);
+        assert_eq!(1_000, stats.messages);
     }
 }

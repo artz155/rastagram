@@ -1010,6 +1010,156 @@ fn unix_now() -> i64 {
 type TypingEntry = (Option<i64>, TypingKind, std::time::Instant);
 type TypingMap = std::sync::Mutex<BTreeMap<i64, TypingEntry>>;
 
+/// One server page of dialogs, from the main folder or the archive.
+///
+/// `exhausted` is only set when both the main dialog iterator and the archived
+/// `messages.getDialogs` cursor reached their end. A transient network failure
+/// keeps the cursor where it was and is reported through `error`, so the caller
+/// can apply the rows that did arrive and retry from the same position.
+#[derive(Debug, Clone, Default)]
+pub struct RemoteDialogPage {
+    pub dialogs: Vec<RemoteDialog>,
+    /// Best-known server total (`main + archive`) when the server reported it.
+    pub total: Option<u32>,
+    pub exhausted: bool,
+    /// This page contains archived dialogs (folder 1).
+    pub archived: bool,
+    /// 1-based page counter since the last cursor reset.
+    pub page: u32,
+    /// Non-fatal failure that cut this page short; the cursor is preserved.
+    pub error: Option<String>,
+}
+
+/// Keyset position of the next archived-dialog request.
+#[derive(Debug, Clone)]
+struct ArchivedDialogCursor {
+    offset_date: i32,
+    offset_id: i32,
+    offset_peer: tl::enums::InputPeer,
+    total: Option<usize>,
+    fetched: usize,
+    started: bool,
+    done: bool,
+}
+
+impl Default for ArchivedDialogCursor {
+    fn default() -> Self {
+        Self {
+            offset_date: 0,
+            offset_id: 0,
+            offset_peer: tl::enums::InputPeer::Empty,
+            total: None,
+            fetched: 0,
+            started: false,
+            done: false,
+        }
+    }
+}
+
+/// Keyset position of the next archived page: date/id of the last top message
+/// and the peer it belongs to.
+#[derive(Debug, Clone)]
+struct ArchivedOffset {
+    date: i32,
+    id: i32,
+    peer: tl::enums::InputPeer,
+}
+
+/// One mapped raw archived page with its paging metadata.
+#[derive(Debug, Default)]
+struct ArchivedPage {
+    dialogs: Vec<RemoteDialog>,
+    total: Option<usize>,
+    /// The response was a complete list (`Dialogs`) or `NotModified`.
+    complete: bool,
+    next: Option<ArchivedOffset>,
+    /// Server-returned dialog count before pseudo entries were dropped.
+    raw_len: usize,
+}
+
+/// Whether the archive cursor reached its end after one successful page.
+/// `total` is only trusted when the server sent it; a short page is the
+/// fallback signal, exactly like grammers' `last_chunk`.
+fn archive_page_finished(
+    received: usize,
+    requested: usize,
+    total: Option<usize>,
+    fetched: usize,
+    complete: bool,
+) -> bool {
+    complete || received < requested || total.is_some_and(|total| fetched >= total)
+}
+
+/// Combined server count. The archive is only added once the main iterator is
+/// done; before that the archive count is unrelated to the visible prefix.
+fn combined_dialog_total(
+    main_done: bool,
+    main_total: Option<usize>,
+    archive_total: Option<usize>,
+) -> Option<u32> {
+    let total = if main_done {
+        match (main_total, archive_total) {
+            (Some(main), Some(archive)) => Some(main.saturating_add(archive)),
+            (Some(main), None) => Some(main),
+            (None, Some(archive)) => Some(archive),
+            (None, None) => None,
+        }
+    } else {
+        main_total
+    };
+    total.map(|total| total.min(u32::MAX as usize) as u32)
+}
+
+/// Advances the archived cursor after a successful page. A missing last peer
+/// stops the cursor: another request would ask for the same page forever.
+fn advance_archive_cursor(
+    cursor: &mut ArchivedDialogCursor,
+    received: usize,
+    requested: usize,
+    total: Option<usize>,
+    complete: bool,
+    next: Option<ArchivedOffset>,
+) {
+    let previous_offset = (cursor.offset_date, cursor.offset_id);
+    let seen_page = cursor.started;
+    cursor.started = true;
+    cursor.fetched = cursor.fetched.saturating_add(received);
+    if cursor.total.is_none() {
+        cursor.total = total;
+    }
+    if let Some(next) = next {
+        if seen_page && (next.date, next.id) == previous_offset {
+            // The server repeated the same keyset position (for example when
+            // the last message date was unavailable). Stop instead of asking
+            // for the same page forever.
+            cursor.done = true;
+        } else {
+            cursor.offset_date = next.date;
+            cursor.offset_id = next.id;
+            cursor.offset_peer = next.peer;
+        }
+    } else {
+        cursor.done = true;
+    }
+    if archive_page_finished(received, requested, cursor.total, cursor.fetched, complete) {
+        cursor.done = true;
+    }
+}
+
+/// Server-side dialog pagination. `main` is the grammers iterator, which keeps
+/// its own request offset, so consecutive pages never re-fetch a page. The
+/// archive is paged manually because `iter_dialogs` is hard-wired to folder 0.
+#[derive(Default)]
+struct DialogSyncCursor {
+    main: Option<grammers_client::client::DialogIter>,
+    main_total: Option<usize>,
+    /// `total()` is a network call; only try it once per connection.
+    main_total_attempted: bool,
+    main_done: bool,
+    archive: ArchivedDialogCursor,
+    page: u32,
+}
+
 pub struct TelegramSession {
     runtime: Runtime,
     client: Client,
@@ -1042,6 +1192,11 @@ pub struct TelegramSession {
     updates_start: Arc<Notify>,
     /// Latest typing state per chat (peer id, kind, received at).
     typing: Arc<TypingMap>,
+    /// Dialog pages already delivered to the caller; see [`RemoteDialogPage`].
+    dialog_sync: DialogSyncCursor,
+    /// Folder definitions fetched for the current dialog sync cycle. Cached so
+    /// every page can resolve memberships without another server round-trip.
+    dialog_folders: Option<Vec<RemoteFolder>>,
     _pool: JoinHandle<()>,
     _updates: JoinHandle<()>,
 }
@@ -1149,6 +1304,8 @@ impl TelegramSession {
             updates,
             updates_start: start,
             typing: Arc::new(Mutex::new(BTreeMap::new())),
+            dialog_sync: DialogSyncCursor::default(),
+            dialog_folders: None,
             _pool: runner,
             _updates: updates_task,
         })
@@ -1626,82 +1783,172 @@ impl TelegramSession {
         self.peer_objects.clear();
         self.contact_inputs.clear();
         self.me = None;
+        // Never carry dialog offsets across accounts: a new login may be a
+        // different user with a completely different dialog list.
+        self.dialog_sync = DialogSyncCursor::default();
+        self.dialog_folders = None;
         Ok(())
     }
 
-    /// Fetches the archive (folder 1) through the raw TL call, because
-    /// `grammers`' dialog iterator is hard-wired to folder 0. Only the fields
-    /// the chat list needs are mapped: titles, unread/pin/mute flags and the
-    /// last message text.
+    /// Legacy archive wrapper: fetches up to `limit` archived dialogs from the
+    /// beginning. New code uses [`TelegramSession::fetch_dialog_page`], which
+    /// keeps a keyset cursor and never re-fetches a page.
     pub fn fetch_archived_dialogs(&mut self, limit: usize) -> Result<Vec<RemoteDialog>, MtError> {
+        let mut cursor = ArchivedDialogCursor::default();
+        let mut dialogs = Vec::new();
+        while dialogs.len() < limit && !cursor.done {
+            let page_limit = (limit - dialogs.len()).min(100);
+            let (mut page, error) = self.fetch_archived_page(&mut cursor, page_limit);
+            dialogs.append(&mut page);
+            if let Some(error) = error {
+                if dialogs.is_empty() {
+                    return Err(MtError::Network(error));
+                }
+                break;
+            }
+        }
+        Ok(dialogs)
+    }
+
+    /// One raw archived-dialog request. The cursor advances only after a
+    /// successful response, so a network error never loses already fetched
+    /// pages and a retry resumes at the same keyset position.
+    fn fetch_archived_page(
+        &mut self,
+        cursor: &mut ArchivedDialogCursor,
+        limit: usize,
+    ) -> (Vec<RemoteDialog>, Option<String>) {
         use grammers_client::tl;
+
+        let request_limit = limit.clamp(1, 100) as i32;
+        let request = tl::functions::messages::GetDialogs {
+            // Pinned archived dialogs come back again on later pages when this
+            // flag stays false; grammers flips it for the main list too.
+            exclude_pinned: cursor.started,
+            folder_id: Some(1),
+            offset_date: cursor.offset_date,
+            offset_id: cursor.offset_id,
+            offset_peer: cursor.offset_peer.clone(),
+            limit: request_limit,
+            hash: 0,
+        };
+        let response = match self.runtime.block_on(self.client.invoke(&request)) {
+            Ok(response) => response,
+            Err(error) => return (Vec::new(), Some(error.to_string())),
+        };
+        let page = self.map_archived_response(response, unix_now());
+        let received = page.raw_len;
+        advance_archive_cursor(
+            cursor,
+            received,
+            request_limit as usize,
+            page.total,
+            page.complete,
+            page.next,
+        );
+        (page.dialogs, None)
+    }
+
+    /// Maps one `messages.getDialogs` response for folder 1. Returns the rows
+    /// plus the keyset position of the last raw dialog.
+    fn map_archived_response(
+        &mut self,
+        response: tl::enums::messages::Dialogs,
+        now_secs: i64,
+    ) -> ArchivedPage {
         use std::collections::HashMap;
 
-        let response = self
-            .runtime
-            .block_on(self.client.invoke(&tl::functions::messages::GetDialogs {
-                exclude_pinned: false,
-                folder_id: Some(1),
-                offset_date: 0,
-                offset_id: 0,
-                offset_peer: tl::enums::InputPeer::Empty,
-                limit: limit.clamp(1, 200) as i32,
-                hash: 0,
-            }))
-            .map_err(|error| MtError::Network(error.to_string()))?;
-
-        let (raw_dialogs, raw_messages, raw_users, raw_chats) = match response {
+        let (raw_dialogs, raw_messages, raw_users, raw_chats, total, complete) = match response {
             tl::enums::messages::Dialogs::Dialogs(dialogs) => (
                 dialogs.dialogs,
                 dialogs.messages,
                 dialogs.users,
                 dialogs.chats,
+                None,
+                true,
             ),
             tl::enums::messages::Dialogs::Slice(dialogs) => (
                 dialogs.dialogs,
                 dialogs.messages,
                 dialogs.users,
                 dialogs.chats,
+                Some(dialogs.count.max(0) as usize),
+                false,
             ),
-            tl::enums::messages::Dialogs::NotModified(_) => return Ok(Vec::new()),
+            tl::enums::messages::Dialogs::NotModified(dialogs) => {
+                return ArchivedPage {
+                    total: Some(dialogs.count.max(0) as usize),
+                    complete: true,
+                    ..ArchivedPage::default()
+                };
+            }
         };
 
-        let mut users: HashMap<i64, (String, bool, bool)> = HashMap::new();
+        let raw_len = raw_dialogs.len();
+        let mut users: HashMap<i64, tl::types::User> = HashMap::new();
         for user in raw_users {
             if let tl::enums::User::User(user) = user {
-                let name = [
-                    user.first_name.unwrap_or_default(),
-                    user.last_name.unwrap_or_default(),
-                ]
-                .join(" ");
-                users.insert(user.id, (name.trim().to_string(), user.bot, user.contact));
+                users.insert(user.id, user);
             }
         }
-        let mut chats: HashMap<i64, (String, bool, bool)> = HashMap::new();
+
+        // One table serves both the archive rows and the next `offset_peer`.
+        let mut inputs: HashMap<i64, tl::enums::InputPeer> = HashMap::new();
+        let mut chat_titles: HashMap<i64, (String, bool, bool)> = HashMap::new();
         for chat in raw_chats {
             match chat {
                 tl::enums::Chat::Chat(chat) => {
-                    chats.insert(chat.id, (chat.title.clone(), true, false));
+                    chat_titles.insert(chat.id, (chat.title.clone(), true, false));
+                    inputs.insert(
+                        chat.id,
+                        tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: chat.id }),
+                    );
                 }
                 tl::enums::Chat::Channel(channel) => {
-                    chats.insert(
+                    chat_titles.insert(
                         channel.id,
                         (channel.title.clone(), channel.megagroup, channel.broadcast),
                     );
+                    if let Some(access_hash) = channel.access_hash {
+                        inputs.insert(
+                            channel.id,
+                            tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+                                channel_id: channel.id,
+                                access_hash,
+                            }),
+                        );
+                    }
                 }
                 tl::enums::Chat::Forbidden(chat) => {
-                    chats.insert(chat.id, (chat.title.clone(), false, false));
+                    chat_titles.insert(chat.id, (chat.title.clone(), false, false));
+                    inputs.insert(
+                        chat.id,
+                        tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: chat.id }),
+                    );
                 }
                 _ => {}
             }
         }
+        for user in users.values() {
+            if let Some(access_hash) = user.access_hash {
+                inputs.insert(
+                    user.id,
+                    tl::enums::InputPeer::User(tl::types::InputPeerUser {
+                        user_id: user.id,
+                        access_hash,
+                    }),
+                );
+            }
+        }
+
         let mut messages: HashMap<i32, RemoteMessage> = HashMap::new();
+        let mut message_dates: HashMap<i32, i32> = HashMap::new();
         for message in raw_messages {
             if let tl::enums::Message::Message(message) = message {
-                let chat_id = match raw_peer_id(&message.peer_id) {
-                    Some(chat_id) => chat_id,
-                    None => continue,
+                let Some(chat_id) = raw_peer_id(&message.peer_id) else {
+                    continue;
                 };
+                message_dates.insert(message.id, message.date);
                 messages.insert(
                     message.id,
                     RemoteMessage {
@@ -1732,14 +1979,25 @@ impl TelegramSession {
             }
         }
 
-        let now_secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs() as i64)
-            .unwrap_or(0);
-        let mut result = Vec::new();
-        for dialog in raw_dialogs {
-            let tl::enums::Dialog::Dialog(dialog) = dialog else {
+        let next = raw_dialogs.iter().rev().find_map(|raw| {
+            let tl::enums::Dialog::Dialog(dialog) = raw else {
                 // `Dialog::Folder` is the archive pseudo-entry itself.
+                return None;
+            };
+            if dialog.top_message == 0 {
+                return None;
+            }
+            let peer = inputs.get(&raw_peer_id(&dialog.peer)?)?.clone();
+            Some(ArchivedOffset {
+                date: message_dates.get(&dialog.top_message).copied().unwrap_or(0),
+                id: dialog.top_message,
+                peer,
+            })
+        });
+
+        let mut result = Vec::with_capacity(raw_len);
+        for raw in raw_dialogs {
+            let tl::enums::Dialog::Dialog(dialog) = raw else {
                 continue;
             };
             let Some(chat_id) = raw_peer_id(&dialog.peer) else {
@@ -1748,16 +2006,27 @@ impl TelegramSession {
             let (title, is_group, is_broadcast, is_bot, is_contact) = match &dialog.peer {
                 tl::enums::Peer::User(peer) => {
                     let entry = users.get(&peer.user_id);
+                    let title = entry
+                        .map(|user| {
+                            [
+                                user.first_name.clone().unwrap_or_default(),
+                                user.last_name.clone().unwrap_or_default(),
+                            ]
+                            .join(" ")
+                            .trim()
+                            .to_string()
+                        })
+                        .unwrap_or_default();
                     (
-                        entry.map(|value| value.0.clone()).unwrap_or_default(),
+                        title,
                         false,
                         false,
-                        entry.map(|value| value.1).unwrap_or(false),
-                        entry.map(|value| value.2).unwrap_or(false),
+                        entry.map(|user| user.bot).unwrap_or(false),
+                        entry.map(|user| user.contact).unwrap_or(false),
                     )
                 }
                 tl::enums::Peer::Chat(peer) => (
-                    chats
+                    chat_titles
                         .get(&peer.chat_id)
                         .map(|value| value.0.clone())
                         .unwrap_or_default(),
@@ -1767,7 +2036,7 @@ impl TelegramSession {
                     false,
                 ),
                 tl::enums::Peer::Channel(peer) => {
-                    let entry = chats.get(&peer.channel_id);
+                    let entry = chat_titles.get(&peer.channel_id);
                     (
                         entry.map(|value| value.0.clone()).unwrap_or_default(),
                         entry.map(|value| value.1).unwrap_or(false),
@@ -1777,6 +2046,12 @@ impl TelegramSession {
                     )
                 }
             };
+            if let Some(peer_ref) = inputs.get(&chat_id).and_then(peer_ref_from_input) {
+                self.peers.insert(chat_id, peer_ref);
+            }
+            if !title.trim().is_empty() {
+                self.remember_peer_name(chat_id, &title);
+            }
             let muted = match &dialog.notify_settings {
                 tl::enums::PeerNotifySettings::Settings(settings) => settings
                     .mute_until
@@ -1811,7 +2086,13 @@ impl TelegramSession {
                 last_message,
             });
         }
-        Ok(result)
+        ArchivedPage {
+            dialogs: result,
+            total,
+            complete,
+            next,
+            raw_len,
+        }
     }
 
     /// Folder definitions in the account's tab order. `chatlist`-style folders
@@ -1967,12 +2248,13 @@ impl TelegramSession {
 
     /// Fetches dialogs and remembers peer references so later calls can send
     /// messages without another username lookup.
+    ///
+    /// Compatibility wrapper: it starts at the top of the list every time.
+    /// Callers that page through a large account use
+    /// [`TelegramSession::fetch_dialog_page`], which keeps the server cursor.
     pub fn fetch_dialogs(&mut self, limit: usize) -> Result<Vec<RemoteDialog>, MtError> {
         let mut result = Vec::new();
-        let now_secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs() as i64)
-            .unwrap_or(0);
+        let now_secs = unix_now();
         let mut dialogs = self.client.iter_dialogs();
         while result.len() < limit {
             let Some(dialog) = self
@@ -1982,79 +2264,265 @@ impl TelegramSession {
             else {
                 break;
             };
-            let chat_id = dialog
-                .peer_id()
-                .bot_api_dialog_id()
-                .ok_or_else(|| MtError::Session("dialog without a stable id".into()))?;
-            let peer_ref = dialog.peer_ref();
-            self.peers.insert(chat_id, peer_ref);
-            self.peer_objects.insert(chat_id, dialog.peer().clone());
-            if let Some(name) = peer_forward_name(dialog.peer()) {
-                self.remember_peer_name(chat_id, &name);
-            }
-            let kind = match dialog.peer() {
-                Peer::User(user) if user.is_self() => RemoteChatKind::SavedMessages,
-                Peer::User(_) => RemoteChatKind::Private,
-                Peer::Group(_) | Peer::Community(_) => RemoteChatKind::Group,
-                Peer::Channel(_) => RemoteChatKind::Channel,
-            };
-            let (unread_count, pinned) = raw_dialog_flags(&dialog);
-            let (is_bot, is_contact, is_group, is_broadcast) = dialog_flags(&dialog);
-            let last_message = dialog.last_message.as_ref().map(|message| {
-                let media = message.media();
-                let raw_media = raw_message_media(&message.raw);
-                let (forward_from_name, forward_from_id) =
-                    message_forward(message, |chat_id| self.cached_forward_name(chat_id));
-                RemoteMessage {
-                    id: i64::from(message.id()),
-                    chat_id,
-                    sender_id: message
-                        .sender()
-                        .and_then(|peer| peer.id().bot_api_dialog_id()),
-                    sent_at: message.date().as_second(),
-                    text: message_text(message.text(), media.as_ref(), raw_media),
-                    outgoing: message.outgoing(),
-                    reply_to: message.reply_to_message_id().map(i64::from),
-                    media: media.as_ref().and_then(media_metadata).map(|mut media| {
-                        media.spoiler = message_spoiler(message);
-                        media
-                    }),
-                    reactions: remote_reactions(message),
-                    poll: media.as_ref().and_then(media_poll),
-                    grouped_id: message.grouped_id(),
-                    markup: message_markup(message),
-                    entities: message_entities(message),
-                    reply_keyboard: message_reply_keyboard(message),
-                    forward_from_name,
-                    forward_from_id,
-                    sender_name: peer_display_name(message),
-                    anonymous_admin: grammers_message_is_anonymous_admin(message, chat_id),
-                    web_page: media.as_ref().and_then(web_page_metadata),
-                    contact: media.as_ref().and_then(contact_metadata),
-                    dice: media.as_ref().and_then(dice_metadata),
-                    location: media.as_ref().and_then(geo_metadata),
-                }
-            });
-            result.push(RemoteDialog {
-                chat_id,
-                kind,
-                title: dialog
-                    .peer()
-                    .name()
-                    .unwrap_or("Deleted account")
-                    .to_string(),
-                unread_count,
-                pinned,
-                archived: false,
-                muted: raw_dialog_muted(&dialog, now_secs),
-                is_bot,
-                is_contact,
-                is_group,
-                is_broadcast,
-                last_message,
-            });
+            result.push(self.map_dialog(dialog, now_secs)?);
         }
         Ok(result)
+    }
+
+    /// Maps one grammers dialog into the remote row shared by every caller.
+    fn map_dialog(
+        &mut self,
+        dialog: grammers_client::peer::Dialog,
+        now_secs: i64,
+    ) -> Result<RemoteDialog, MtError> {
+        let chat_id = dialog
+            .peer_id()
+            .bot_api_dialog_id()
+            .ok_or_else(|| MtError::Session("dialog without a stable id".into()))?;
+        let peer_ref = dialog.peer_ref();
+        self.peers.insert(chat_id, peer_ref);
+        self.peer_objects.insert(chat_id, dialog.peer().clone());
+        if let Some(name) = peer_forward_name(dialog.peer()) {
+            self.remember_peer_name(chat_id, &name);
+        }
+        let kind = match dialog.peer() {
+            Peer::User(user) if user.is_self() => RemoteChatKind::SavedMessages,
+            Peer::User(_) => RemoteChatKind::Private,
+            Peer::Group(_) | Peer::Community(_) => RemoteChatKind::Group,
+            Peer::Channel(_) => RemoteChatKind::Channel,
+        };
+        let (unread_count, pinned) = raw_dialog_flags(&dialog);
+        let (is_bot, is_contact, is_group, is_broadcast) = dialog_flags(&dialog);
+        let last_message = dialog.last_message.as_ref().map(|message| {
+            let media = message.media();
+            let raw_media = raw_message_media(&message.raw);
+            let (forward_from_name, forward_from_id) =
+                message_forward(message, |chat_id| self.cached_forward_name(chat_id));
+            RemoteMessage {
+                id: i64::from(message.id()),
+                chat_id,
+                sender_id: message
+                    .sender()
+                    .and_then(|peer| peer.id().bot_api_dialog_id()),
+                sent_at: message.date().as_second(),
+                text: message_text(message.text(), media.as_ref(), raw_media),
+                outgoing: message.outgoing(),
+                reply_to: message.reply_to_message_id().map(i64::from),
+                media: media.as_ref().and_then(media_metadata).map(|mut media| {
+                    media.spoiler = message_spoiler(message);
+                    media
+                }),
+                reactions: remote_reactions(message),
+                poll: media.as_ref().and_then(media_poll),
+                grouped_id: message.grouped_id(),
+                markup: message_markup(message),
+                entities: message_entities(message),
+                reply_keyboard: message_reply_keyboard(message),
+                forward_from_name,
+                forward_from_id,
+                sender_name: peer_display_name(message),
+                anonymous_admin: grammers_message_is_anonymous_admin(message, chat_id),
+                web_page: media.as_ref().and_then(web_page_metadata),
+                contact: media.as_ref().and_then(contact_metadata),
+                dice: media.as_ref().and_then(dice_metadata),
+                location: media.as_ref().and_then(geo_metadata),
+            }
+        });
+        Ok(RemoteDialog {
+            chat_id,
+            kind,
+            title: dialog
+                .peer()
+                .name()
+                .unwrap_or("Deleted account")
+                .to_string(),
+            unread_count,
+            pinned,
+            archived: false,
+            muted: raw_dialog_muted(&dialog, now_secs),
+            is_bot,
+            is_contact,
+            is_group,
+            is_broadcast,
+            last_message,
+        })
+    }
+
+    /// Drops the server dialog cursor. Called after logout; a new session (and
+    /// therefore an account switch) starts with a fresh cursor as well.
+    pub fn reset_dialog_sync(&mut self) {
+        self.dialog_sync = DialogSyncCursor::default();
+        self.dialog_folders = None;
+    }
+
+    /// Remembers folder definitions for the running sync cycle.
+    pub fn cache_dialog_folders(&mut self, folders: Option<Vec<RemoteFolder>>) {
+        self.dialog_folders = folders;
+    }
+
+    /// Folder definitions fetched at the start of the current sync cycle.
+    pub fn cached_dialog_folders(&self) -> Option<&[RemoteFolder]> {
+        self.dialog_folders.as_deref()
+    }
+
+    /// Server progress without a network call: `(total, exhausted, pages)`.
+    pub fn dialog_sync_progress(&self) -> (Option<u32>, bool, u32) {
+        let total = combined_dialog_total(
+            self.dialog_sync.main_done,
+            self.dialog_sync.main_total,
+            self.dialog_sync.archive.total,
+        );
+        (
+            total,
+            self.dialog_sync.main_done && self.dialog_sync.archive.done,
+            self.dialog_sync.page,
+        )
+    }
+
+    /// Returns the next server page of dialogs.
+    ///
+    /// The main folder is paged through the grammers iterator, whose internal
+    /// request offset guarantees that a page is never requested twice. The
+    /// archive (folder 1) is paged with `messages.getDialogs` keyset offsets
+    /// because the iterator only covers folder 0. A failed request keeps the
+    /// cursor at its last successful position; rows already collected for the
+    /// current page are returned with `error` set so the caller can still apply
+    /// them.
+    pub fn fetch_dialog_page(&mut self, limit: usize) -> Result<RemoteDialogPage, MtError> {
+        let limit = limit.clamp(1, 500);
+        let now_secs = unix_now();
+        let mut page = RemoteDialogPage::default();
+
+        if self.dialog_sync.main_done && self.dialog_sync.archive.done {
+            page.total = self.dialog_sync_progress().0;
+            page.exhausted = true;
+            page.page = self.dialog_sync.page;
+            return Ok(page);
+        }
+
+        if !self.dialog_sync.main_done {
+            if self.dialog_sync.main.is_none() {
+                let mut iter = self.client.iter_dialogs();
+                if !self.dialog_sync.main_total_attempted {
+                    self.dialog_sync.main_total_attempted = true;
+                    // `total()` is an extra request. A failure must not abort
+                    // the page: the list is still usable without a count.
+                    if let Ok(total) = self.runtime.block_on(iter.total()) {
+                        self.dialog_sync.main_total = Some(total);
+                    }
+                }
+                self.dialog_sync.main = Some(iter);
+            }
+            while page.dialogs.len() < limit {
+                let next = {
+                    let iter = self
+                        .dialog_sync
+                        .main
+                        .as_mut()
+                        .expect("main dialog cursor exists");
+                    self.runtime.block_on(iter.next())
+                };
+                match next {
+                    Ok(Some(dialog)) => match self.map_dialog(dialog, now_secs) {
+                        Ok(dialog) => page.dialogs.push(dialog),
+                        Err(error) => {
+                            if page.dialogs.is_empty() {
+                                return Err(error);
+                            }
+                            page.error = Some(error.to_string());
+                            page.total = self.dialog_sync_progress().0;
+                            page.page = self.dialog_sync.page;
+                            return Ok(page);
+                        }
+                    },
+                    Ok(None) => {
+                        self.dialog_sync.main_done = true;
+                        self.dialog_sync.main = None;
+                        break;
+                    }
+                    Err(error) => {
+                        if page.dialogs.is_empty() {
+                            return Err(MtError::Network(error.to_string()));
+                        }
+                        page.error = Some(error.to_string());
+                        page.total = self.dialog_sync_progress().0;
+                        page.page = self.dialog_sync.page;
+                        return Ok(page);
+                    }
+                }
+            }
+        }
+
+        if self.dialog_sync.main_done
+            && !self.dialog_sync.archive.done
+            && page.dialogs.len() < limit
+        {
+            let remaining = limit - page.dialogs.len();
+            // Move the cursor out so the parser can borrow `self`.
+            let mut cursor = std::mem::take(&mut self.dialog_sync.archive);
+            let (mut archived, error) = self.fetch_archived_page(&mut cursor, remaining);
+            self.dialog_sync.archive = cursor;
+            page.archived = !archived.is_empty();
+            page.dialogs.append(&mut archived);
+            if let Some(error) = error {
+                page.error = Some(error);
+            }
+        }
+
+        page.exhausted =
+            self.dialog_sync.main_done && self.dialog_sync.archive.done && page.error.is_none();
+        page.total = self.dialog_sync_progress().0;
+        if !page.dialogs.is_empty() || page.exhausted {
+            self.dialog_sync.page = self.dialog_sync.page.saturating_add(1);
+        }
+        page.page = self.dialog_sync.page;
+        Ok(page)
+    }
+
+    /// One-off first page for the periodic reconcile pass.
+    ///
+    /// It uses a temporary iterator and does not touch the full-sync cursor:
+    /// after a completed sync the app only needs the newest page plus updates,
+    /// not another full traversal of a 1000+ dialog account.
+    pub fn fetch_dialog_reconcile_page(
+        &mut self,
+        limit: usize,
+    ) -> Result<RemoteDialogPage, MtError> {
+        let limit = limit.clamp(1, 500);
+        let mut iter = self.client.iter_dialogs();
+        let total = self.runtime.block_on(iter.total()).ok();
+        let mut page = RemoteDialogPage {
+            total: total.map(|total| total.min(u32::MAX as usize) as u32),
+            page: 1,
+            ..RemoteDialogPage::default()
+        };
+        let now_secs = unix_now();
+        while page.dialogs.len() < limit {
+            match self.runtime.block_on(iter.next()) {
+                Ok(Some(dialog)) => match self.map_dialog(dialog, now_secs) {
+                    Ok(dialog) => page.dialogs.push(dialog),
+                    Err(error) => {
+                        if page.dialogs.is_empty() {
+                            return Err(error);
+                        }
+                        page.error = Some(error.to_string());
+                        break;
+                    }
+                },
+                Ok(None) => {
+                    page.exhausted = true;
+                    break;
+                }
+                Err(error) => {
+                    if page.dialogs.is_empty() {
+                        return Err(MtError::Network(error.to_string()));
+                    }
+                    page.error = Some(error.to_string());
+                    break;
+                }
+            }
+        }
+        Ok(page)
     }
 
     /// Loads a page of chat history.
@@ -6916,6 +7384,29 @@ fn remote_contact_from_user(user: &grammers_client::tl::types::User) -> RemoteCo
         username: user.username.clone(),
         phone: user.phone.clone(),
         access_hash: user.access_hash.unwrap_or(0),
+    }
+}
+
+/// Builds a cacheable peer reference from an `InputPeer` the server just sent.
+/// Used by the raw archive pages, which have no grammers `Dialog` object.
+fn peer_ref_from_input(peer: &grammers_client::tl::enums::InputPeer) -> Option<PeerRef> {
+    use grammers_client::tl;
+    match peer {
+        tl::enums::InputPeer::User(user) => PeerId::user(user.user_id).map(|id| PeerRef {
+            id,
+            auth: PeerAuth::from_hash(user.access_hash),
+        }),
+        tl::enums::InputPeer::Chat(chat) => PeerId::chat(chat.chat_id).map(|id| PeerRef {
+            id,
+            auth: PeerAuth::default(),
+        }),
+        tl::enums::InputPeer::Channel(channel) => {
+            PeerId::channel(channel.channel_id).map(|id| PeerRef {
+                id,
+                auth: PeerAuth::from_hash(channel.access_hash),
+            })
+        }
+        _ => None,
     }
 }
 
@@ -14116,5 +14607,213 @@ mod tests {
             ..photo
         };
         assert!(profile_video_download(&still).is_none());
+    }
+
+    // ------------------------------------------------ dialog pagination
+
+    fn archived_offset(id: i32) -> ArchivedOffset {
+        ArchivedOffset {
+            date: 1_000 - id,
+            id,
+            peer: tl::enums::InputPeer::Empty,
+        }
+    }
+
+    /// Fake folder-1 server: newest id first, `offset_id` is exclusive.
+    fn serve_archive(all: &[i32], cursor: &ArchivedDialogCursor, limit: usize) -> Vec<i32> {
+        all.iter()
+            .copied()
+            .filter(|id| cursor.offset_id == 0 || *id < cursor.offset_id)
+            .take(limit)
+            .collect()
+    }
+
+    fn drain_archive(total: usize, limit: usize) -> (Vec<i32>, ArchivedDialogCursor) {
+        let all: Vec<i32> = (1..=total as i32).rev().collect();
+        let mut cursor = ArchivedDialogCursor::default();
+        let mut seen = Vec::new();
+        while !cursor.done {
+            let requested = limit.min(100);
+            let page = serve_archive(&all, &cursor, requested);
+            if page.is_empty() {
+                advance_archive_cursor(&mut cursor, 0, requested, Some(total), true, None);
+                break;
+            }
+            let last = *page.last().expect("page is not empty");
+            seen.extend(page.iter().copied());
+            advance_archive_cursor(
+                &mut cursor,
+                page.len(),
+                requested,
+                Some(total),
+                false,
+                Some(archived_offset(last)),
+            );
+        }
+        (seen, cursor)
+    }
+
+    #[test]
+    fn archive_paging_covers_small_and_large_accounts_without_gaps() {
+        for total in [0usize, 1, 99, 100, 101, 200, 1000, 10_000] {
+            for limit in [1usize, 37, 100, 200] {
+                let (seen, cursor) = drain_archive(total, limit);
+                let expected: Vec<i32> = (1..=total as i32).rev().collect();
+                assert_eq!(
+                    expected, seen,
+                    "total={total} limit={limit} lost or duplicated a dialog"
+                );
+                assert!(cursor.done, "total={total} limit={limit} not exhausted");
+                assert_eq!(Some(total), cursor.total);
+                assert_eq!(total, cursor.fetched);
+            }
+        }
+    }
+
+    #[test]
+    fn archive_error_mid_page_keeps_the_cursor_and_resumes_without_duplicates() {
+        let total = 1_000usize;
+        let all: Vec<i32> = (1..=total as i32).rev().collect();
+        let mut cursor = ArchivedDialogCursor::default();
+        let mut seen = Vec::new();
+        let mut failed_once = false;
+        while !cursor.done {
+            let requested = 100;
+            if !failed_once && cursor.fetched >= 300 {
+                // A failed request does not touch the cursor. The next attempt
+                // asks for the same keyset position.
+                failed_once = true;
+                continue;
+            }
+            let page = serve_archive(&all, &cursor, requested);
+            if page.is_empty() {
+                advance_archive_cursor(&mut cursor, 0, requested, Some(total), true, None);
+                break;
+            }
+            let last = *page.last().expect("page is not empty");
+            seen.extend(page.iter().copied());
+            advance_archive_cursor(
+                &mut cursor,
+                page.len(),
+                requested,
+                Some(total),
+                false,
+                Some(archived_offset(last)),
+            );
+        }
+        assert!(failed_once);
+        assert_eq!(all, seen);
+        assert_eq!(Some(total), cursor.total);
+        assert!(cursor.done);
+    }
+
+    #[test]
+    fn archive_error_on_the_last_page_still_finishes_on_retry() {
+        let total = 200usize;
+        let all: Vec<i32> = (1..=total as i32).rev().collect();
+        let mut cursor = ArchivedDialogCursor::default();
+        // First page succeeds.
+        let first = serve_archive(&all, &cursor, 100);
+        advance_archive_cursor(
+            &mut cursor,
+            first.len(),
+            100,
+            Some(total),
+            false,
+            first.last().copied().map(archived_offset),
+        );
+        // The last page request fails: the cursor still points after page one.
+        assert_eq!(101, cursor.offset_id);
+        // Retry succeeds and ends the cursor.
+        let last = serve_archive(&all, &cursor, 100);
+        advance_archive_cursor(
+            &mut cursor,
+            last.len(),
+            100,
+            Some(total),
+            false,
+            last.last().copied().map(archived_offset),
+        );
+        assert!(cursor.done);
+        assert_eq!(200, cursor.fetched);
+    }
+
+    #[test]
+    fn archive_restart_replays_the_whole_folder_from_a_fresh_cursor() {
+        let (first_seen, first_cursor) = drain_archive(1_000, 100);
+        let (second_seen, second_cursor) = drain_archive(1_000, 100);
+        assert_eq!(first_seen, second_seen);
+        assert_eq!(first_cursor.fetched, second_cursor.fetched);
+        // The cursor does not resume mid-list after a reconnect, so no dialog
+        // is skipped.
+        assert_eq!(1_000, second_seen.len());
+    }
+
+    #[test]
+    fn archive_page_end_conditions_match_the_server_contract() {
+        // Short page: done regardless of total.
+        assert!(archive_page_finished(99, 100, Some(1_000), 99, false));
+        // Full page with more to come.
+        assert!(!archive_page_finished(100, 100, Some(1_000), 100, false));
+        // Full page that reaches the reported total.
+        assert!(archive_page_finished(100, 100, Some(100), 100, false));
+        // A complete `Dialogs` response is always the end.
+        assert!(archive_page_finished(100, 100, None, 100, true));
+        // An empty folder.
+        assert!(archive_page_finished(0, 1, Some(0), 0, false));
+        // No total and an exactly full page is not the end.
+        assert!(!archive_page_finished(100, 100, None, 100, false));
+    }
+
+    #[test]
+    fn combined_total_waits_for_the_main_list_before_adding_archive() {
+        assert_eq!(
+            Some(700),
+            combined_dialog_total(false, Some(700), Some(300))
+        );
+        assert_eq!(
+            Some(1_000),
+            combined_dialog_total(true, Some(700), Some(300))
+        );
+        assert_eq!(Some(700), combined_dialog_total(true, Some(700), None));
+        assert_eq!(Some(300), combined_dialog_total(true, None, Some(300)));
+        assert_eq!(None, combined_dialog_total(false, None, Some(300)));
+        assert_eq!(
+            Some(u32::MAX),
+            combined_dialog_total(true, Some(usize::MAX), Some(1))
+        );
+    }
+
+    #[test]
+    fn empty_archive_page_marks_the_cursor_done() {
+        let mut cursor = ArchivedDialogCursor::default();
+        advance_archive_cursor(&mut cursor, 0, 100, None, false, None);
+        assert!(cursor.done);
+        assert!(cursor.started);
+        assert_eq!(0, cursor.fetched);
+    }
+
+    #[test]
+    fn repeated_keyset_offset_stops_the_cursor() {
+        let mut cursor = ArchivedDialogCursor::default();
+        advance_archive_cursor(
+            &mut cursor,
+            100,
+            100,
+            Some(1_000),
+            false,
+            Some(archived_offset(900)),
+        );
+        assert!(!cursor.done);
+        // The same last dialog again would refetch the same page forever.
+        advance_archive_cursor(
+            &mut cursor,
+            100,
+            100,
+            Some(1_000),
+            false,
+            Some(archived_offset(900)),
+        );
+        assert!(cursor.done);
     }
 }

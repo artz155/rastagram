@@ -177,9 +177,11 @@ fun AyuApp(
             )
             accountState = container.accounts.state()
             runCatching { UpdateService.start(context) }
-            container.telegramRepository.syncDialogs()
-            logSyncWarnings(container)
+            // Cache-first: show SQLite rows immediately, then page the server
+            // in the background so a 1000-dialog account never blocks the UI.
             container.chatRepository.refresh()
+            container.chatRepository.startSync()
+            logSyncWarnings(container)
             // Enrich with the numeric id and username when Telegram answers;
             // the auth state alone is enough for the authorized flag.
             val profile = runCatching {
@@ -250,14 +252,12 @@ fun AyuApp(
                         )
                     ) {
                         // Full reconciliation is a safety net for new dialogs and
-                        // missed events; it runs at the 60 s cadence while the
-                        // account is quiet and is capped at three minutes while
-                        // targeted events keep arriving.
+                        // missed events; after a completed sync it checks only
+                        // the newest page instead of refetching every dialog.
                         ticks = 0
                         lastReconcileAtMs = now
-                        container.telegramRepository.syncDialogs()
+                        container.chatRepository.reconcile()
                         logSyncWarnings(container)
-                        container.chatRepository.refresh()
                     }
                     kotlinx.coroutines.delay(SyncReconcilePolicy.POLL_INTERVAL_MS)
                 }
@@ -579,6 +579,7 @@ fun AyuApp(
         when (current) {
             Screen.Chats -> {
                 val state by chatListViewModel.state.collectAsState()
+                val searchResults by chatListViewModel.searchResults.collectAsState()
                 LaunchedEffect(container.appearance.showStories) {
                     if (container.appearance.showStories) storiesViewModel.refreshIfStale()
                 }
@@ -608,6 +609,8 @@ fun AyuApp(
                     onToggleArchived = { chatListViewModel.showArchived(!state.archived) },
                     onMarkAllRead = chatListViewModel::markAllRead,
                     onLoadMore = chatListViewModel::loadMore,
+                    searchResults = searchResults,
+                    onSearchQueryChange = chatListViewModel::searchChats,
                     folders = if (state.archived) emptyList() else state.folders,
                     selectedFolderId = state.folderId,
                     onSelectFolder = chatListViewModel::selectFolder,

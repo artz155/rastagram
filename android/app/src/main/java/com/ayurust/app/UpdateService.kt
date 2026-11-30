@@ -113,7 +113,9 @@ class UpdateService : Service() {
                     if (applied > 0) container.chatRepository.refresh()
                 }
             if (ticks % 6 == 0) {
-                container.telegramRepository.syncDialogs()
+                // Reconcile checks only the newest page after a completed sync;
+                // a full traversal is resumed only when it never finished.
+                container.chatRepository.reconcile()
             }
             refreshNotifications()
             ticks += 1

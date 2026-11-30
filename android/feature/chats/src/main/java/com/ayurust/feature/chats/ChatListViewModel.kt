@@ -7,6 +7,8 @@ import com.ayurust.data.model.Chat
 import com.ayurust.data.repository.ChatListState
 import com.ayurust.data.repository.ChatRepository
 import com.ayurust.data.repository.TelegramRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -248,6 +250,30 @@ class ChatListViewModel(
 
     fun loadMore() {
         viewModelScope.launch { repository.loadMore() }
+    }
+
+    private val _searchResults = MutableStateFlow<List<Chat>?>(null)
+    /** SQLite-wide dialog search results; `null` falls back to the loaded rows. */
+    val searchResults: StateFlow<List<Chat>?> = _searchResults.asStateFlow()
+
+    private var searchJob: Job? = null
+
+    /**
+     * Debounced full-cache search. The chat list already filters loaded rows
+     * instantly; this fills in matches beyond the first SQLite page, which is
+     * the difference between finding a 700th dialog and not finding it at all.
+     */
+    fun searchChats(query: String) {
+        searchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _searchResults.value = null
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(180)
+            _searchResults.value = repository.searchDialogs(trimmed)
+        }
     }
 
     /** Refreshes chat-list draft previews after leaving a conversation. */
