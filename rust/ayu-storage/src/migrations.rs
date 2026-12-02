@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::error::StorageResult;
 
-pub const SCHEMA_VERSION: i64 = 19;
+pub const SCHEMA_VERSION: i64 = 20;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS chats (
@@ -324,6 +324,20 @@ pub fn migrate(conn: &mut Connection) -> StorageResult<i64> {
         )?;
         tx.pragma_update(None, "user_version", 19)?;
         version = 19;
+    }
+    if version < 20 {
+        // Messages in Saved Messages were stored as incoming because Telegram
+        // does not set the `out` flag in the self chat. They are written by this
+        // account, so edit/delivery rules must see them as outgoing; the self
+        // chat also never has unread messages.
+        tx.execute_batch(
+            "UPDATE messages SET outgoing = 1
+             WHERE chat_id IN (SELECT id FROM chats WHERE kind = 'saved');
+
+             UPDATE chats SET unread_count = 0 WHERE kind = 'saved';",
+        )?;
+        tx.pragma_update(None, "user_version", 20)?;
+        version = 20;
     }
     tx.commit()?;
     Ok(version)

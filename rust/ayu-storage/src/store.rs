@@ -1270,6 +1270,10 @@ fn is_busy(error: &StorageError) -> bool {
 
 fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> StorageResult<bool> {
     let media = message.media.as_ref();
+    // Telegram reports `out = false` for messages in Saved Messages. The chat
+    // row knows the kind, so the invariant lives here and covers history,
+    // live updates and send results alike.
+    let outgoing = message.outgoing || is_saved_chat(tx, message.chat_id)?;
     let inserted = exec_cached(
         tx,
         "INSERT OR IGNORE INTO messages
@@ -1291,7 +1295,7 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
             message.sender_id,
             message.sent_at,
             message.text,
-            message.outgoing as i64,
+            outgoing as i64,
             message.status.as_str(),
             message.reply_to,
             media.map(|m| m.id.as_str()),
@@ -1439,6 +1443,16 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
         )?;
     }
     Ok(inserted)
+}
+
+/// Whether the chat is the account's Saved Messages. Messages there always
+/// belong to this account even when Telegram omits the `out` flag.
+fn is_saved_chat(conn: &Connection, chat_id: i64) -> StorageResult<bool> {
+    let kind: Option<String> = conn
+        .prepare_cached("SELECT kind FROM chats WHERE id = ?1")?
+        .query_row(params![chat_id], |row| row.get(0))
+        .optional()?;
+    Ok(kind.as_deref() == Some(ChatKind::SavedMessages.as_str()))
 }
 
 /// Recomputes the denormalised preview columns from the newest remaining row.
@@ -1980,6 +1994,55 @@ mod tests {
         assert_eq!("", stored.last_message_preview);
         assert_eq!(7, stored.last_message_id);
         assert_eq!(stored.last_message_media_kind, Some(MediaKind::Photo));
+    }
+
+    #[test]
+    fn messages_in_saved_messages_are_stored_outgoing() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut saved = chat(10, "Saved Messages");
+        saved.kind = ChatKind::SavedMessages;
+        store.upsert_chat(&saved, 0).unwrap();
+        store
+            .insert_message(&message(10, 1, "note", 100, false))
+            .unwrap();
+        assert!(store.load_messages(10, None, 10).unwrap().messages[0].outgoing);
+
+        // A private chat keeps the server's incoming direction.
+        store.upsert_chat(&chat(20, "Alice"), 0).unwrap();
+        store
+            .insert_message(&message(20, 1, "hi", 100, false))
+            .unwrap();
+        assert!(!store.load_messages(20, None, 10).unwrap().messages[0].outgoing);
+    }
+
+    #[test]
+    fn saved_messages_are_migrated_to_outgoing_and_read() {
+        let db = TempDb::path();
+        {
+            let mut store = Store::open(&db.0).unwrap();
+            let mut saved = chat(10, "Saved Messages");
+            saved.kind = ChatKind::SavedMessages;
+            store.upsert_chat(&saved, 0).unwrap();
+            store
+                .insert_message(&message(10, 1, "note", 100, false))
+                .unwrap();
+            // Simulate a database written before v20: Telegram reports messages
+            // in the self chat as incoming, and the unread counter may have
+            // counted them.
+            store
+                .conn
+                .execute_batch(
+                    "UPDATE messages SET outgoing = 0 WHERE chat_id = 10;
+                     UPDATE chats SET unread_count = 3 WHERE id = 10;
+                     PRAGMA user_version = 19;",
+                )
+                .unwrap();
+        }
+        let store = Store::open(&db.0).unwrap();
+        assert_eq!(store.schema_version(), migrations::SCHEMA_VERSION);
+        let page = store.load_messages(10, None, 10).unwrap();
+        assert!(page.messages[0].outgoing);
+        assert_eq!(store.chat(10).unwrap().unwrap().unread_count, 0);
     }
 
     fn photo_media() -> MediaRef {

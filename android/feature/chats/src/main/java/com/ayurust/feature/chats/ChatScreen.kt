@@ -1024,7 +1024,12 @@ fun ChatScreen(
                                                         repliedTo = message.replyTo?.let { id ->
                                                             messagesById[id]
                                                         },
-                                                        thumbnailPath = state.thumbnails[message.id],
+                                                        thumbnailPath = state.thumbnails[message.id]
+                                ?: message.media
+                                    ?.takeIf { it.kind == MediaKind.STICKER }
+                                    ?.id
+                                    ?.toLongOrNull()
+                                    ?.let { state.stickerThumbs[it] },
                                                         onTap = { openMedia(message) },
                                                         onLongPress = { longPress(message) },
                                                         onDoubleClick = doubleTapHandler,
@@ -1308,7 +1313,12 @@ fun ChatScreen(
             onDismissRequest = { actionTarget = null },
             title = { Text("Message") },
             text = {
-                Column {
+                Column(
+                    // The action list grows with edit history, media and voice
+                    // extras; without a scroll the last items (delete) are
+                    // clipped on tall-but-bounded dialogs.
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
                     Text(
                         target.text.take(200).ifBlank { strings.mediaMessage },
                         style = MaterialTheme.typography.bodySmall,

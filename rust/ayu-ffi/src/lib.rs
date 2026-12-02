@@ -4402,7 +4402,7 @@ impl AyuCore {
         state.store.insert_message(&ffi.clone().into())?;
         if let Some(chat) = state.store.chat(chat_id)? {
             let mut chat: FfiChat = chat.into();
-            chat.last_message_preview = "Location".to_string();
+            chat.last_message_preview = ffi.text.clone();
             chat.last_message_ts = ffi.sent_at;
             chat.last_message_id = ffi.id;
             state.store.upsert_chat(&chat.into(), now)?;
@@ -4508,11 +4508,7 @@ impl AyuCore {
         state.store.insert_message(&ffi.clone().into())?;
         if let Some(chat) = state.store.chat(chat_id)? {
             let mut chat: FfiChat = chat.into();
-            chat.last_message_preview = if ffi.text.is_empty() {
-                "Photo".to_string()
-            } else {
-                ffi.text.clone()
-            };
+            chat.last_message_preview = ffi.text.clone();
             chat.last_message_ts = ffi.sent_at;
             chat.last_message_id = ffi.id;
             state.store.upsert_chat(&chat.into(), now)?;
@@ -4558,7 +4554,7 @@ impl AyuCore {
                     .iter()
                     .find(|row| !row.text.is_empty())
                     .map(|row| row.text.clone())
-                    .unwrap_or_else(|| "Photo".to_string());
+                    .unwrap_or_default();
                 chat.last_message_ts = last.sent_at;
                 chat.last_message_id = last.id;
                 state.store.upsert_chat(&chat.into(), now)?;
@@ -4595,7 +4591,7 @@ impl AyuCore {
         state.store.insert_message(&ffi.clone().into())?;
         if let Some(chat) = state.store.chat(chat_id)? {
             let mut chat: FfiChat = chat.into();
-            chat.last_message_preview = "Video message".to_string();
+            chat.last_message_preview = String::new();
             chat.last_message_ts = ffi.sent_at;
             chat.last_message_id = ffi.id;
             state.store.upsert_chat(&chat.into(), now)?;
@@ -5329,7 +5325,11 @@ fn apply_dialog_page_rows(
                 .map(|message| message.id)
                 .or_else(|| existing.as_ref().map(|chat| chat.last_message_id))
                 .unwrap_or(0),
-            unread_count: dialog.unread_count,
+            unread_count: if matches!(dialog.kind, RemoteChatKind::SavedMessages) {
+                0
+            } else {
+                dialog.unread_count
+            },
             pinned: dialog.pinned,
             muted: dialog.muted,
             archived: dialog.archived,

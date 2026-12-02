@@ -15,13 +15,13 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | SYNC-02A folder UI | PARTIAL | Archive, user folders, pins, counters and local search work over loaded SQLite pages; server paging and search beyond the first pages depend on SYNC-03 |
 | SYNC-03 full dialog pagination | IMPLEMENTED | Cursor pages for folder 0 + archive, per-page SQLite transaction, cache-first background loop, full-cache search, diagnostics, local keyset `loadMore`; Rust/JVM tests cover 0–10000 rows (including 5000), errors, resume, restart, concurrent guards and a new top chat during paging; 94/94 instrumentation includes 1000-row scroll-to-last; real account/device run pending; published in 0.1.10 |
 | PERF-01 cache first | TESTED | `ChatOpenSequencer` + 4 JVM tests (slow/offline/rapid switch/cancel); ChatViewModel uses it; no on-device slow-network harness |
-| PERF-02 Compose | PARTIAL | `RefreshCoalescer` (1 running + 1 trailing page read), chat fallback 2 s → 15 s, avatar `stat` cache, reply-preview map; profiler/Compose metrics still pending |
+| PERF-02 Compose | PARTIAL | `RefreshCoalescer` (1 running + 1 trailing page read), chat fallback 2 s → 15 s, avatar `stat` cache, reply-preview map; emulator gfxinfo 27/86 janky (31.4%), p95 53 ms, draw-command bound under SwiftShader; device/Perfetto pending |
 | PERF-03 Rust/SQLite/FFI | PARTIAL | v19 indexes, prepared statements, keyset paging; 100k-message bench missing |
 | PERF-04 background | PARTIAL | foreground poll + update service; reconcile 60 s quiet / max 180 s under events; Doze/battery device run missing |
 | MEDIA-01 cache/downloads | IMPLEMENTED | quota + registry; cancel from the message menu, cancelled rows on chat close, one-tap retry from Downloads (one-shot queue), `file_reference` refresh + single retry in `download_media`; physical-device verification pending |
 | ANIM-01 animated engine | PARTIAL | shared format/scheduler/engine for TGS (Lottie) and opaque WebM (ExoPlayer pool 3), RAM 24 MB, visible-only decoding; full TGS/WebM sticker + custom-emoji download; WebM alpha unsupported |
 | EMOJI-01 custom emoji | PARTIAL | static fallback + full TGS/WebM download/render; emoji picker with categories/search wired into draft; custom-emoji entity insertion pending |
-| STICKER-01 sticker speed | PARTIAL | lazy panel/cache/preview; animated engine with pooled decoders; full sticker download via `upload.getFile` with grammers fallback |
+| STICKER-01 sticker speed | PARTIAL | panel/cache/preview and send work (TGS 8,244 B delivered); the set takes ≈6 s to paint, tiles fall back to emoji glyphs and message bubbles show a placeholder (no animated/static bubble render). Next: download a static thumb keyed by the message document or wire the animated engine into `MessageBubble` |
 | UI-00 design system | PARTIAL | black/red theme, PixelIcon, floating bar; not all screens use it |
 | UI-01 home | IMPLEMENTED | chat list, segmented folders, seamless rows, red square FAB, drawer, composer match the AyuGram reference; emulator screenshots; physical-device pass pending |
 | PROFILE-01 profiles | PARTIAL | user/group/channel info, shared media; birthday/gifts/pinned stories missing |
@@ -31,12 +31,14 @@ Only evidence in the repository or measurements on the emulator is accepted.
 | UI-02 conversations | PARTIAL | functional bubbles; empty-frame/receipt repaint issues remain |
 | UI-03 animations/120 Hz | PARTIAL | refresh mode + AyuMotion; real 120 FPS not proven |
 | MEDIA-02 media/stories | PARTIAL | photo/video/stories done; cancellation/recovery gaps |
+| CAM-01 video notes | PARTIAL | current CameraX 4:3 segments + Media3 re-encode; raw 4:3 fallback violates the note shape; lens switch stops recording. Architecture decision for the single-pass Camera2+EGL+MediaCodec pipeline in `docs/CAMERA_ARCHITECTURE.md`; implementation staged, no device measurements yet |
+| LIPSYNC-01 music notes | PLANNED | depends on CAM-01; AudioPlaybackCapture with user consent, mic/music mix before AAC; no screen capture |
 | FEATURE-01 parity | PARTIAL | see feature matrix |
 | PLUGIN-01 plugins | PARTIAL | Python/WASM, editable settings, hooks; remaining API isolated |
 | SECURITY-01 | PARTIAL | PIN throttle with persisted backoff + SAF byte caps + late-response generation tokens; 0 lint errors, unit tests; physical reboot/clock test pending |
 | BUILD-01 versioning | DONE | `android/version.properties`, `scripts/build-release.ps1` |
 | BUILD-02 APK | PARTIAL | 0.1.10 universal 95,284,773 B / arm 54,208,925 B / x86 56,568,176 B, versionCode 11, signed; names `<version> uni|arm|x86.apk`; 0.1.9 → 0.1.10 update kept `firstInstallTime`/data; debug-package update in `Desktop\AyuRust-debug-update\0.1.10 debug-update.apk`; physical-device session test pending |
-| QA-01 regressions | PARTIAL | Rust 348, JVM core 91 / app 322 / chats 666, instrumentation 94/94 (includes 1000-dialog scroll), lint 0; physical install/update and authorized-session memory still pending |
+| QA-01 regressions | PARTIAL | Rust 353 (core 40, storage 54, ffi 41, mtproto 166, plugins 42, wasm 10), JVM core:data 91 / core:ui 16 / chats 674 / app 322, instrumentation 95/95, lint 0; emulator audit of 0.1.15 fixes in `docs/QA_REGRESSION.md`, perf in `docs/PERFORMANCE.md`; physical install/update and a second client still pending |
 | QA-02 AyuGram comparison | BLOCKED | physical device and owner's build required |
 
 ## A00 subsystem audit

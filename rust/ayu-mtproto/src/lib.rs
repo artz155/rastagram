@@ -17,6 +17,7 @@ pub mod session;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::session::FileSession;
@@ -1188,6 +1189,12 @@ pub struct TelegramSession {
     /// the profile's play button can download without re-listing.
     saved_music_documents: BTreeMap<i64, SavedMusicDocument>,
     me: Option<String>,
+    /// Telegram id of the signed-in user. Messages in the self chat (Saved
+    /// Messages) come from the server with `out == false`, but they are written
+    /// by this account and must behave as outgoing (edit, delivery status).
+    me_id: Option<i64>,
+    /// Same id shared with the update task, which starts before login.
+    self_id: Arc<AtomicI64>,
     updates: Arc<Mutex<VecDeque<RemoteUpdate>>>,
     updates_start: Arc<Notify>,
     /// Latest typing state per chat (peer id, kind, received at).
@@ -1238,6 +1245,10 @@ impl TelegramSession {
         // the network connection.
         let updates = Arc::new(Mutex::new(VecDeque::new()));
         let queue = Arc::clone(&updates);
+        // The update task starts before login, so the account id arrives later
+        // through this shared cell and marks Saved Messages rows as outgoing.
+        let self_id = Arc::new(AtomicI64::new(0));
+        let self_id_for_updates = Arc::clone(&self_id);
         let peer_names = Arc::new(Mutex::new(BTreeMap::new()));
         let peer_names_for_updates = Arc::clone(&peer_names);
         let client_for_updates = client.clone();
@@ -1265,13 +1276,25 @@ impl TelegramSession {
                     state,
                     peers.handle(),
                 );
-                if let Some(item) = remote_update(&update, &peers, |id| {
+                if let Some(mut item) = remote_update(&update, &peers, |id| {
                     peer_names_for_updates
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .get(&id)
                         .cloned()
                 }) {
+                    let own_id = self_id_for_updates.load(Ordering::Relaxed);
+                    if own_id != 0 {
+                        match &mut item {
+                            RemoteUpdate::NewMessage(message)
+                            | RemoteUpdate::MessageEdited(message)
+                                if message.chat_id == own_id =>
+                            {
+                                message.outgoing = true;
+                            }
+                            _ => {}
+                        }
+                    }
                     remember_remote_names(&peer_names_for_updates, &item);
                     let mut queue = queue
                         .lock()
@@ -1301,6 +1324,8 @@ impl TelegramSession {
             stickers: BTreeMap::new(),
             saved_music_documents: BTreeMap::new(),
             me: None,
+            me_id: None,
+            self_id,
             updates,
             updates_start: start,
             typing: Arc::new(Mutex::new(BTreeMap::new())),
@@ -1321,7 +1346,7 @@ impl TelegramSession {
             self.updates_start.notify_one();
             if self.me.is_none() {
                 if let Ok(user) = self.runtime.block_on(self.client.get_me()) {
-                    self.me = Some(user.full_name());
+                    self.remember_self(&user);
                 }
             }
         }
@@ -1334,6 +1359,20 @@ impl TelegramSession {
 
     pub fn me(&self) -> Option<&str> {
         self.me.as_deref()
+    }
+
+    fn remember_self(&mut self, user: &grammers_client::peer::User) {
+        self.me = Some(user.full_name());
+        self.me_id = user.id().bare_id();
+        if let Some(id) = self.me_id {
+            self.self_id.store(id, Ordering::Relaxed);
+        }
+    }
+
+    /// Messages in Saved Messages come back with `out == false`; this account
+    /// still wrote them, so the composer must treat them as outgoing.
+    fn is_self_chat(&self, chat_id: i64) -> bool {
+        self.me_id == Some(chat_id)
     }
 
     /// Drains updates received while the app was connected. Called from the
@@ -1751,7 +1790,7 @@ impl TelegramSession {
 
     fn finish_qr_login(&mut self) -> Result<(), MtError> {
         if let Ok(user) = self.runtime.block_on(self.client.get_me()) {
-            self.me = Some(user.full_name());
+            self.remember_self(&user);
         }
         self.flow.mark_authorized();
         self.updates_start.notify_one();
@@ -2578,11 +2617,14 @@ impl TelegramSession {
             self.cache_history_peers(&users, &chats);
             let fetched = messages.len();
             for message in &messages {
-                if let Some(remote) =
+                if let Some(mut remote) =
                     history_remote_message(message, chat_id, &users, &chats, |id| {
                         self.cached_forward_name(id)
                     })
                 {
+                    if self.is_self_chat(chat_id) {
+                        remote.outgoing = true;
+                    }
                     if let (Some(id), Some(name)) =
                         (remote.forward_from_id, remote.forward_from_name.as_deref())
                     {
@@ -6438,6 +6480,11 @@ impl TelegramSession {
                 result.push(remote);
             }
         }
+        if self.me_id == Some(chat_id) {
+            for message in &mut result {
+                message.outgoing = true;
+            }
+        }
         Ok(result)
     }
 
@@ -6477,6 +6524,11 @@ impl TelegramSession {
             let Some(message) = next else { break };
             if let Some(remote) = remote_message(&message) {
                 result.push(remote);
+            }
+        }
+        if self.me_id == Some(chat_id) {
+            for message in &mut result {
+                message.outgoing = true;
             }
         }
         Ok(result)
@@ -6630,6 +6682,11 @@ impl TelegramSession {
             .iter()
             .filter_map(|message| raw_remote_message(message, chat_id))
             .collect::<Vec<_>>();
+        if self.is_self_chat(chat_id) {
+            for message in &mut result {
+                message.outgoing = true;
+            }
+        }
         result.sort_by_key(|message| message.sent_at);
         Ok(result)
     }

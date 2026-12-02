@@ -143,6 +143,7 @@ import com.ayurust.ui.components.UiFolder
 import com.ayurust.ui.components.formatListTimestamp
 import com.ayurust.ui.strings.LocalUiStrings
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -346,6 +347,12 @@ fun ChatListScreen(
     LaunchedEffect(pagerState, pages) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
+            // The first emission is the initial page, often "All chats". Acting
+            // on it cleared a folder restored from settings before the sync
+            // effect below could move the pager there, so the strip highlighted
+            // "Все" while the repository still filtered a user folder. Only
+            // later (user or programmatic) page changes update the filter.
+            .drop(1)
             .collect { page ->
                 onSelectFolder(pages.getOrNull(page))
             }

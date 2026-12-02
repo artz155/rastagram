@@ -2,6 +2,28 @@
 
 Last updated: 2026-12-02
 
+## Current increment: 0.1.15 stability audit (independent QA re-check)
+
+* Re-checked every report point on `ayutest` with the owner's authorized
+  account. Fixed: media-only dialog previews ("Фото", "Документ", "Голосовое
+  сообщение", … instead of "Нет сообщений"), the leftover cloud draft that
+  restored already-sent text after a restart, stale dialog previews after
+  deleting the newest message, Saved Messages messages stored as incoming
+  (`out=false` from Telegram) which hid Edit and showed "Прочитать до этого
+  сообщения", the clipped message-action dialog, and the folder-pager race that
+  could filter the list while highlighting "Все".
+* Migration 20 backfills the self chat (`outgoing=1`, unread=0).
+* Verified on the emulator: send/edit/delete in Saved Messages, voice (9 s),
+  video note (3.75 s → 512×512 H.264/AAC, 104 KB, ≈4 s post-processing), profile
+  music with MediaSession PLAYING, theme switch, diagnostics (schema 20, dialog
+  sync COMPLETE), global chat/message search, cold start 755–802 ms, warm
+  141–183 ms, PSS 76,650 KiB, 27/86 janky frames.
+* Open: animated stickers in message bubbles still show a placeholder; the
+  sticker panel takes ≈6 s to paint and falls back to emoji glyphs. Camera
+  pipeline defects and the single-pass redesign are documented in
+  `docs/CAMERA_ARCHITECTURE.md`; implementation is the next stage.
+* Evidence: `docs/QA_REGRESSION.md`, `docs/PERFORMANCE.md`.
+
 ## Current increment: dialog previews, drafts and delete recompute
 
 * The chat list no longer says "Нет сообщений" for a media-only last message:
@@ -16,7 +38,10 @@ Last updated: 2026-12-02
   failed send still survives a restart.
 * Deleting the newest message recomputes the dialog preview instead of leaving
   the deleted text on the chat-list row.
-* Saved Messages is titled "Избранное" instead of the account's own name.
+* Saved Messages is titled "Избранное" instead of the account's own name, and
+  its messages are stored as outgoing. Telegram returns `out = false` in the
+  self chat, so Edit was hidden and "read until" was offered to the author;
+  migration 20 repairs cached rows and zeroes the self chat's unread counter.
 
 ## Current increment: AyuGram visual language pass
 
