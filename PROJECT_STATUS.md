@@ -1,6 +1,22 @@
 # Project status
 
-Last updated: 2026-11-30
+Last updated: 2026-12-02
+
+## Current increment: dialog previews, drafts and delete recompute
+
+* The chat list no longer says "Нет сообщений" for a media-only last message:
+  `ChatSummary` carries the last message's media kind, resolved from the cached
+  message row by the dialog query (no schema change), and the row localises it
+  as Фото/Видео/Стикер/… Text previews still win, and saving a page whose top
+  message was omitted no longer wipes the cached preview and timestamp.
+* A successful send now clears the cloud draft explicitly. Telegram keeps the
+  last `messages.saveDraft` body and a debounced save can land during the send,
+  which made the next launch show "Черновик: <sent text>" and restore the sent
+  text into the composer. The local draft is cleared only after delivery, so a
+  failed send still survives a restart.
+* Deleting the newest message recomputes the dialog preview instead of leaving
+  the deleted text on the chat-list row.
+* Saved Messages is titled "Избранное" instead of the account's own name.
 
 ## Current increment: AyuGram visual language pass
 

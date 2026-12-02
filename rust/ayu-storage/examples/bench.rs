@@ -26,6 +26,7 @@ fn chat(id: i64) -> ChatSummary {
         last_message_id: 0,
         unread_count: 0,
         folder_ids: Vec::new(),
+        last_message_media_kind: None,
         pinned: id % 17 == 0,
         muted: false,
         archived: id % 23 == 0,

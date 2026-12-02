@@ -7783,6 +7783,13 @@ data class FfiChat (
      * Dialog folder ids that contain this chat.
      */
     var `folderIds`: List<kotlin.Long>
+    ,
+    /**
+     * Media kind of the last message when it has no text of its own (photo,
+     * video, sticker, voice…). The chat list localises it instead of showing
+     * "No messages yet"; `None` for text and service messages.
+     */
+    var `lastMessageMediaKind`: FfiMediaKind?
 
 ){
 
@@ -7811,6 +7818,7 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
             FfiConverterBoolean.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterSequenceLong.read(buf),
+            FfiConverterOptionalTypeFfiMediaKind.read(buf),
         )
     }
 
@@ -7826,7 +7834,8 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
             FfiConverterBoolean.allocationSize(value.`muted`) +
             FfiConverterBoolean.allocationSize(value.`archived`) +
             FfiConverterUInt.allocationSize(value.`avatarColor`) +
-            FfiConverterSequenceLong.allocationSize(value.`folderIds`)
+            FfiConverterSequenceLong.allocationSize(value.`folderIds`) +
+            FfiConverterOptionalTypeFfiMediaKind.allocationSize(value.`lastMessageMediaKind`)
     )
 
     override fun write(value: FfiChat, buf: ByteBuffer) {
@@ -7842,6 +7851,7 @@ public object FfiConverterTypeFfiChat: FfiConverterRustBuffer<FfiChat> {
             FfiConverterBoolean.write(value.`archived`, buf)
             FfiConverterUInt.write(value.`avatarColor`, buf)
             FfiConverterSequenceLong.write(value.`folderIds`, buf)
+            FfiConverterOptionalTypeFfiMediaKind.write(value.`lastMessageMediaKind`, buf)
     }
 }
 
@@ -13022,6 +13032,38 @@ public object FfiConverterOptionalTypeFfiStatValue: FfiConverterRustBuffer<FfiSt
         } else {
             buf.put(1)
             FfiConverterTypeFfiStatValue.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiMediaKind: FfiConverterRustBuffer<FfiMediaKind?> {
+    override fun read(buf: ByteBuffer): FfiMediaKind? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiMediaKind.read(buf)
+    }
+
+    override fun allocationSize(value: FfiMediaKind?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiMediaKind.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiMediaKind?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiMediaKind.write(value, buf)
         }
     }
 }

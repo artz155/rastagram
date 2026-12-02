@@ -22,6 +22,12 @@ data class Chat(
     val avatarColor: Int,
     /** Dialog folders containing this chat (server membership). */
     val folderIds: List<Long> = emptyList(),
+    /**
+     * Media kind behind [lastMessagePreview] when the last message has no text
+     * of its own (photo, video, sticker…). The list localises it instead of
+     * showing "No messages yet"; null for text and service rows.
+     */
+    val lastMessageMediaKind: MediaKind? = null,
 ) {
     val displayTitle: String get() = title.ifBlank { "(untitled)" }
 }

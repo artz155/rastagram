@@ -874,25 +874,35 @@ class ChatViewModel(
     /**
      * Forgets the composer draft after a send, an edit or an explicit reset.
      *
-     * Telegram drops the cloud draft itself when a message is sent, so no extra
-     * request is made here; the marker must only stop the sent body from being
-     * re-uploaded when the same text is typed again.
+     * The cloud copy must be cleared explicitly: Telegram keeps the last
+     * `messages.saveDraft` body when the sending client never overwrites it,
+     * and a debounced save can also land while the send is in flight. Without
+     * the empty save the next launch restores the already-sent text into the
+     * composer and the chat list shows "Черновик: …" instead of the message.
+     * [clearServer] forces the request even when this device did not record a
+     * cloud draft (edit flows, where the composer held a message, not a draft).
      */
-    private suspend fun clearLocalDraft() {
+    private suspend fun clearLocalDraft(clearServer: Boolean = false) {
+        val cloudDraftMayExist = DraftSyncPolicy.shouldClearCloudDraft(lastServerDraft, force = clearServer)
         draftJob?.cancel()
         draftSyncJob?.cancel()
         lastServerDraft = ""
         repository.setDraft(chatId, "")
+        if (cloudDraftMayExist) {
+            // Background state: a slow or offline request must not delay the
+            // send result or the composer.
+            viewModelScope.launch {
+                runCatching { telegram.saveDraft(chatId, "") }
+            }
+        }
     }
 
     /**
      * Drops the composer draft locally and on Telegram. Used when the composer
-     * is emptied without sending, because the server only clears a draft by
-     * itself when a message is sent.
+     * is emptied without sending and when an edit ends.
      */
     private suspend fun dropDraft() {
-        clearLocalDraft()
-        telegram.saveDraft(chatId, "").getOrNull()
+        clearLocalDraft(clearServer = true)
     }
 
     /** Throttled typing pulse; the Rust side applies the Ghost Mode policy. */
@@ -3144,6 +3154,9 @@ class ChatViewModel(
         val body = text.trim()
         if (body.isEmpty() || _state.value.sending) return
         draftJob?.cancel()
+        // A debounced cloud save must not land after the explicit clear that
+        // follows a successful send.
+        draftSyncJob?.cancel()
         // Claim the send synchronously: a second tap or an in-flight plugin hook
         // must not start a duplicate, and clearing the draft here keeps the next
         // keystrokes from being wiped by the later state update.
@@ -3201,7 +3214,6 @@ class ChatViewModel(
                     sendError = null,
                 )
             }
-            clearLocalDraft()
             try {
                 val sent = telegram
                     .sendText(
@@ -3212,6 +3224,10 @@ class ChatViewModel(
                         formatted = markdown,
                     )
                     .getOrThrow()
+                // Only a delivered message clears the stored draft: a failed
+                // send restores `body` into the composer above and the draft
+                // must survive a restart with it.
+                clearLocalDraft()
                 loadInitial()
                 _state.update { it.copy(sending = false) }
                 // The user explicitly asked for this receipt, so it is sent even

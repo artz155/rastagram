@@ -61,6 +61,11 @@ pub struct ChatSummary {
     /// Dialog folder ids that contain this chat (server membership, already
     /// resolved through folder rules at sync time).
     pub folder_ids: Vec<i64>,
+    /// Media kind of the message behind the preview, resolved from the cached
+    /// message row. A photo/video/sticker without a caption has no text, so the
+    /// chat list localises this kind instead of showing "No messages yet".
+    /// `None` for text messages and service rows.
+    pub last_message_media_kind: Option<crate::model::MediaKind>,
     /// ARGB colour derived from the chat id; computed once by the UI layer and
     /// persisted so list scrolling allocates nothing extra.
     pub avatar_color: u32,
@@ -449,6 +454,7 @@ mod tests {
             last_message_id: 0,
             unread_count: 0,
             folder_ids: Vec::new(),
+            last_message_media_kind: None,
             pinned: false,
             muted: false,
             archived: false,

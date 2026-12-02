@@ -71,6 +71,7 @@ class AyuCoreIntegrationTest {
                 archived = false,
                 avatarColor = 0xFF3390ECu,
                 folderIds = emptyList(),
+                lastMessageMediaKind = null,
             ),
             updatedAt = 100,
         )

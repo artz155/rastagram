@@ -122,6 +122,10 @@ pub struct FfiChat {
     pub avatar_color: u32,
     /// Dialog folder ids that contain this chat.
     pub folder_ids: Vec<i64>,
+    /// Media kind of the last message when it has no text of its own (photo,
+    /// video, sticker, voice…). The chat list localises it instead of showing
+    /// "No messages yet"; `None` for text and service messages.
+    pub last_message_media_kind: Option<FfiMediaKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -1202,6 +1206,7 @@ impl From<ChatSummary> for FfiChat {
             archived: value.archived,
             avatar_color: value.avatar_color,
             folder_ids: value.folder_ids,
+            last_message_media_kind: value.last_message_media_kind.map(Into::into),
         }
     }
 }
@@ -1221,6 +1226,7 @@ impl From<FfiChat> for ChatSummary {
             archived: value.archived,
             avatar_color: value.avatar_color,
             folder_ids: value.folder_ids,
+            last_message_media_kind: value.last_message_media_kind.map(Into::into),
         }
     }
 }
@@ -3538,6 +3544,7 @@ impl AyuCore {
             archived: false,
             avatar_color: avatar_color(resolved.chat_id),
             folder_ids: Vec::new(),
+            last_message_media_kind: None,
         };
         let mut state = self.lock();
         state
@@ -3969,6 +3976,7 @@ impl AyuCore {
             archived: false,
             avatar_color: avatar_color(created.chat_id),
             folder_ids: Vec::new(),
+            last_message_media_kind: None,
         };
         let mut state = self.lock();
         state
@@ -4004,6 +4012,7 @@ impl AyuCore {
             archived: false,
             avatar_color: avatar_color(created.chat_id),
             folder_ids: Vec::new(),
+            last_message_media_kind: None,
         };
         let mut state = self.lock();
         state
@@ -5298,20 +5307,27 @@ fn apply_dialog_page_rows(
                 RemoteChatKind::SavedMessages => FfiChatKind::SavedMessages,
             },
             title,
+            // A page can describe a dialog without shipping its top message
+            // (large `messages.getDialogs` responses omit some), and a null
+            // here must not wipe the cached preview/timestamp and reset the row
+            // to "No messages yet".
             last_message_preview: dialog
                 .last_message
                 .as_ref()
                 .map(|message| message.text.clone())
+                .or_else(|| existing.as_ref().map(|chat| chat.last_message_preview.clone()))
                 .unwrap_or_default(),
             last_message_ts: dialog
                 .last_message
                 .as_ref()
                 .map(|message| message.sent_at)
+                .or_else(|| existing.as_ref().map(|chat| chat.last_message_ts))
                 .unwrap_or(0),
             last_message_id: dialog
                 .last_message
                 .as_ref()
                 .map(|message| message.id)
+                .or_else(|| existing.as_ref().map(|chat| chat.last_message_id))
                 .unwrap_or(0),
             unread_count: dialog.unread_count,
             pinned: dialog.pinned,
@@ -5319,6 +5335,17 @@ fn apply_dialog_page_rows(
             archived: dialog.archived,
             avatar_color: avatar_color(dialog.chat_id),
             folder_ids: folder_ids.clone().unwrap_or(cached_folders),
+            last_message_media_kind: dialog
+                .last_message
+                .as_ref()
+                .and_then(|message| message.media.as_ref())
+                .map(|media| media.kind)
+                .or_else(|| {
+                    existing
+                        .as_ref()
+                        .and_then(|chat| chat.last_message_media_kind)
+                })
+                .map(Into::into),
         };
         rows.push(ayu_storage::DialogSyncRow {
             chat: chat.into(),
@@ -5805,6 +5832,7 @@ fn ffi_resolved_chat(resolved: ResolvedChat) -> FfiChat {
         archived: false,
         avatar_color: avatar_color(resolved.chat_id),
         folder_ids: Vec::new(),
+        last_message_media_kind: None,
     }
 }
 
@@ -5872,6 +5900,7 @@ mod tests {
             archived: false,
             avatar_color: 0xFF11_2233,
             folder_ids: Vec::new(),
+            last_message_media_kind: None,
         }
     }
 
@@ -7596,5 +7625,45 @@ mod tests {
         let stats = state.store.stats().unwrap();
         assert_eq!(1_000, stats.chats);
         assert_eq!(1_000, stats.messages);
+    }
+
+    #[test]
+    fn a_page_without_a_top_message_keeps_the_cached_preview_and_media_kind() {
+        let path = reopen_path("dialog-missing-top-message");
+        let core = open_at(&path);
+        let mut first = synthetic_dialog(1, 2, "");
+        first
+            .last_message
+            .as_mut()
+            .expect("synthetic dialog has a message")
+            .media = Some(MediaRef {
+            id: "photo-1".into(),
+            kind: MediaKind::Photo,
+            size_bytes: 128,
+            mime_type: "image/jpeg".into(),
+            width: Some(800),
+            height: Some(600),
+            duration_secs: None,
+            file_name: None,
+            spoiler: false,
+            waveform: None,
+        });
+        {
+            let mut state = core.lock();
+            apply_dialog_page_rows(&mut state, &[first], None, &[]).unwrap();
+            let chat = state.store.chat(1).unwrap().unwrap();
+            assert_eq!(chat.last_message_id, 10);
+            assert_eq!(chat.last_message_media_kind, Some(MediaKind::Photo));
+        }
+        // Large responses can omit the top message. That must not reset the
+        // row to "No messages yet" and lose its position in the list.
+        let mut second = synthetic_dialog(1, 2, "ignored");
+        second.last_message = None;
+        let mut state = core.lock();
+        apply_dialog_page_rows(&mut state, &[second], None, &[]).unwrap();
+        let chat = state.store.chat(1).unwrap().unwrap();
+        assert_eq!(chat.last_message_id, 10);
+        assert_eq!(chat.last_message_ts, 101);
+        assert_eq!(chat.last_message_media_kind, Some(MediaKind::Photo));
     }
 }

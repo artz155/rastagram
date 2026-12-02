@@ -184,7 +184,9 @@ impl Store {
     pub fn chat(&self, id: i64) -> StorageResult<Option<ChatSummary>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
-                    unread_count, pinned, muted, archived, avatar_color, folder_ids
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids,
+                    (SELECT m.media_kind FROM messages m
+                     WHERE m.chat_id = chats.id AND m.id = chats.last_message_id)
              FROM chats WHERE id = ?1",
         )?;
         let chat = stmt.query_row(params![id], map_chat).optional()?;
@@ -202,7 +204,9 @@ impl Store {
         let limit = limit.clamp(1, 200) as i64;
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
-                    unread_count, pinned, muted, archived, avatar_color, folder_ids
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids,
+                    (SELECT m.media_kind FROM messages m
+                     WHERE m.chat_id = chats.id AND m.id = chats.last_message_id)
              FROM chats
              WHERE archived = ?1
              ORDER BY pinned DESC, pin_order ASC, last_message_ts DESC,
@@ -231,7 +235,9 @@ impl Store {
         let limit = limit.clamp(1, 200) as i64;
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
-                    unread_count, pinned, muted, archived, avatar_color, folder_ids
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids,
+                    (SELECT m.media_kind FROM messages m
+                     WHERE m.chat_id = chats.id AND m.id = chats.last_message_id)
              FROM chats
              WHERE archived = ?1 AND pinned = 0 AND (
                    last_message_ts < ?2
@@ -452,7 +458,9 @@ impl Store {
         let limit = limit.clamp(1, 200) as i64;
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
-                    unread_count, pinned, muted, archived, avatar_color, folder_ids
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids,
+                    (SELECT m.media_kind FROM messages m
+                     WHERE m.chat_id = chats.id AND m.id = chats.last_message_id)
              FROM chats
              WHERE archived = ?1 AND folder_ids LIKE '%,' || ?2 || ',%'
              ORDER BY pinned DESC, pin_order ASC, last_message_ts DESC,
@@ -487,7 +495,9 @@ impl Store {
         let limit = limit.clamp(1, 200) as i64;
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, kind, title, last_message_preview, last_message_ts, last_message_id,
-                    unread_count, pinned, muted, archived, avatar_color, folder_ids
+                    unread_count, pinned, muted, archived, avatar_color, folder_ids,
+                    (SELECT m.media_kind FROM messages m
+                     WHERE m.chat_id = chats.id AND m.id = chats.last_message_id)
              FROM chats
              WHERE archived = ?1
                AND (title LIKE ?2 ESCAPE '!' OR last_message_preview LIKE ?2 ESCAPE '!')
@@ -577,11 +587,30 @@ impl Store {
     }
 
     pub fn delete_message(&mut self, chat_id: i64, message_id: i64) -> StorageResult<bool> {
-        Ok(exec_cached(
-            &self.conn,
+        let tx = self.conn.transaction()?;
+        let removed = exec_cached(
+            &tx,
             "DELETE FROM messages WHERE chat_id = ?1 AND id = ?2",
             params![chat_id, message_id],
-        )? > 0)
+        )? > 0;
+        if removed {
+            // Deleting the visible top message must move the dialog preview back
+            // to the newest remaining row instead of leaving the deleted text on
+            // the chat-list row.
+            let dialog_last: i64 = tx
+                .query_row(
+                    "SELECT last_message_id FROM chats WHERE id = ?1",
+                    params![chat_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(0);
+            if dialog_last == message_id {
+                recompute_dialog_preview(&tx, chat_id)?;
+            }
+        }
+        tx.commit()?;
+        Ok(removed)
     }
 
     /// Deletes every cached message of a chat with `id <= max_id` and returns
@@ -595,25 +624,7 @@ impl Store {
             params![chat_id, max_id],
         )?;
         if removed > 0 {
-            // One index lookup for all three preview columns instead of three
-            // correlated subqueries over the same "newest row" (v19 index
-            // `idx_messages_chat_sent_at` answers it without a sort).
-            let last: Option<(String, i64, i64)> = tx
-                .query_row(
-                    "SELECT text, sent_at, id FROM messages
-                     WHERE chat_id = ?1 ORDER BY sent_at DESC, id DESC LIMIT 1",
-                    params![chat_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
-            let (preview, sent_at, message_id) = last.unwrap_or_default();
-            exec_cached(
-                &tx,
-                "UPDATE chats
-                 SET last_message_preview = ?2, last_message_ts = ?3, last_message_id = ?4
-                 WHERE id = ?1",
-                params![chat_id, preview, sent_at, message_id],
-            )?;
+            recompute_dialog_preview(&tx, chat_id)?;
         }
         tx.commit()?;
         Ok(removed)
@@ -1430,6 +1441,30 @@ fn insert_message_tx(tx: &rusqlite::Transaction<'_>, message: &Message) -> Stora
     Ok(inserted)
 }
 
+/// Recomputes the denormalised preview columns from the newest remaining row.
+/// The media kind is not stored on the chat: `map_chat` resolves it from this
+/// same message id on every read, so deleting the top message also restores the
+/// photo/sticker label of the message below it.
+fn recompute_dialog_preview(conn: &Connection, chat_id: i64) -> StorageResult<()> {
+    let last: Option<(String, i64, i64)> = conn
+        .query_row(
+            "SELECT text, sent_at, id FROM messages
+             WHERE chat_id = ?1 ORDER BY sent_at DESC, id DESC LIMIT 1",
+            params![chat_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let (preview, sent_at, message_id) = last.unwrap_or_default();
+    exec_cached(
+        conn,
+        "UPDATE chats
+         SET last_message_preview = ?2, last_message_ts = ?3, last_message_id = ?4
+         WHERE id = ?1",
+        params![chat_id, preview, sent_at, message_id],
+    )?;
+    Ok(())
+}
+
 fn map_chat(row: &Row<'_>) -> rusqlite::Result<Result<ChatSummary, StorageError>> {
     let kind: String = row.get(1)?;
     let Some(kind) = ChatKind::from_code(&kind) else {
@@ -1438,6 +1473,7 @@ fn map_chat(row: &Row<'_>) -> rusqlite::Result<Result<ChatSummary, StorageError>
         ))));
     };
     let unread: i64 = row.get(6)?;
+    let media_kind: Option<String> = row.get(12)?;
     Ok(Ok(ChatSummary {
         id: row.get(0)?,
         kind,
@@ -1451,6 +1487,9 @@ fn map_chat(row: &Row<'_>) -> rusqlite::Result<Result<ChatSummary, StorageError>
         archived: row.get::<_, i64>(9)? != 0,
         avatar_color: row.get(10)?,
         folder_ids: parse_folder_ids(&row.get::<_, String>(11)?),
+        // Unknown kinds from a newer schema are ignored rather than failing the
+        // whole page; the row falls back to the stored preview text.
+        last_message_media_kind: media_kind.as_deref().and_then(MediaKind::from_code),
     }))
 }
 
@@ -1685,6 +1724,7 @@ mod tests {
             last_message_id: 0,
             unread_count: 0,
             folder_ids: Vec::new(),
+            last_message_media_kind: None,
             pinned: false,
             muted: false,
             archived: false,
@@ -1914,6 +1954,47 @@ mod tests {
         assert_eq!(media.width, Some(1280));
         assert_eq!(media.height, Some(720));
         assert_eq!(None, media.waveform);
+    }
+
+    #[test]
+    fn dialog_reads_the_media_kind_of_its_last_message() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.upsert_chat(&chat(10, "chat"), 0).unwrap();
+        let mut photo = message(10, 7, "", 100, false);
+        photo.media = Some(photo_media());
+        store.insert_message(&photo).unwrap();
+        let stored = store.chat(10).unwrap().unwrap();
+        assert_eq!(7, stored.last_message_id);
+        assert_eq!(stored.last_message_media_kind, Some(MediaKind::Photo));
+
+        // A newer text message hides the kind, and deleting it brings the photo
+        // (and its kind) back without storing the kind on the chat row.
+        store.insert_message(&message(10, 8, "hello", 101, false)).unwrap();
+        let stored = store.chat(10).unwrap().unwrap();
+        assert_eq!(stored.last_message_preview, "hello");
+        assert_eq!(stored.last_message_media_kind, None);
+        // Deleting the top text message moves the preview (and its live media
+        // kind) back to the photo below it.
+        store.delete_message(10, 8).unwrap();
+        let stored = store.chat(10).unwrap().unwrap();
+        assert_eq!("", stored.last_message_preview);
+        assert_eq!(7, stored.last_message_id);
+        assert_eq!(stored.last_message_media_kind, Some(MediaKind::Photo));
+    }
+
+    fn photo_media() -> MediaRef {
+        MediaRef {
+            id: "photo-1".into(),
+            kind: MediaKind::Photo,
+            size_bytes: 1024,
+            mime_type: "image/jpeg".into(),
+            width: Some(800),
+            height: Some(600),
+            duration_secs: None,
+            file_name: None,
+            spoiler: false,
+            waveform: None,
+        }
     }
 
     fn voice(waveform: Option<Vec<u8>>) -> MediaRef {

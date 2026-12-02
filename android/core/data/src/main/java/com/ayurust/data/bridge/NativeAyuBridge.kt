@@ -1553,6 +1553,7 @@ private fun FfiChat.toDomain(): Chat = Chat(
     archived = archived,
     avatarColor = avatarColor.toInt(),
     folderIds = folderIds,
+    lastMessageMediaKind = lastMessageMediaKind?.toDomain(),
 )
 
 private fun Chat.toFfi(): FfiChat = FfiChat(
@@ -1574,6 +1575,7 @@ private fun Chat.toFfi(): FfiChat = FfiChat(
     archived = archived,
     avatarColor = avatarColor.toUInt(),
     folderIds = folderIds,
+    lastMessageMediaKind = lastMessageMediaKind?.toFfi(),
 )
 
 private fun FfiMessage.toDomain(): Message = Message(
@@ -1704,16 +1706,7 @@ private fun Message.toFfi(): FfiMessage = FfiMessage(
     media = media?.let { media ->
         FfiMedia(
             id = media.id,
-            kind = when (media.kind) {
-                MediaKind.PHOTO -> FfiMediaKind.PHOTO
-                MediaKind.VIDEO -> FfiMediaKind.VIDEO
-                MediaKind.VIDEO_NOTE -> FfiMediaKind.VIDEO_NOTE
-                MediaKind.ANIMATION -> FfiMediaKind.ANIMATION
-                MediaKind.VOICE -> FfiMediaKind.VOICE
-                MediaKind.AUDIO -> FfiMediaKind.AUDIO
-                MediaKind.DOCUMENT -> FfiMediaKind.DOCUMENT
-                MediaKind.STICKER -> FfiMediaKind.STICKER
-            },
+            kind = media.kind.toFfi(),
             sizeBytes = media.sizeBytes.toULong(),
             mimeType = media.mimeType,
             width = media.width?.toUInt(),
@@ -1844,18 +1837,31 @@ private fun Poll.toFfi(): FfiPoll = FfiPoll(
     quiz = quiz,
 )
 
+private fun FfiMediaKind.toDomain(): MediaKind = when (this) {
+    FfiMediaKind.PHOTO -> MediaKind.PHOTO
+    FfiMediaKind.VIDEO -> MediaKind.VIDEO
+    FfiMediaKind.VIDEO_NOTE -> MediaKind.VIDEO_NOTE
+    FfiMediaKind.ANIMATION -> MediaKind.ANIMATION
+    FfiMediaKind.VOICE -> MediaKind.VOICE
+    FfiMediaKind.AUDIO -> MediaKind.AUDIO
+    FfiMediaKind.DOCUMENT -> MediaKind.DOCUMENT
+    FfiMediaKind.STICKER -> MediaKind.STICKER
+}
+
+private fun MediaKind.toFfi(): FfiMediaKind = when (this) {
+    MediaKind.PHOTO -> FfiMediaKind.PHOTO
+    MediaKind.VIDEO -> FfiMediaKind.VIDEO
+    MediaKind.VIDEO_NOTE -> FfiMediaKind.VIDEO_NOTE
+    MediaKind.ANIMATION -> FfiMediaKind.ANIMATION
+    MediaKind.VOICE -> FfiMediaKind.VOICE
+    MediaKind.AUDIO -> FfiMediaKind.AUDIO
+    MediaKind.DOCUMENT -> FfiMediaKind.DOCUMENT
+    MediaKind.STICKER -> FfiMediaKind.STICKER
+}
+
 private fun FfiMedia.toDomain(): MediaRef = MediaRef(
     id = id,
-    kind = when (kind) {
-        FfiMediaKind.PHOTO -> MediaKind.PHOTO
-        FfiMediaKind.VIDEO -> MediaKind.VIDEO
-        FfiMediaKind.VIDEO_NOTE -> MediaKind.VIDEO_NOTE
-        FfiMediaKind.ANIMATION -> MediaKind.ANIMATION
-        FfiMediaKind.VOICE -> MediaKind.VOICE
-        FfiMediaKind.AUDIO -> MediaKind.AUDIO
-        FfiMediaKind.DOCUMENT -> MediaKind.DOCUMENT
-        FfiMediaKind.STICKER -> MediaKind.STICKER
-    },
+    kind = kind.toDomain(),
     sizeBytes = sizeBytes.toLong(),
     mimeType = mimeType,
     width = width?.toInt(),

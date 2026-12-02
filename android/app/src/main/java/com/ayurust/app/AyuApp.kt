@@ -76,6 +76,8 @@ import com.ayurust.app.ui.StorageSettingsScreen
 import com.ayurust.app.ui.UserProfileScreen
 import com.ayurust.app.ui.settings.SettingsNavigation
 import com.ayurust.app.ui.settings.SettingsPage
+import com.ayurust.data.model.Chat
+import com.ayurust.data.model.ChatKind
 import com.ayurust.feature.chats.ChatListScreen
 import com.ayurust.feature.chats.ChatListViewModel
 import com.ayurust.feature.chats.ChatScreen
@@ -428,7 +430,7 @@ fun AyuApp(
 
     LaunchedEffect(startedChat?.id) {
         startedChat?.let { chat ->
-            chatTitle = chat.displayTitle
+            chatTitle = chat.uiTitle(strings.savedMessages)
             chatId = chat.id
             showGroupCreate = false
             showChannelCreate = false
@@ -589,7 +591,7 @@ fun AyuApp(
                     startupPhase = startup.phase,
                     onChatClick = { chat ->
                         chatListViewModel.onChatOpened(chat)
-                        chatTitle = chat.displayTitle
+                        chatTitle = chat.uiTitle(strings.savedMessages)
                         chatId = chat.id
                     },
                     onOpenSettings = {
@@ -707,7 +709,7 @@ fun AyuApp(
                 container = container,
                 onBack = { showContacts = false },
                 onOpenChat = { chat ->
-                    chatTitle = chat.displayTitle
+                    chatTitle = chat.uiTitle(strings.savedMessages)
                     chatId = chat.id
                     showContacts = false
                 },
@@ -776,7 +778,7 @@ fun AyuApp(
                     statsChatId = 0L
                     val target = container.chatRepository.state.value.chats
                         .firstOrNull { it.id == current.chatId }
-                    chatTitle = target?.displayTitle ?: current.title
+                    chatTitle = target?.uiTitle(strings.savedMessages) ?: current.title
                     chatId = current.chatId
                     jumpMessageId = messageId
                 },
@@ -798,7 +800,7 @@ fun AyuApp(
                     profileChatId = 0L
                     infoChatId = 0L
                     jumpMessageId = null
-                    if (target != null) chatTitle = target.displayTitle
+                    if (target != null) chatTitle = target.uiTitle(strings.savedMessages)
                     chatId = current.chatId
                 },
                 onOpenChat = { id, title ->
@@ -1270,3 +1272,7 @@ private fun ConversationRoute(
         )
     }
 }
+
+/** Chat header title; Saved Messages always uses the localised name, not the own user's name. */
+private fun Chat.uiTitle(savedMessages: String): String =
+    if (kind == ChatKind.SAVED_MESSAGES) savedMessages else displayTitle

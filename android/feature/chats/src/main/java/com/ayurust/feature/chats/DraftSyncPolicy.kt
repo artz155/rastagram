@@ -28,6 +28,15 @@ object DraftSyncPolicy {
         !editing && payload(text) != lastSaved
 
     /**
+     * Whether a finished send or edit must also clear the cloud copy. Telegram
+     * does not drop the draft itself, so a non-empty last saved body always
+     * needs an explicit empty `messages.saveDraft`; edit flows force it because
+     * the composer held a message rather than a draft.
+     */
+    fun shouldClearCloudDraft(lastSaved: String?, force: Boolean = false): Boolean =
+        force || !lastSaved.isNullOrEmpty()
+
+    /**
      * Body sent to Telegram: exactly what the user typed (no trimming) capped
      * at [MAX_CODE_POINTS] code points, so a paste cannot split a surrogate
      * pair. Clients limit the composer anyway; the cap is a safety net.

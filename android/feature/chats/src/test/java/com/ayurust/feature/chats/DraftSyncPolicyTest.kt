@@ -121,4 +121,20 @@ class DraftSyncPolicyTest {
         val base = ChatListState(chats = listOf(chat(1L)), loading = false)
         assertSame(base, DraftSyncPolicy.mergeDrafts(base, emptyMap()))
     }
+
+    @Test
+    fun aSentBodyClearsTheCloudDraftButAnEmptyComposerDoesNot() {
+        // Regression: Telegram keeps the last saveDraft body, so a sent message
+        // must overwrite it with an empty draft. Otherwise the next launch
+        // restores the sent text into the composer and the chat row shows
+        // "Черновик: …" instead of the delivered message.
+        assertTrue(DraftSyncPolicy.shouldClearCloudDraft("sent body"))
+        assertTrue(DraftSyncPolicy.shouldClearCloudDraft("sent body", force = true))
+        assertFalse(DraftSyncPolicy.shouldClearCloudDraft(null))
+        assertFalse(DraftSyncPolicy.shouldClearCloudDraft(""))
+        assertTrue(
+            "an edit always clears whatever another device stored",
+            DraftSyncPolicy.shouldClearCloudDraft(null, force = true),
+        )
+    }
 }

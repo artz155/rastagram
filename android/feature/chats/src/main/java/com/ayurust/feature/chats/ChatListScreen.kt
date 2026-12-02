@@ -127,6 +127,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.ayurust.data.model.BridgeStatus
 import com.ayurust.data.model.Chat
+import com.ayurust.data.model.ChatKind
 import com.ayurust.data.model.StartupPhase
 import com.ayurust.data.repository.ChatListState
 import com.ayurust.feature.chats.stories.StoriesStrip
@@ -2084,8 +2085,12 @@ private fun ChatRowContent(
     val previewText = when {
         !chatPreviewsVisible && hasPreviewText -> strings.previewHidden
         draftText != null -> strings.draftPrefix + draftText
-        chat.lastMessagePreview.isNotBlank() -> chat.lastMessagePreview
-        else -> strings.noMessagesYet
+        else -> chatRowPreview(
+            preview = chat.lastMessagePreview,
+            mediaKind = chat.lastMessageMediaKind,
+            mediaLabel = { kind -> mediaPreviewLabel(kind, strings) },
+            emptyLabel = strings.noMessagesYet,
+        )
     }
     // Formatting a date allocates a formatter lookup and date objects; cache it
     // per timestamp so scrolling composes rows without that work.
@@ -2142,7 +2147,11 @@ private fun ChatRowContent(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = chat.displayTitle,
+                    text = if (chat.kind == ChatKind.SAVED_MESSAGES) {
+                        strings.savedMessages
+                    } else {
+                        chat.displayTitle
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
